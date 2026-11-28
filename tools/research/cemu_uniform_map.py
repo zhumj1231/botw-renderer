@@ -69,8 +69,16 @@ def native_groups(code: bytes) -> list:
     return groups
 
 
-def match(groups: list, glsl: str, stage: str) -> dict:
-    translated = re.split(r'^// \d+\n', glsl, flags=re.M)[1:]
+def match(groups: list, glsl: str, stage: str, flat_order: bool = False) -> dict:
+    group_count = len(groups)
+    if flat_order:
+        # SPIRV-Cross output has no Latte ALU group comments. This mode
+        # accepts only a full channel-exact, bijective ordered match.
+        groups = [dict(clause=0, group=0,
+                       uniforms=[ref for group in groups for ref in group['uniforms']])]
+        translated = [glsl]
+    else:
+        translated = re.split(r'^// \d+\n', glsl, flags=re.M)[1:]
     if len(groups) != len(translated):
         raise ValueError(f'ALU group count mismatch: native {len(groups)}, GLSL {len(translated)}')
     mapping, reverse, occurrences = {}, {}, 0
@@ -88,7 +96,8 @@ def match(groups: list, glsl: str, stage: str) -> dict:
             mapping[remapped], reverse[key] = key, remapped
             occurrences += 1
     return dict(mapping={str(k): dict(bank=v[0], vec4=v[1]) for k, v in sorted(mapping.items())},
-                references=occurrences, alu_groups=len(groups))
+                references=occurrences, alu_groups=group_count,
+                alignment='flat_order' if flat_order else 'alu_group')
 
 
 def main():
@@ -96,10 +105,13 @@ def main():
     parser.add_argument('code', type=Path, help='native shader code (.code)')
     parser.add_argument('glsl', type=Path, help='matching Cemu GLSL dump (.txt)')
     parser.add_argument('--stage', choices=['PS', 'VS'], default='PS')
+    parser.add_argument('--flat-order', action='store_true',
+                        help='match ordered references in SPIRV-Cross GLSL without ALU group comments')
     args = parser.parse_args()
     code, glsl = args.code.read_bytes(), args.glsl.read_bytes()
     try:
-        result = match(native_groups(code), glsl.decode().replace('\r\n', '\n'), args.stage)
+        result = match(native_groups(code), glsl.decode().replace('\r\n', '\n'),
+                       args.stage, args.flat_order)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(dict(code_sha256=hashlib.sha256(code).hexdigest(),

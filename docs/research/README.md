@@ -142,7 +142,9 @@ composition and exposes a second layer read by water.
   [Snow DrawCross control](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
 - Item 6 now identifies E12706 as KSys `lightprepass_point` variant 102
   through paired VS/PS bytecode matches. Both lookup sources have a
-  validated A/B. Next trace the per-light uniforms and output equations.
+  validated A/B. An ALU operand trace maps the translated block to
+  `UKingPointLight` and `UKingContext`. Next trace the CPU writer and
+  implement the output equations.
   [Cache matching](wiiu-shader-containers.md#offline-matching-from-filecache-v3)
 
 Prioritize shared field lighting in item 6 and the live inputs affecting

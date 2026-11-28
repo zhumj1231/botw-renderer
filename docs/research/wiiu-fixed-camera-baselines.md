@@ -1027,6 +1027,18 @@ translated constant block's units. This establishes a
 per-draw color multiplier independently of the lookup A/B.
 Its native CPU field and scale remain to be identified.
 
+After identifying PS 219, run
+`cemu_uniform_map.py PS219.code E12706.glsl --stage PS --flat-order`
+on the exact GX2 code and SPIRV-Cross GLSL. All 54 ordered
+ALU constant references match by component and the resulting
+13-vector mapping is bijective. Remapped indices 0, 3, 5, 9,
+11, and 12 are respectively `UKingPointLight` vec4 indices
+6, 5, 3, 0, 1, and 2 in bank 2. The remaining referenced
+vectors are in `UKingContext` bank 1. The shared RGB
+multiplier is therefore native `cUkingPointLight[3].rgb`.
+This identifies the record field used by the shader.
+Its CPU writer and physical scaling are still open.
+
 The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the
 attachment. Layer 1 can already contain the shaded bottom
