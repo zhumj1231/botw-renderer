@@ -1063,6 +1063,26 @@ The clear daylight capture covers the starting checks for all five
 topics. The other views provide specific weather and night outputs.
 Keep the captures local.
 
+
+### Independent renderer two-layer attachment test
+
+Run the Hateno renderer with `--terrain-deferred --local-light-test` and
+capture the frame. Inspect `field half local-light test (two additive layers)`
+after `field half pre-shading` and before `field HDR composition`. At an
+interior class-4 or class-5 pixel, compare layer 0 RGB before and after the
+test draw. Expect an increment of (0.125, 0.0625, 0.03125) within half-float
+rounding. Expect layer 1 RGB (0, 0.125, 0.25) at the same pixel after its
+clear and draw, and black outside the class mask. The compose shader reads
+the updated layer 0 texture. Layer 1 remains available as a separate texture
+with no consumer in this test.
+
+SI-LGT-LPP-TEST supplies constant diagnostic RGB over the two field classes.
+This run uses two blendable RGBA16Float attachments. The usual deferred
+configuration keeps its packed Rg11b10Ufloat diffuse target. Use pre/post
+readback in the same opt-in frame to avoid comparing different formats.
+GPU readback of this fixture is pending. The original GX2 program and CPU
+light records remain open in the [frame 4188 checkpoint](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188).
+
 ## Experimental terrain lighting
 
 Capture both independent renderer modes with the same Hateno preset,

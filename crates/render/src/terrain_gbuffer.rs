@@ -33,14 +33,16 @@ pub enum TerrainGBuffer {
     Lighting,
 }
 
-pub struct TerrainGBufferPlugin(pub TerrainGBuffer);
+pub struct TerrainGBufferPlugin(pub TerrainGBuffer, pub bool);
 
 impl Plugin for TerrainGBufferPlugin {
     fn build(&self, app: &mut App) {
         load_internal_asset!(app, SHADER, "terrain_gbuffer.wgsl", Shader::from_wgsl);
         app.add_plugins(ExtractComponentPlugin::<TerrainGBuffer>::default());
         if matches!(self.0, TerrainGBuffer::Lighting) {
-            app.add_plugins(lighting::TerrainLightingPlugin);
+            app.add_plugins(lighting::TerrainLightingPlugin {
+                local_light_test: self.1,
+            });
         }
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;

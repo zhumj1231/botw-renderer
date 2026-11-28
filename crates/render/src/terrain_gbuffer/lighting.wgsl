@@ -105,6 +105,17 @@ fn field_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) cod
     return FieldVertexOutput(vec4(xy, f32(code) / 255.0, 1.0), uv, code);
 }
 
+struct LocalLightTest {
+    @location(0) layer0: vec4<f32>,
+    @location(1) layer1: vec4<f32>,
+}
+
+@fragment
+fn local_light_test(in: FieldVertexOutput) -> LocalLightTest {
+    // SI-LGT-LPP-TEST: fixed additive inputs for attachment readback.
+    return LocalLightTest(vec4(0.125, 0.0625, 0.03125, 0.0), vec4(0.0, 0.125, 0.25, 0.0));
+}
+
 fn weather_scaled_visibility(visibility: f32) -> f32 {
     // Wii U PS 128 applies depth_shadow_scale after the dynamic/baked blend.
     // The outdoor weather update feeds the same ratio to LightAnalyzer.

@@ -93,6 +93,7 @@ usage: render [options]
   --terrain-gbuffer  show the experimental terrain G-buffer and class depths
   --temporal-cubemap  enable experimental persistent specular cube publication
   --terrain-deferred  shade the main view's terrain through the experimental G-buffer
+  --local-light-test  add synthetic two-layer lighting with --terrain-deferred
   --screenshot <png>  once the world has loaded, save a frame and exit
   --freeze-animation keep the scene clock at startup time (requires --screenshot)
   --renderdoc      capture the same offscreen frame when launched by RenderDoc
@@ -116,6 +117,7 @@ const AIR_SCALE: f32 = 1000.0;
 const FLY_SPEED: f32 = 60.0;
 
 struct Args {
+    local_light_test: bool,
     assets: PathBuf,
     place: Option<String>,
     /// Start camera: x, y, z, yaw, pitch (degrees).
@@ -170,6 +172,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         profile: false,
         temporal_cubemap: false,
         terrain_gbuffer: None,
+        local_light_test: false,
         screenshot: None,
         freeze_animation: false,
         renderdoc: false,
@@ -234,6 +237,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--occlusion-culling" => args.occlusion_culling = true,
             "--profile" => args.profile = true,
             "--temporal-cubemap" => args.temporal_cubemap = true,
+            "--local-light-test" => args.local_light_test = true,
             "--terrain-gbuffer" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Preview),
             "--terrain-deferred" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Lighting),
             "--screenshot" => args.screenshot = Some(value()?.into()),
@@ -253,6 +257,11 @@ fn parse_args() -> Result<Option<Args>, String> {
         && !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
     {
         return Err("--turf-fixture requires --terrain-deferred".into());
+    }
+    if args.local_light_test
+        && !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
+    {
+        return Err("--local-light-test requires --terrain-deferred".into());
     }
     if args.renderdoc && args.screenshot.is_none() {
         return Err("--renderdoc requires --screenshot".into());
@@ -596,7 +605,7 @@ fn main() -> AppExit {
             },
         );
     if let Some(mode) = args.terrain_gbuffer {
-        app.add_plugins(terrain_gbuffer::TerrainGBufferPlugin(mode));
+        app.add_plugins(terrain_gbuffer::TerrainGBufferPlugin(mode, args.local_light_test));
     }
     app.add_plugins(CameraPlugin);
     if args.screenshot.is_none() {

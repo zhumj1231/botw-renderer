@@ -41,7 +41,11 @@ const SHADOW: TextureFormat = TextureFormat::Rgba8Unorm;
 const INDIRECT: TextureFormat = TextureFormat::Rg11b10Ufloat;
 const FIELD_GUIDES: TextureFormat = TextureFormat::Rg32Float;
 
-pub(super) struct TerrainLightingPlugin;
+const LOCAL_LIGHT_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
+pub(super) struct TerrainLightingPlugin {
+    pub(super) local_light_test: bool,
+}
 
 impl Plugin for TerrainLightingPlugin {
     fn build(&self, app: &mut App) {
@@ -52,10 +56,11 @@ impl Plugin for TerrainLightingPlugin {
             ExtractResourcePlugin::<SsaoNoise>::default(),
             ExtractResourcePlugin::<FieldPreshading>::default(),
         ));
-        app.init_resource::<FieldPreshading>().add_systems(
-            PostUpdate,
-            resize_preshading.after(CameraUpdateSystems),
-        );
+        app.insert_resource(FieldPreshading {
+            local_light_test: self.local_light_test,
+            ..default()
+        })
+        .add_systems(PostUpdate, resize_preshading.after(CameraUpdateSystems));
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
@@ -81,6 +86,18 @@ pub(crate) struct FieldPreshading {
     pub guides: Option<Handle<Image>>,
     pub shadow: Option<Handle<Image>>,
     size: UVec2,
+    local_light_test: bool,
+    local_light_layer1: Option<Handle<Image>>,
+}
+
+impl FieldPreshading {
+    fn diffuse_format(&self) -> TextureFormat {
+        if self.local_light_test {
+            LOCAL_LIGHT_FORMAT
+        } else {
+            INDIRECT
+        }
+    }
 }
 
 fn resize_preshading(
@@ -100,7 +117,13 @@ fn resize_preshading(
         return;
     }
     shared.size = size;
-    shared.diffuse = Some(images.add(Image::new_target_texture(size.x, size.y, INDIRECT, None)));
+    let diffuse_format = shared.diffuse_format();
+    shared.diffuse = Some(images.add(Image::new_target_texture(
+        size.x, size.y, diffuse_format, None,
+    )));
+    shared.local_light_layer1 = shared.local_light_test.then(|| {
+        images.add(Image::new_target_texture(size.x, size.y, LOCAL_LIGHT_FORMAT, None))
+    });
     shared.guides = Some(images.add(Image::new_target_texture(size.x, size.y, FIELD_GUIDES, None)));
     shared.shadow = Some(images.add(Image::new_target_texture(size.x, size.y, SHADOW, None)));
     for (_, material) in materials.iter_mut() {
@@ -239,7 +262,8 @@ fn queue_pipelines(
     pbr: &DeferredLightingLayout,
     layouts: &LightingLayouts,
     key: MeshPipelineKey,
-) -> [CachedRenderPipelineId; 3] {
+    shared: &FieldPreshading,
+) -> LightingPipelineIds {
     // Reuse Bevy's view specialization for the camera, cube, shadows and clustered lights.
     let mut base = pbr.specialize(key);
     let defs = &mut base.fragment.as_mut().unwrap().shader_defs;
@@ -278,7 +302,22 @@ fn queue_pipelines(
             ..default()
         })
     };
-    [
+    let local_light = shared.local_light_test.then(|| {
+        let attachment = Some(ColorTargetState {
+            format: LOCAL_LIGHT_FORMAT,
+            blend: Some(BlendState {
+                color: BlendComponent {
+                    src_factor: BlendFactor::One,
+                    dst_factor: BlendFactor::One,
+                    operation: BlendOperation::Add,
+                },
+                alpha: BlendComponent::REPLACE,
+            }),
+            write_mask: ColorWrites::RED | ColorWrites::GREEN | ColorWrites::BLUE,
+        });
+        queue("local_light_test", &layouts.pre, vec![attachment.clone(), attachment])
+    });
+    let field = [
         queue("expand", &layouts.expand, vec![target(EXPAND)]),
         queue(
             "preshade",
@@ -286,7 +325,7 @@ fn queue_pipelines(
             vec![
                 target(SHADOW),
                 target(INDIRECT),
-                target(INDIRECT),
+                target(shared.diffuse_format()),
                 None,
                 target(FIELD_GUIDES),
             ],
@@ -296,12 +335,15 @@ fn queue_pipelines(
             &layouts.compose,
             vec![target(key.target_format())],
         ),
-    ]
+    ];
+    (field, local_light)
 }
+
+type LightingPipelineIds = ([CachedRenderPipelineId; 3], Option<CachedRenderPipelineId>);
 
 #[derive(Default)]
 struct LightingState {
-    pipelines: HashMap<MeshPipelineKey, [CachedRenderPipelineId; 3]>,
+    pipelines: HashMap<MeshPipelineKey, LightingPipelineIds>,
     clouds: UniformBuffer<CloudParams>,
 }
 
@@ -318,6 +360,7 @@ pub(super) struct LightingPasses {
     pre_inputs: BindGroup,
     compose_inputs: BindGroup,
     diffuse: TextureView,
+    local_light: Option<(RenderPipeline, TextureView)>,
     guides: TextureView,
     shadow: TextureView,
 }
@@ -388,15 +431,30 @@ fn prepare_lighting(
     ) else {
         return;
     };
-    let [expand, pre, compose] = *state
+    let ([expand, pre, compose], local_light) = *state
         .pipelines
         .entry(key)
-        .or_insert_with(|| queue_pipelines(&cache, &pbr, &layouts, key));
+        .or_insert_with(|| queue_pipelines(&cache, &pbr, &layouts, key, &shared));
     let [Some(half), Some(expand), Some(pre), Some(full), Some(compose)] =
         [stages.scene_half.pipeline, expand, pre, stages.full.pipeline, compose]
             .map(|id| cache.get_render_pipeline(id))
     else {
         return;
+    };
+    let local_light = if let Some(id) = local_light {
+        let layer1 = shared
+            .local_light_layer1
+            .as_ref()
+            .and_then(|handle| images.get(handle));
+        let Some((pipeline, layer1)) = cache.get_render_pipeline(id).zip(layer1) else {
+            return;
+        };
+        if layer1.texture.size() != diffuse.texture.size() {
+            return;
+        }
+        Some((pipeline.clone(), layer1.texture_view.clone()))
+    } else {
+        None
     };
     state.clouds.set(clouds.params.clone());
     state.clouds.write_buffer(&device, &queue);
@@ -472,6 +530,7 @@ fn prepare_lighting(
         pre_inputs,
         compose_inputs,
         diffuse: diffuse.texture_view.clone(),
+        local_light,
         guides: guides.texture_view.clone(),
         shadow: shadow.texture_view.clone(),
     });
@@ -511,6 +570,7 @@ fn draw_lighting(
         pre_inputs,
         compose_inputs,
         diffuse,
+        local_light,
         guides,
         shadow,
     } = passes;
@@ -542,6 +602,20 @@ fn draw_lighting(
             color(guides),
         ],
     );
+    if let Some((pipeline, layer1)) = local_light {
+        let mut layer0 = color(diffuse).unwrap();
+        layer0.ops.load = LoadOp::Load;
+        draw(
+            &mut render,
+            "field half local-light test (two additive layers)",
+            pipeline,
+            bindings,
+            pre_inputs,
+            &out.half,
+            &[FIELD_CLASS, FIELD_OBJECT_CLASS],
+            &[Some(layer0), color(layer1)],
+        );
+    }
     classify(&mut render, "terrain class full", full, classes, &out.full);
     draw(
         &mut render,
