@@ -482,3 +482,61 @@ It does not identify whether the cause is the remaining projected
 offset, mip selection, interpolation or the fragment calculation.
 Trace an affected leaf fragment on the shifted capture before
 changing its alpha threshold.
+
+#### Matched DrawCross fragment replay
+
+[validate_snow_cross_fragments.py](../../tools/research/validate_snow_cross_fragments.py)
+uses the first 576-card tile from native E4467 and viewer E11949
+with the shifted terrain lookup. Run from the repository root
+with the same `BOTW_WEATHER_ROOT`, `BOTW_FOG_OUT` and
+`BOTW_SNOW_CROSS_VIEWER` used for the vertex comparison. The
+GPU atlas bytes match at all nine BC3 levels. Both Vulkan samplers
+use linear minification and magnification, point mip selection
+and repeat addressing. LOD bias is zero on both sides. The
+sampler maximums are 13 and 32, beyond the nine authored mips.
+
+The CPU survey treats each matching triangle and pixel center as
+one candidate in the foreground rectangle. It estimates projected
+coverage and perspective-correct UVs. Quad finite differences
+approximate the implicit mip, and repeated bilinear sampling of
+the BC3 alpha applies `(alpha + 0.2) * slope >= 0.5`. This
+calculation does not resolve other cards or scene depth and can
+count the same screen pixel more than once. Then replay the
+common-coverage cases with the viewer's projected vertices and
+native varyings, and with the native projection and viewer varyings.
+
+| Difference among the 2,253 modeled cut-out disagreements | Triangle–pixel candidates |
+| --- | ---: |
+| One projection does not cover the pixel center | 958 |
+| Both cover it, swapping only projection flips the decision | 1,276 |
+| Either input swap flips the decision | 3 |
+| The two input swaps are both needed | 16 |
+| Swapping only varyings flips the decision while swapping projection does not | 0 |
+
+For the strong case at (403, 470), primitive 8, the actual debug
+alpha is **0.988281** native and **0.000000** in the viewer.
+The native UV is (0.344931, 0.128474), and the viewer UV is
+(0.341171, 0.119757). Both slopes are 1.0. The estimated LODs are
+0.086 and 0.094 and the mip 0 readback matches the alpha on each
+side. The native shader passes and the viewer shader discards.
+Interpolating the native vertex varyings on the viewer's
+projected triangle still yields alpha 0.0. On this sampled tile,
+the leading residual is geometric registration. Retain the
+observed UV/alpha behavior as a regression for the summary
+writer work.
+
+The inverse case at (402, 472), primitive 9, also selects mip 0:
+the native shader discards at alpha 0 and the viewer passes at
+0.835935. At (491, 477), primitive 267, the sampled alpha matches
+mip 1 on both sides and Pixel History confirms the inverse
+decision. At (418, 502), primitive 139, the alpha readback matches
+mip 2 on both sides and only the native fragment passes. Of the
+six examples selected for GPU readback, five match a unique common
+mip. The viewer alpha at (222, 475) is consistent with both mips 0
+and 1, so the level cannot be read from alpha alone there.
+
+At (224, 497), primitive 21, both sampled values instead match
+mip 3. The CPU derivative calculation predicted mip 2 and a
+pass/discard disagreement in this sample. Pixel History shows
+that both shaders discard. Keep the survey as a scoped estimate,
+with the per-fragment GPU verification as the stronger criterion.

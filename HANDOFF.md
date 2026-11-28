@@ -118,8 +118,12 @@ The shorter DrawCross layer runs in the live snow baseline with
 renderer root height is initially 13.10 cm low. A local half-sample
 +X lookup reduces the height MAE to 0.98 cm and raises the full
 layer's shared foreground depth coverage from 108 to 604 pixels.
-The shift is opt-in. Trace the native terrain-summary writer and
-verify its origin at different LODs before generalizing it.
+The shift is opt-in. On the first full tile, matched fragments
+show geometry-driven UV differences at the same pixels. The
+projected footprint or projection-only swap explains 2,234 of
+2,253 modeled cut-out disagreements. The bound atlas and filters
+agree. Trace the native terrain-summary writer and verify its
+origin at different LODs before generalizing the shift.
 Keep the distinct E4967 layer lower priority for this view. Both
 checks use local captures without a running emulator or mounted game dump.
 Record smaller discrepancies at their module checkpoints for later parity work.

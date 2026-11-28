@@ -205,13 +205,14 @@ def compare():
             "representative": {"card": sample, "native_vertices": a, "viewer_vertices": b}}
 
 
-with (OUT / "snow-cross-vertices.log").open("w", buffering=1) as log:
-    sys.stdout = sys.stderr = log
-    try:
-        result = compare()
-        (OUT / "snow-cross-vertices.json").write_text(json.dumps(result, indent=2))
-        print(json.dumps(result, indent=2))
-    except Exception:
-        traceback.print_exc()
-        sys.exit(1)
-    sys.exit(0)
+if __name__ == "__main__":
+    with (OUT / "snow-cross-vertices.log").open("w", buffering=1) as log:
+        sys.stdout = sys.stderr = log
+        try:
+            result = compare()
+            (OUT / "snow-cross-vertices.json").write_text(json.dumps(result, indent=2))
+            print(json.dumps(result, indent=2))
+        except Exception:
+            traceback.print_exc()
+            sys.exit(1)
+        sys.exit(0)
