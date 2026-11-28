@@ -758,6 +758,18 @@ gap to the height input in this view. These results compare
 separate overlap masks. The runtime height-source or phase
 error should be measured at common world-space positions next.
 
+With recorded R/G still held fixed, set
+`summary_baked_height_texel_centers=true` on the reciprocal
+fixture. Sampling baked B at the 256-scale texel centers lowers
+the Y MAE of matching roots from 13.10 to 10.27 cm in 42 cards of
+the first tile. The shared depth footprint rises from 107 to
+115 pixels, and depth MAE on each run's respective overlap
+moves from 34.99 to 28.50 cm. The recorded-B control shares
+1,103 pixels, so the sampling convention explains only a fraction
+of the snow gap. Runtime sampling retains its existing convention
+until the remaining source mip, LOD blend and height phase are
+validated together.
+
 #### Short-grass warmth before display mapping
 
 Run `validate_snow_turf.py` with `BOTW_SNOW_SHORT_SCATTER=1`

@@ -186,11 +186,21 @@ impl HeightSampler {
 
     /// World height at `(x, z)`, or `None` outside the terrain grid.
     pub fn height_at(&self, x: f32, z: f32) -> Option<f32> {
+        self.height_at_with_phase(x, z, false)
+    }
+
+    /// Use the same source tile for the live and texture-center diagnostic.
+    pub(crate) fn height_at_with_phase(&self, x: f32, z: f32, texel_centers: bool) -> Option<f32> {
         let finest = TileId::containing(MAX_LOD, x, z)?;
         let (tile, heights) = self.finest_covering(finest)?;
         let (min_x, min_z) = tile.world_min();
-        let scale = (TILE_SAMPLES - 1) as f32 / tile.world_size();
-        Some(heights.sample((x - min_x) * scale, (z - min_z) * scale))
+        let (samples, offset) = if texel_centers {
+            (TILE_SAMPLES, -0.5)
+        } else {
+            (TILE_SAMPLES - 1, 0.0)
+        };
+        let scale = samples as f32 / tile.world_size();
+        Some(heights.sample((x - min_x) * scale + offset, (z - min_z) * scale + offset))
     }
 
     /// A tile from `pick`'s cache, loading it with `load` on a miss.

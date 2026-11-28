@@ -43,6 +43,9 @@ struct State {
     /// SI-GRS-11: hold recorded normals fixed while testing baked heights.
     #[serde(default)]
     summary_use_baked_heights: bool,
+    /// Opt-in B-channel phase for the recorded-summary comparison.
+    #[serde(default)]
+    summary_baked_height_texel_centers: bool,
     tiles: Vec<Tile>,
 }
 
@@ -101,6 +104,11 @@ impl CrossCardFixture {
             && state.summary_rgba16.is_none()
         {
             return Err("a mixed summary requires summary_rgba16".into());
+        }
+        if state.summary_baked_height_texel_centers && !state.summary_use_baked_heights {
+            return Err(
+                "summary_baked_height_texel_centers requires summary_use_baked_heights".into(),
+            );
         }
         let native_atlas = assets.join(paths::GRASS_CROSS);
         let atlas = if native_atlas.exists() {
@@ -241,7 +249,13 @@ fn make_mesh(
                         if state.summary_use_baked_normals || state.summary_use_baked_heights =>
                     {
                         let (height, normal) = summary.sample(xz);
-                        terrain_at(sampler, &mut ground, xz).map(|(baked_height, baked_normal)| {
+                        terrain_at_with_phase(
+                            sampler,
+                            &mut ground,
+                            xz,
+                            state.summary_baked_height_texel_centers,
+                        )
+                        .map(|(baked_height, baked_normal)| {
                             let height = if state.summary_use_baked_heights {
                                 baked_height
                             } else {
@@ -366,6 +380,15 @@ pub(super) fn terrain_at(
     cache: &mut HashMap<IVec2, Option<f32>>,
     world: Vec2,
 ) -> Option<(f32, Vec3)> {
+    terrain_at_with_phase(sampler, cache, world, false)
+}
+
+fn terrain_at_with_phase(
+    sampler: &HeightSampler,
+    cache: &mut HashMap<IVec2, Option<f32>>,
+    world: Vec2,
+    texel_centers: bool,
+) -> Option<(f32, Vec3)> {
     let sample = world - 0.5;
     let cell = sample.floor().as_ivec2();
     let uv = sample - cell.as_vec2();
@@ -373,7 +396,7 @@ pub(super) fn terrain_at(
         *cache.entry(point).or_insert_with(|| {
             let [x, z] = (point.as_vec2() + 0.5).to_array();
             sampler
-                .height_at(x, z)
+                .height_at_with_phase(x, z, texel_centers)
                 .map(|h| terrain::hght::raw_to_world(terrain::hght::world_to_raw(h)))
         })
     };
