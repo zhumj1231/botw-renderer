@@ -73,16 +73,30 @@ pub struct FogPlugin {
     pub assets: std::path::PathBuf,
 }
 
-#[derive(Resource)]
-struct HeightFogExperiment(bool);
+#[derive(Resource, Clone, Copy, PartialEq, Eq)]
+enum HeightFogExperiment {
+    Disabled,
+    Rgba,
+    RgbaRange,
+}
 
 impl Plugin for FogPlugin {
     fn build(&self, app: &mut App) {
-        let experiment = std::env::var_os("BOTW_EXPERIMENT_HEIGHT_FOG_YFOG").is_some();
-        if experiment {
-            info!("Height fog experiment enabled: Look[12] uses the active YFogColor palette");
+        let experiment = match std::env::var_os("BOTW_EXPERIMENT_HEIGHT_FOG_YFOG").as_deref() {
+            Some(value) if value == "rgba-range" => HeightFogExperiment::RgbaRange,
+            Some(_) => HeightFogExperiment::Rgba,
+            None => HeightFogExperiment::Disabled,
+        };
+        match experiment {
+            HeightFogExperiment::Disabled => {}
+            HeightFogExperiment::Rgba => {
+                info!("Height fog experiment enabled: Look[12] uses the active YFogColor palette");
+            }
+            HeightFogExperiment::RgbaRange => {
+                info!("Height fog experiment enabled: Look[12] and Look[13] use the YFog palette");
+            }
         }
-        app.insert_resource(HeightFogExperiment(experiment));
+        app.insert_resource(experiment);
         let assets = self.assets.clone();
         let task = AsyncComputeTaskPool::get().spawn(async move { load_noise(&assets) });
         app.insert_resource(NoiseLoading(Some(task)))
@@ -600,7 +614,7 @@ fn update_haze(
         // The height fog is `fog_scatter` like the ad hoc fog B: with the
         // sky table its colour in the game's units at the table's
         // brightness, like B's; without it the fitted brightness.
-        let height_record = if height_fog_experiment.0 {
+        let height_record = if *height_fog_experiment != HeightFogExperiment::Disabled {
             // SI-FOG-YFOG-TEST: isolate the palette input to Look[12].
             let [r, g, b, alpha] = sky.palette.yfog_color;
             (Vec3::new(r, g, b) * sky.fog_feature).extend(alpha)
@@ -612,14 +626,16 @@ fn update_haze(
             };
             height_color.extend(dome.fog.w)
         };
+        let (height_start, height_end) = if *height_fog_experiment == HeightFogExperiment::RgbaRange {
+            // SI-FOG-YFOG-TEST: substitute the YFog range in Look[13] only.
+            let start = sky.palette.yfog_start;
+            (start, environment.palette_static.yfog_end.max(start + 1.0))
+        } else {
+            (haze.height_start, haze.height_end)
+        };
         let height = [
             height_record,
-            Vec4::new(
-                1.0 / (haze.height_end - haze.height_start),
-                haze.height_start,
-                0.0,
-                0.0,
-            ),
+            Vec4::new(1.0 / (height_end - height_start), height_start, 0.0, 0.0),
             Vec4::ZERO,
             if sky_lut.0.is_some() {
                 Vec4::new(
