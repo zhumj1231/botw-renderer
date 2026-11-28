@@ -1619,10 +1619,16 @@ LOD values are 0, 1, 2 and 3 for the four output sizes. All eight draws
 use additive blending with constant alpha and inverse constant alpha.
 The bound alpha is 0.2 in the sampled draws of frames 85917, 97433 and
 100803, giving `0.2 × sample + 0.8 × destination` before target
-quantization. This identifies the refresh blend on the terrain path.
-The initialization of the smaller temporary targets still needs
-tracing before treating their destination value as the previous
-published texel.
+quantization. In frames 85917, 97433 and 100803, all 18 pre-draw
+temporary face/mip subresources are byte-identical to the matching
+prior published subresource. None is zero-filled. No earlier write
+to that destination slice was observed within those captures. All
+six temporary writes in 85917 change their texels, while the six in
+each of the other frames reproduce them. This establishes that the
+two-face refresh blends with the prior published texels at every
+mip during steady state. Cold initialization and long-distance
+recentering are still open. The check is reproducible with
+[`trace_cubemap_refresh_destination.py`](../../tools/research/trace_cubemap_refresh_destination.py).
 
 The second cubemap also receives raw geometry draws, including faces 4 and 5
 in frames 100801 and 100802, then runs the six-face filter batches
