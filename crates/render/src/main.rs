@@ -35,6 +35,7 @@ mod objects;
 mod postfx;
 mod precipitation;
 mod ready;
+mod shadow_fixture;
 mod sky_lut;
 mod sky_occlusion;
 mod source;
@@ -75,6 +76,7 @@ usage: render [options]
                    overrides --place's view
   --projection fov,near,far  set vertical FOV (degrees) and clip planes (metres)
   --shadow-cascades <a,b,c>  override the three shadow split distances (metres)
+  --shadow-fixture <json>   use measured shadow projection in a fixed-camera screenshot
   --time <HH:MM>   time of day to start at (default 10:00); screenshots
                    hold it still
   --weather <name> keep one weather everywhere: bluesky, cloudy, rain,
@@ -116,6 +118,7 @@ struct Args {
     camera: Option<[f32; 5]>,
     projection: PerspectiveProjection,
     shadow_cascades: Option<[f32; 3]>,
+    shadow_fixture: Option<PathBuf>,
     /// Time of day to start at, in hours.
     time: Option<f32>,
     /// Weather to keep everywhere (index into `env::WEATHERS`).
@@ -146,6 +149,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             ..default()
         },
         shadow_cascades: None,
+        shadow_fixture: None,
         time: None,
         weather: None,
         resolution: None,
@@ -180,6 +184,7 @@ fn parse_args() -> Result<Option<Args>, String> {
                 );
             }
             "--projection" => args.projection = parse_projection(&value()?)?,
+            "--shadow-fixture" => args.shadow_fixture = Some(value()?.into()),
             "--shadow-cascades" => {
                 let text = value()?;
                 let distances: Vec<f32> = text.split(',').map(parse_number).collect::<Result<_, _>>()?;
@@ -293,6 +298,27 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
+    let shadow_fixture = if let Some(path) = &args.shadow_fixture {
+        if args.screenshot.is_none() || args.camera.is_none() || args.shadow_cascades.is_some() {
+            eprintln!(
+                "error: --shadow-fixture needs --camera and --screenshot and supplies its own splits"
+            );
+            return AppExit::error();
+        }
+        match shadow_fixture::ShadowFixture::read(path) {
+            Ok(fixture) => Some(fixture),
+            Err(error) => {
+                eprintln!("error: shadow fixture {}: {error}", path.display());
+                return AppExit::error();
+            }
+        }
+    } else {
+        None
+    };
+    let shadow_cascades = shadow_fixture
+        .as_ref()
+        .map(|fixture| fixture.splits)
+        .or(args.shadow_cascades);
     let source = match TerrainSource::open(args.assets.clone()) {
         Ok(source) => Arc::new(source),
         Err(error) => {
@@ -450,6 +476,9 @@ fn main() -> AppExit {
             ..default()
         });
     app.add_plugins(plugins);
+    if let Some(fixture) = shadow_fixture {
+        fixture.install(&mut app);
+    }
     if let Some(path) = args.screenshot.clone() {
         app.add_plugins(capture::CapturePlugin {
             path,
@@ -483,7 +512,7 @@ fn main() -> AppExit {
             start: args.time.unwrap_or(daynight::DEFAULT_START),
             flowing: time_flows,
             assets: args.assets.clone(),
-            shadow_cascades: args.shadow_cascades,
+            shadow_cascades,
         })
         .add_systems(
             Startup,

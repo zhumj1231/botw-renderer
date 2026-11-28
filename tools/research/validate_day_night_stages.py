@@ -31,6 +31,17 @@ def native_cascade_projection(replay, state):
         n = math.sqrt(dot(v, v))
         return tuple(x / n for x in v)
 
+    def clip_from_uv_depth(rows):
+        # GX2 sample coordinates are homogeneous UV and forward depth.
+        # Bevy's rasterizer expects clip XY with Y up and reverse Z.
+        u, v, z, w = rows
+        return (
+            tuple(2.0 * a - b for a, b in zip(u, w)),
+            tuple(b - 2.0 * a for a, b in zip(v, w)),
+            tuple(b - a for a, b in zip(z, w)),
+            w,
+        )
+
     light = unit(vectors(1, 4, 1)[0][:3])
     forward = (0.0, 0.0, -1.0)
     project = unit(tuple(x - dot(forward, light) * y for x, y in zip(forward, light)))
@@ -39,7 +50,17 @@ def native_cascade_projection(replay, state):
     for index in range(3):
         rows = matrices[4 * index:4 * index + 4]
         w = rows[3]
+        clip = clip_from_uv_depth(rows)
+        max_error = 0.0
+        for point in ((0.0, 0.0, -4.0, 1.0), (1.0, -1.0, -15.0, 1.0), (8.0, 4.0, -60.0, 1.0)):
+            uvz = tuple(dot(row, point) / dot(w, point) for row in rows[:3])
+            ndc = tuple(dot(row, point) / dot(w, point) for row in clip[:3])
+            recovered = (ndc[0] * 0.5 + 0.5, 0.5 - ndc[1] * 0.5, 1.0 - ndc[2])
+            max_error = max(max_error, *(abs(a - b) for a, b in zip(uvz, recovered)))
+        assert max_error < 1e-12, (index, max_error)
         cascades.append({
+            "reverse_z_clip_from_view_rows": clip,
+            "max_uv_forward_depth_round_trip_error": max_error,
             "w_row": w,
             "projected_forward_component_error": max(abs(a - b) for a, b in zip(w[:3], project)),
             "uv_derivative_along_light_before_divide": [dot(row[:3], light) for row in rows[:2]],
@@ -328,6 +349,8 @@ def pixel(image,x,y):
 
 def compare(a,b):
     errors=[0.]*7
+    severe_shadow_tiles = Counter()
+    severe_shadow_pixels = {}
     shadow_ranges={label:[0,0,0,0,0] for label in ("under_20m","20_to_120m","over_120m")}
     ao_active=[0,0,0,0,0]
     classes = {"native_terrain":0,"both_terrain":0,"depth_matched":0}
@@ -358,6 +381,17 @@ def compare(a,b):
                 matched_points.append((x,y))
             ax,bx=pixel(a["expand"],x,y),pixel(b["expand"],x,y)
             shadow_delta=bx[0]-ax[0]
+            if z[0] < 20.0 and abs(shadow_delta) >= 192:
+                # Select candidates with close center depth in both corners.
+                reverse_depth = pixel(b["depth"], 2*x, 2*y)
+                even_depth_error = abs(1.0 / reverse_depth - z[0]) if reverse_depth > 0.0 else math.inf
+                if even_depth_error < 0.2:
+                    key = (x // 16, y // 16, "renderer_brighter" if shadow_delta > 0 else "renderer_darker")
+                    severe_shadow_tiles[key] += 1
+                    score = (abs(shadow_delta), -even_depth_error)
+                    previous = severe_shadow_pixels.get(key)
+                    if previous is None or score > previous[0]:
+                        severe_shadow_pixels[key] = (score, [x, y, z[0], ax[0], bx[0]])
             bucket=shadow_ranges["under_20m" if z[0]<20 else ("20_to_120m" if z[0]<120 else "over_120m")]
             for j,v in enumerate((1,shadow_delta,abs(shadow_delta),ax[0],bx[0])):
                 bucket[j]+=v
@@ -385,6 +419,14 @@ def compare(a,b):
             "sky_hdr_at_640_45":[pixel(a["hdr"],640,45),pixel(b["hdr"],640,45)],
             "sky_overlay": {"original": a["sky_overlay"], "renderer": b["sky_overlay"]}}
 
+    report["severe_near_shadow"] = {
+        "samples": sum(severe_shadow_tiles.values()),
+        "top_tiles": [
+            {"half_tile_origin": [tx * 16, ty * 16], "direction": direction,
+             "samples": count, "checkpoint_xy_z_native_renderer": severe_shadow_pixels[tx, ty, direction][1]}
+            for (tx, ty, direction), count in severe_shadow_tiles.most_common(6)
+        ],
+    }
     if check_ao:
         report["ao_depth_replay"] = compare_ao(a, b, matched_points)
         report["native_shadow_projection"] = a["shadow_projection"]

@@ -357,6 +357,32 @@ renderer-paired-%d-shared-fixed_capture.rdc` (one environment value)
 and `BOTW_RENDERER_AO_CORNER=0,0`. The two recomputed live AO fields
 again agree to within one code.
 
+Frame 4188's blocker at full pixel (492, 442), half pixel (246, 221),
+is a reproducible upstream mismatch. Native writer E4621 is a
+384-index draw with primitive 10 at this pixel. It leaves 19.44340 m
+in the D32 scene attachment sampled by E6049. The renderer's final
+writer is E18239 (a 6,912-index indirect sub-command), leaving
+20.92755 m in the attachment copied at E20429 for Expand E20964.
+RenderDoc's Pixel History lists an earlier renderer fragment at
+30.012 m and misses the later indirect sub-command. A binary search
+over individual D32 attachment events and a direct read on either
+side verify the latter write.
+
+In the 13x13 full-resolution patch centered on that tap, 86 native
+pixels and 55 renderer pixels are closer than 20 m. Of these, 32
+are below 20 m only in the native frame. This identifies a region
+of different depth coverage and the winning draws. A fresh pipeline
+replay of native E4621 shows one packed R8G8B8A8 vertex stream. The
+shader computes X/Z placements and samples three terrain textures,
+including separate height samples along a blade. This is consistent
+with the traced grass geometry path. The renderer's grass material
+opts out of the camera prepass because the stock Bevy vertex shader
+would write undeformed blades. A matching deformed grass depth path
+is the next A/B, with the native contact patch as a regression case.
+Run [validate_ao_blocker_depth.py](../../tools/research/validate_ao_blocker_depth.py)
+with the two existing capture directory variables and
+`BOTW_HOST_EXPAND_EVENT=20964`.
+
 #### Night shadow inputs
 
 Flip the native view-space travel vector env[4].xyz and rotate it
@@ -432,6 +458,81 @@ The exact placement needs the CPU matrix builder. The current Bevy
 directional-light path uses three square orthographic projections,
 and its validation rounds 720 up to 1024. Matching only camera
 splits will leave those structural differences.
+
+#### Fixed-camera projection and caster check
+
+The shadow reader supplies homogeneous UV and forward depth as rows
+u, v, z and w in camera view space. The equivalent Bevy clip rows are
+(2u - w, w - 2v, w - z, w). Multiplying by the camera's view-from-world
+matrix yields the caster and receiver view-projection matrix. The
+readback script round-trips the three projected test positions per
+cascade in both source frames. The transform retains the native
+perspective denominator.
+
+The diagnostic `--shadow-fixture <json>` uses these measurements for
+fixed-camera screenshots. Save the matching frame's
+`native_shadow_projection` object from the stage report as a JSON file.
+Use the camera, time and projection from the fixed-camera comparison
+table. The fixture also supplies the original split distances.
+This path replaces the matrix after Bevy's cascade builder and before
+light frustum culling. It retains Bevy's shadow texture allocation and
+the scene's own caster geometry. Native runtime matrix generation is
+still pending.
+
+For night frame 12902, the matched-splits Bevy control is
+`renderer-paired-12902-stock-receiver_capture.rdc`. The fixture A/B
+is `renderer-paired-12902-native-projection_capture.rdc`. Run the stage
+validation with `BOTW_DAY_NIGHT_FRAMES=12902`,
+`BOTW_RENDERER_CAPTURE_PATTERN=renderer-paired-%d-native-projection_capture.rdc`,
+`BOTW_COMPARE_EXPAND_INPUTS=1`, `BOTW_RENDERER_AO_CORNER=0,0` and
+`BOTW_RENDERER_AO_REACH=120`. Keep this report as
+`shadow-projection-ab.json` for the local verification scripts.
+[validate_shadow_fixture_upload.py](../../tools/research/validate_shadow_fixture_upload.py)
+checks the bound receiver matrices and three caster views. The
+uploaded caster and receiver matrices match exactly in all three
+layers at E14456, E14993 and E15787. Converting the receiver matrices
+back to camera space shows a maximum coefficient error of 0.000882
+from FP32 world/camera transforms.
+
+| Frame 12902 Expand red, mean absolute 8-bit codes | Under 20 m | 20-120 m |
+| --- | ---: | ---: |
+| Matched split distances only | 19.40 | 8.01 |
+| Matched splits and recorded projection | 19.33 | 7.74 |
+
+The day fixture also completes on Vulkan. With its measured 120 m
+range, it gives 4.72 codes under 20 m and 5.29 codes from 20 to 120 m.
+The earlier day result used Bevy's 200 m range, so this is a smoke
+comparison of the full fixture, with both inputs changed.
+
+The remaining near-field error is spatially stable. With an absolute
+visibility difference of at least 192 codes and matching upper-left
+center depth within 0.2 m, there are 3,454 severe pixels in the
+matched-splits control and 3,463 in the projection fixture. The
+largest 16x16 tile in both cases starts at half pixel (432, 304).
+At half pixels (441, 305), (448, 313) and (431, 313), the native
+Expand red is 0 and the renderer's is 255 in both runs.
+
+In the projection fixture the closest shadow-map layer already has a
+different depth signal. At (448, 313), the un-offset receiver's
+projected reverse depth is 0.26790. The native un-offset center texel
+reads 0.42879 in reverse units; the renderer center is 0.26884.
+All samples in an 11x11 native neighborhood have reverse depth
+at least 0.42127, while the corresponding renderer neighborhood
+ranges from 0.25642 to 0.28125. This is a difference in the
+map input before PCF. Native map texel (324, 366) is copied at
+E8657 from the active 720-wide portion of the 768-wide D16
+allocation. The final source writer in Pixel History is E5643,
+a 2,106-index draw, primitive 476. The vertex shader is skinned:
+Sem0 is the packed half-float position, Sem4 the UNORM8 weights,
+and Sem6 the bone indices. It fetches three rows per indicated
+matrix from the second vertex constant block. The only equal-count
+mesh in the tested baked character subset does not match the
+index topology. The actor/mesh identity and the corresponding
+renderer visibility decision remain open.
+[validate_near_shadow_blocker.py](../../tools/research/validate_near_shadow_blocker.py)
+reproduces the comparison with the fixture JSON named
+`shadow-fixture-12902.json` and the stage report named
+`shadow-hotspots-native-projection.json` in the local output directory.
 
 ## Outdoor material paths
 
