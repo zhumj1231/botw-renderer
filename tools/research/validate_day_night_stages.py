@@ -4,7 +4,7 @@ BOTW_STAGE_MATCH_FIELD=1 adds a full-resolution terrain material cohort.
 BOTW_STAGE_FIELD_LIGHTING=1 also audits the terrain composition inputs.
 BOTW_STAGE_PAIRS can specify a JSON map of frame IDs to viewer capture paths.
 """
-import json, math, os, struct, sys, traceback
+import json, math, os, re, struct, subprocess, sys, traceback
 import statistics
 from pathlib import Path
 import renderdoc as rd
@@ -17,6 +17,7 @@ check_ao = os.environ.get("BOTW_COMPARE_EXPAND_INPUTS") == "1"
 match_field = os.environ.get("BOTW_STAGE_MATCH_FIELD") == "1"
 field_lighting = match_field and os.environ.get("BOTW_STAGE_FIELD_LIGHTING") == "1"
 capture_preshading_bindings = os.environ.get("BOTW_STAGE_PRESHADING_BINDINGS") == "1"
+adhoc_ab = os.environ.get("BOTW_STAGE_ADHOC_AB") == "1"
 report_name = os.environ.get("BOTW_STAGE_REPORT", "day-night-stage-validation")
 check_overlay = os.environ.get("BOTW_STAGE_SKIP_SKY_OVERLAY") != "1"
 match_corner = tuple(int(value) for value in os.environ.get("BOTW_STAGE_MATCH_CORNER", "1,1").split(","))
@@ -271,6 +272,8 @@ def read_replay(c, frame, native):
     result["pre_event"]=e
     if capture_preshading_bindings:
         result["preshading_bindings"] = preshading_bindings(c, p, frame, native)
+    if adhoc_ab and not native:
+        result["adhoc_ab"] = preshading_adhoc_ab(c, p, frame, e, read, result)
     e,p=selected(ds,"hdr_compose")
     if native:
         ref=p.GetShaderReflection(stage)
@@ -316,6 +319,52 @@ def preshading_bindings(replay, pipe, frame, native):
             result["look_header"] = list(struct.iter_unpack("<4e", bytes(data)[:32 * 8]))
             break
     return result
+
+
+def preshading_adhoc_ab(replay, pipe, frame, event, read, stock):
+    """Patch two captured Look coefficients in the viewer Pre-Shading replay."""
+    amplitude, exponent = {
+        4188: (0.1620297, 0.7777424),
+        12902: (0.2815956, 1.351659),
+    }[frame]
+    source = subprocess.check_output(
+        [os.environ.get("BOTW_SPIRV_CROSS", "spirv-cross"), "-", "--vulkan-semantics"],
+        input=bytes(pipe.GetShaderReflection(stage).rawBytes)).decode("utf-8")
+    original = pipe.GetShader(stage)
+    targets = {key: pipe.GetOutputTargets()[index] for index, key in enumerate(("shadow", "fog"))}
+    pattern = r"(\b(_\d+\._m4)\[(_\d+)\] = texelFetch\(_\d+, ivec2\(16 \+ \3, 0\), 0\);)"
+
+    def sample():
+        replay.SetFrameEvent(event, True)
+        return {key: read(binding) for key, binding in targets.items()}
+
+    results = {}
+    for label, amp, exp in (("round_trip", None, None), ("amplitude_only", amplitude, None),
+                            ("both", amplitude, exponent)):
+        shader_source = source
+        if amp is not None:
+            def substitute(match):
+                assignment, field, index = match.groups()
+                changes = "\n        if ({0} == 0) {1}[0].w = {2};".format(index, field, amp)
+                if exp is not None:
+                    changes += "\n        if ({0} == 2) {1}[2].x = {2};".format(index, field, exp)
+                return assignment + changes
+            shader_source, count = re.subn(pattern, substitute, source)
+            assert count == 1, "Expected one Look.adhoc load"
+        replacement, errors = replay.BuildTargetShader(
+            "main", rd.ShaderEncoding.GLSL, shader_source.encode("utf-8"),
+            rd.ShaderCompileFlags(), stage)
+        assert replacement != rd.ResourceId.Null(), errors
+        replay.ReplaceResource(original, replacement)
+        try:
+            results[label] = sample()
+        finally:
+            replay.RemoveReplacement(original)
+            replay.FreeTargetResource(replacement)
+        restored = sample()
+        assert all(restored[key][3] == stock[key][3] for key in targets), "Pre-Shading restoration mismatch"
+    assert all(results["round_trip"][key][3] == stock[key][3] for key in targets), "GLSL round-trip mismatch"
+    return results
 
 
 def field_composition(replay, actions, textures, pre_event, display_event, targets, read, native):
@@ -667,6 +716,7 @@ def pixel(image,x,y):
 
 def compare(a,b):
     errors=[0.]*7
+    adhoc_errors = {label: [0.0] * 2 for label in b.get("adhoc_ab", {})}
     wet_native = wet_renderer = wet_error = wet_active_union = wet_error_active = 0
     severe_shadow_tiles = Counter()
     severe_shadow_pixels = {}
@@ -722,6 +772,11 @@ def compare(a,b):
             as_,bs=pixel(a["shadow"],x,y),pixel(b["shadow"],x,y)
             tx = bs[2] - as_[2]
             fog_signed = [v - u for u, v in zip(pixel(a["fog"], x, y)[:3], pixel(b["fog"], x, y)[:3])]
+            for label, images in b.get("adhoc_ab", {}).items():
+                adhoc_errors[label][0] += abs(pixel(images["shadow"], x, y)[2] - as_[2])
+                original_fog = pixel(a["fog"], x, y)[:3]
+                adhoc_errors[label][1] += sum(abs(v - u) for u, v in
+                                             zip(original_fog, pixel(images["fog"], x, y)[:3])) / 3
             for j, value in enumerate((1, tx, abs(tx), *fog_signed, *map(abs, fog_signed))):
                 atmosphere_ranges[distance_band][j] += value
             wet_native += as_[1] > 0
@@ -776,6 +831,9 @@ def compare(a,b):
     if capture_preshading_bindings:
         report["preshading_bindings"] = {
             "original": a["preshading_bindings"], "renderer": b["preshading_bindings"]}
+    if adhoc_errors:
+        report["adhoc_ab"] = {label: {"transmittance_mae_codes": tx / n, "fog_rgb_mae": fog / n}
+                              for label, (tx, fog) in adhoc_errors.items()}
     return report
 
 

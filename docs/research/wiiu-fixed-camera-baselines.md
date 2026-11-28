@@ -988,11 +988,21 @@ the viewer's half-float `Look` header before composition.
 | Ad hoc fog amplitude (`e30.w` / `Look[16].w`) | 0.1620 | 0.3362 | 0.2816 | 0.0790 |
 | Ad hoc fog zenith exponent (`e29.z` / `Look[18].x`) | 0.7777 | 1.6133 | 1.3517 | 0.5000 |
 
-The ad hoc amplitude bias is consistent with the sign change
-in measured transmittance. Its magnitude in the final result
-still needs a controlled coefficient swap, since the shader
-also combines height fog and the view mask. Prioritize
-the humidity-to-ad-hoc writer before fitting fog colors.
+Use `BOTW_STAGE_ADHOC_AB=1` with the same viewer pair to
+override `Look[16].w` and optionally `Look[18].x` in the
+offline Pre-Shading replay. The unmodified SPIRV-Cross
+GLSL round trip and restoration match the original viewer
+Shadow and Fog buffers byte-for-byte in each run.
+
+| View | Texels | Transmittance MAE, stock → amplitude → both (8-bit codes) | Fog RGB MAE, stock → amplitude → both (linear) |
+| --- | ---: | --- | --- |
+| 4188 day | 56,822 | 10.608 → 6.502 → 6.496 | 0.02451 → 0.01355 → 0.01352 |
+| 12902 night | 57,228 | 3.884 → 1.736 → 1.706 | 0.002372 → 0.000999 → 0.000972 |
+
+The amplitude change explains most of the improvement in
+this two-parameter test. Additional inputs still produce
+residual error. Prioritize the humidity-to-ad-hoc writer
+before fitting fog colors.
 
 #### LightPrePass two-layer draw in frame 4188
 
