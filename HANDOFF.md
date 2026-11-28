@@ -104,6 +104,16 @@ with the event map as a reference for matching pipeline state.
 
 ## Continue here
 
+Prioritize scene-scale mismatches and missing effects in the fixed-camera
+and motion baselines. The
+[registered snow-day comparison](docs/research/wiiu-fixed-camera-baselines.md#snow-day-cloud-projector-and-wind-driven-fog)
+now reproduces native cloud placement with `--cloud-shadow-offset` and
+uses the wind-driven fog route. Matched field HDR MAE is 0.14270
+(control 0.55268). Next implement the
+[3 m foreground turf path](docs/research/wiiu-fixed-camera-baselines.md#snow-day-foreground-vegetation),
+using the native 75-draw A/B as its first validation. Record smaller
+discrepancies at their module checkpoints for later parity work.
+
 The first matched visual pair is in
 [the Tarrey Town checkpoint](docs/research/wiiu-paired-tarrey-3830.md).
 Use the five documented map flags for the post-construction object
@@ -169,9 +179,11 @@ BC3 mips reduce the 13×13 depth MAE from 0.717 m to 0.151 m,
 with a remaining central miss. Drawing depth and RT0/1/3 together
 restores class 4 across the 169-sample AO receiver patch. Its
 Expand B MAE is 2.071 codes (control 3.178). The exact receiver
-remains blue 255 (native 0). The fixture still supplies tile
-selection and density. Trace the live writer and compare the per-vertex
-summary normals and alpha at the blocking card.
+remains blue 255 (native 0). Both versions sample authored mip 2 at
+the blocking fragment. A UV shift yields alpha 0.297246 in the viewer
+against 0.321904 in the game and straddles the 0.5 test after the
+0.2 bias. Keep that point for the final parity pass. The fixture still
+supplies tile selection and density.
 [DrawCross depth A/B](docs/research/wiiu-deferred-shading.md#independent-drawcross-camera-depth-ab)
 Native captures are 4188 and 12902.
 

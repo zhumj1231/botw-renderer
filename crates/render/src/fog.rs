@@ -50,7 +50,7 @@ use bevy::shader::ShaderRef;
 use asset_format::light::GreyImage as GreyTexture;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 
-use crate::climate::{Climate, Weather};
+use crate::climate::{CLOUDY, Climate, THUNDERSTORM, Weather};
 use crate::daynight::{DAY_EV100, Environment, Sky, TimeOfDay};
 use crate::look::{LOOK_NOISE, Look, LookNoise, LookSkyLut, LookSystems, LookTexture};
 
@@ -715,16 +715,19 @@ fn finish_noise(mut loading: ResMut<NoiseLoading>, mut noise: ResMut<LookNoise>)
 /// The air's moisture in percent, like the game's `TempMgr` (field +0x28,
 /// `0x0365d3c4`, docs/research/wiiu-deferred-shading.md): each game hour
 /// and on a change of climate a new target between the climate's
-/// `MoistureMin` and `MoistureMax` (in the upper half from 5 to 9 o'clock),
-/// plus the weather's `AddMoisture`; the value follows it by a tenth per
-/// 30 Hz frame, at most 0.1 per frame. In the field its hundredth is the
-/// strength of the height fog.
+/// `MoistureMin` and `MoistureMax` in the ordinary fog route. Wind
+/// determines the base target in climates using the snow fog route.
+/// Weather adds moisture and can retain it after precipitation. In field
+/// palettes the current humidity divided by 100 gives the fog strength.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Moisture {
     pub percent: f32,
     /// The target's base and what it was rolled for (day, hour, climate).
     base: f32,
     rolled: Option<(u32, u32, usize)>,
+    /// TempMgr +0x64 and +0x68, with the hold converted to game hours.
+    wet_hours: f32,
+    weather_added: f32,
 }
 
 impl Moisture {
@@ -748,35 +751,55 @@ fn moisture_roll(day: u32, hour: u32, climate: usize) -> f32 {
     (x >> 40) as f32 / (1u64 << 24) as f32
 }
 
-/// The weather's added moisture (`WeatherInfluence_N.AddMoisture`) as the
-/// game's `TempMgr` picks it: N = 0 for cloudy and thunderstorm, 1 for rain
-/// in sunshine, 2 for rain and snow, 3 for heavy rain, heavy snow and
-/// thunder rain; nothing in clear weather.
-fn weather_moisture(environment: &Environment, weather: usize) -> f32 {
-    let index = match weather {
-        1 | 6 => 0,
-        8 => 1,
-        2 | 4 => 2,
-        3 | 5 | 7 => 3,
-        _ => return 0.0,
-    };
-    environment
-        .weather_influences
-        .get(index)
-        .map_or(0.0, |i| i.add_moisture)
+/// JP v208: at 0x0365d9f4, a nonzero FogType replaces the random
+/// climate target with 60 times the world wind divided by 10 m/s.
+fn wind_moisture(wind_speed: f32) -> f32 {
+    60.0 * (wind_speed / 10.0).max(0.0)
 }
 
-/// The target the moisture heads for.
-// SI-SKY-12: moisture roll hash and arrival test are ours, not sead::Random.
-fn moisture_target(base: f32, environment: &Environment, weather: &Weather) -> f32 {
-    // The game adds the weather's once its change is nearly done (the
-    // weather transition at 0.9, `0x0365d3c4`).
-    let added = if weather.transition >= 0.9 {
-        weather_moisture(environment, weather.arriving)
-    } else {
-        0.0
-    };
-    (base + added).min(100.0)
+impl Moisture {
+    // SI-SKY-12: the weather-arrival gate uses the viewer's transition.
+    // The time-event shortcut and unusually fast native chase are omitted.
+    fn target(
+        &mut self,
+        environment: &Environment,
+        weather: &Weather,
+        elapsed_hours: f32,
+        wind_speed: Option<f32>,
+    ) -> f32 {
+        let active = weather.moisture_entry().map(|(index, hold)| {
+            let added = environment
+                .weather_influences
+                .get(index)
+                .copied()
+                .unwrap_or_default();
+            (added.add_moisture, hold)
+        });
+        let retained = if self.wet_hours > 0.0 {
+            self.weather_added
+        } else {
+            0.0
+        };
+        if let Some((added, hold)) = active {
+            self.wet_hours = hold;
+            if !matches!(weather.arriving, CLOUDY | THUNDERSTORM) {
+                self.weather_added = added;
+            }
+        } else {
+            self.wet_hours = (self.wet_hours - elapsed_hours).max(0.0);
+        }
+        if let Some(speed) = wind_speed {
+            let extra = if self.wet_hours > 0.0 {
+                self.weather_added
+            } else {
+                0.0
+            };
+            return wind_moisture(speed) + extra;
+        }
+        active.map_or(self.base.min(100.0) + retained, |(added, _)| {
+            (self.base + added).min(100.0)
+        })
+    }
 }
 
 fn update_moisture(
@@ -784,6 +807,8 @@ fn update_moisture(
     climate: Option<Res<Climate>>,
     weather: Option<Res<Weather>>,
     environment: Option<Res<Environment>>,
+    wind: Option<Res<crate::grass::GrassWind>>,
+    epoch: Option<Res<crate::ready::SceneEpoch>>,
     time: Res<Time>,
     mut moisture: ResMut<Moisture>,
 ) {
@@ -795,19 +820,32 @@ fn update_moisture(
     let Some(defines) = environment.climates.get(climate.current) else {
         return;
     };
+    if epoch.is_some_and(|epoch| epoch.is_changed()) {
+        *moisture = Moisture::default();
+    }
     let hour = (time_of_day.hours.max(0.0) as u32) % 24;
     let key = (time_of_day.day, hour, climate.current);
     let first = moisture.rolled.is_none();
     if moisture.rolled != Some(key) {
         let mut r = moisture_roll(key.0, key.1, key.2);
-        if (5..10).contains(&hour) {
+        if defines.fog_type != 1 && (5..10).contains(&hour) {
             r = r * 0.5 + 0.5;
         }
         let (min, max) = defines.moisture;
         moisture.base = min + (max - min) * r;
         moisture.rolled = Some(key);
     }
-    let target = moisture_target(moisture.base, &environment, &weather);
+    let wind_speed = (defines.fog_type != 0).then(|| {
+        wind.as_deref().map_or(defines.wind_power, |wind| {
+            wind.world_speed_for(defines.wind_power)
+        })
+    });
+    let target = moisture.target(
+        &environment,
+        &weather,
+        time_of_day.speed.max(0.0) * time.delta_secs(),
+        wind_speed,
+    );
     if first {
         moisture.percent = target;
         return;
@@ -827,6 +865,7 @@ fn update_moisture(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::climate::{HEAVY_RAIN, SNOW};
     use asset_format::env::Influence;
 
     /// The sky at `hours` in the plain climate and clear weather.
@@ -965,26 +1004,53 @@ pub(crate) mod tests {
         assert!(rolls.windows(2).any(|w| w[0] != w[1]));
         let mut environment = Environment::fallback();
         let weather = Weather::default();
+        let mut moisture = Moisture {
+            base: 12.0,
+            ..default()
+        };
         // Clear weather adds nothing, cloudy its influence's `AddMoisture`.
-        assert_eq!(moisture_target(12.0, &environment, &weather), 12.0);
+        assert_eq!(moisture.target(&environment, &weather, 0.0, None), 12.0);
         environment.weather_influences = (0..4)
             .map(|i| Influence {
                 add_moisture: 10.0 * (i + 1) as f32,
                 ..Influence::default()
             })
             .collect();
-        let mut weather = Weather::settled(1);
-        assert_eq!(moisture_target(12.0, &environment, &weather), 22.0);
+        let mut weather = Weather::settled(CLOUDY);
+        assert_eq!(moisture.target(&environment, &weather, 0.0, None), 22.0);
         // Not while it is still blowing in.
         weather.transition = 0.5;
-        assert_eq!(moisture_target(12.0, &environment, &weather), 12.0);
-        let weather = Weather::settled(3);
-        assert_eq!(moisture_target(90.0, &environment, &weather), 100.0);
+        assert_eq!(moisture.target(&environment, &weather, 0.0, None), 12.0);
+        let weather = Weather::settled(HEAVY_RAIN);
+        moisture.base = 90.0;
+        assert_eq!(moisture.target(&environment, &weather, 0.0, None), 100.0);
         // Its hundredth is the height fog's strength.
         let moisture = Moisture {
             percent: 20.0,
             ..Moisture::default()
         };
         assert!((moisture.fog() - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn snow_climate_fog_follows_wind_and_retains_weather_moisture() {
+        let mut environment = Environment::fallback();
+        environment.weather_influences[2].add_moisture = 20.0;
+        let mut moisture = Moisture {
+            base: 2.5,
+            ..default()
+        };
+        let clear = Weather::default();
+        let snow = Weather::settled(SNOW);
+        assert_eq!(moisture.target(&environment, &clear, 0.0, Some(10.0)), 60.0);
+        assert_eq!(moisture.target(&environment, &snow, 0.0, Some(5.0)), 50.0);
+        assert_eq!(
+            moisture.target(&environment, &clear, 1.0 / 60.0, Some(5.0)),
+            50.0
+        );
+        assert_eq!(
+            moisture.target(&environment, &clear, 1.0 / 60.0, Some(5.0)),
+            30.0
+        );
     }
 }

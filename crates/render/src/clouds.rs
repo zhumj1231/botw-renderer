@@ -46,10 +46,16 @@ const NOISE_SIZE: usize = 256;
 
 pub(crate) mod reduced;
 
-pub struct CloudsPlugin;
+pub struct CloudsPlugin {
+    pub shadow_offset: Option<Vec2>,
+}
+
+#[derive(Resource)]
+pub(crate) struct InitialShadowOffset(Option<Vec2>);
 
 impl Plugin for CloudsPlugin {
     fn build(&self, app: &mut App) {
+        app.insert_resource(InitialShadowOffset(self.shadow_offset));
         load_internal_asset!(app, COMMON, "clouds_common.wgsl", Shader::from_wgsl);
         load_internal_asset!(app, SHADER, "clouds.wgsl", Shader::from_wgsl);
         // Made here so every material that shows cloud shadows finds it.
@@ -1242,7 +1248,10 @@ pub fn update_clouds(
     mut backlight: Local<MoonBacklight>,
     mut random: ResMut<GlobalRandom>,
     world_wind: Option<Res<crate::grass::GrassWind>>,
-    epoch: Option<Res<crate::ready::SceneEpoch>>,
+    (epoch, shadow_offset): (
+        Option<Res<crate::ready::SceneEpoch>>,
+        Res<InitialShadowOffset>,
+    ),
     cameras: Query<(&GlobalTransform, Option<&bevy::camera::Exposure>), crate::camera::MainCamera>,
     state: SkyState,
     (mut shadows, mut now): (ResMut<CloudShadows>, ResMut<CloudsNow>),
@@ -1264,10 +1273,16 @@ pub fn update_clouds(
     if new_scene {
         *last_share = f32::NEG_INFINITY;
         *blend = CloudBlend::default();
-        *spots = Some(DensitySpots::reset(random));
+        *spots = None;
         *backlight = MoonBacklight::default();
     }
-    let spots = spots.get_or_insert_with(|| DensitySpots::reset(random));
+    let spots = spots.get_or_insert_with(|| {
+        let mut spots = DensitySpots::reset(random);
+        if let Some(offset) = shadow_offset.0 {
+            spots.shadow = ShadowDrift::new(offset);
+        }
+        spots
+    });
     let (Ok((camera, exposure)), Ok((mut transform, material))) =
         (cameras.single(), domes.single_mut())
     else {

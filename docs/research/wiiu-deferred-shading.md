@@ -608,9 +608,38 @@ pixels after this draw. All 169 half-resolution receiver patch
 samples are now valid class 4. The exact receiver still differs
 by 255 blue codes, alongside the remaining central depth miss.
 The fixture supplies measured tile parameters and approximates the
-terrain summary, wind and color inputs (SI-GRS-11). Prioritize the
-blocking card's terrain-summary channels and authored-mip selection
-before enabling arbitrary-camera placement.
+terrain summary, wind and color inputs (SI-GRS-11). Arbitrary-camera
+placement still needs a live tile-record writer.
+
+**Remaining contact pixel.** At full pixel (492, 442) the six tested
+native E4621 triangles correspond to six triangles in viewer E19585.
+Native primitive 10 has geometric depth 19.443419 m and passes.
+Viewer primitive 3354 has geometric depth 19.442282 m and discards.
+RenderDoc Pixel History reports a shader discard for all six viewer
+fragments. Debug Pixel on the matching primitives gives:
+
+| Fragment input or result | Native E4621, primitive 10 | Viewer E19585, primitive 3354 |
+| --- | ---: | ---: |
+| Perspective UV | (0.224897, 0.198501) | (0.223044, 0.205781) |
+| Slope factor | 1.000000 | 1.000000 |
+| Chosen authored mip, inferred from BC3 readback and screen derivatives | 2 | 2 |
+| Texture sample alpha | 0.321904 | 0.297246 |
+| Cutout value, after adding 0.2 and multiplying by slope | 0.521904 | 0.497246 |
+| Alpha test reference | 0.500000 | 0.500000 |
+
+For replay, use the two events and primitive IDs above. In the native
+fragment trace, read `ImageSampleImplicitLod` on `textureUnitPS3`.
+In the viewer trace, read the same operation in `outside_card`.
+Both bindings use linear min/mag, point mip and repeating U/V.
+The sampler upper limits are 13 and 32, respectively. Perspective
+interpolation of post-VS UVs gives approximate unclamped LODs
+1.733 and 1.724. Bilinear sampling of the captured BC3 mip 2
+reproduces the alpha values within 0.0005 on both sides.
+The observed material difference follows the UV change at the
+fragment, including the shift of projected vertices. Root height,
+normal and wind still need separate inputs for attribution. Keep
+this single-pixel case for the final parity pass and use existing
+captures to investigate broader scene differences first.
 
 #### Live blade and tuft coverage
 
@@ -1644,7 +1673,7 @@ Weather update `0x036425b8` each frame rewrites objects ( `EnvPalette` fields to
 - `fog_inner`: Color `fog_scatter` x coefficients, Start/End/Damp
   indoor-value manager.
 
-Humidity (`mMgrs[4]` = `TempMgr`field +0x28, `TEMPMGR_UpdateMoisture` `0x0365d3c4`): objective = `MoistureMin + (MoistureMax − MoistureMin)·r` (`TEMPMGR_LerpClimateMoisture`), r is accidental [01), re-selected at the change of hour (`time/15`) or climate; from 5 to 9 hours r → 0.5 + 0.5r (`0x0365d2f0`When the weather transition is completed (≥ 0.9), the weather values of the environment manager (by type of weather) are added to the target; no more than 100; special cases (time flag +0x12e → 7.5, `FUN_036774b4`) not disassembled. The meaning extends to the objective: `m += (t − m)(1 − 0.9^Δ)`step-in `[0.01Δ, 0.1Δ]` (0.5Δ in special case) Reset `TempMgr` `0x0365cd68` (names designer) `0x0365ce08`, object 0x7c and the beginning of the scene `0x03673f6c`challenge `0x03677028` Unconditional, the condition before him only chooses `mMgrs[4]`; Ghidra, 2026-10-01 puts `+0x28` = 0: **Each scene starts with humidity.** And you chase it to the target, not straight away. `+0x64` = 0, bloom multipliers `+0x74` = `+0x78` = 1.0, `+0x10`, `+0x14`, `+0x18`, `+0x2c`, `+0x30`, `+0x34` = 23.0, `+0x44` = 0.4, `+0x48` = 50.0, `+0x4c` = −50.0, `+0x70` = 0.2, `+0x58` = `+0x5c` = −1, `+0x20`, `+0x24`, `+0x50`, `+0x54`, `+0x60`, `+0x68`, `+0x6c` = 0. **Hypothesis:** 23.0 is the default temperature (°C), −1 is “hour/climate not selected” (then the first frame throws a new target); the meaning of other fields is not traced.
+Humidity (`mMgrs[4]` = `TempMgr`field +0x28, `TEMPMGR_UpdateMoisture` `0x0365d3c4`): objective = `MoistureMin + (MoistureMax − MoistureMin)·r` (`TEMPMGR_LerpClimateMoisture`), r is accidental [01), re-selected at the change of hour (`time/15`) or climate; from 5 to 9 hours r → 0.5 + 0.5r (`0x0365d2f0`When the weather transition is completed (≥ 0.9), the weather values of the environment manager (by type of weather) are added to the target; no more than 100; Time flag +0x12e can force 7.5. The nonzero FogType branch is now traced in the [snow-day comparison](wiiu-fixed-camera-baselines.md#snow-day-cloud-projector-and-wind-driven-fog): the target follows world wind and retained weather moisture. The meaning extends to the objective: `m += (t − m)(1 − 0.9^Δ)`step-in `[0.01Δ, 0.1Δ]` (0.5Δ in special case) Reset `TempMgr` `0x0365cd68` (names designer) `0x0365ce08`, object 0x7c and the beginning of the scene `0x03673f6c`challenge `0x03677028` Unconditional, the condition before him only chooses `mMgrs[4]`; Ghidra, 2026-10-01 puts `+0x28` = 0: **Each scene starts with humidity.** And you chase it to the target, not straight away. `+0x64` = 0, bloom multipliers `+0x74` = `+0x78` = 1.0, `+0x10`, `+0x14`, `+0x18`, `+0x2c`, `+0x30`, `+0x34` = 23.0, `+0x44` = 0.4, `+0x48` = 50.0, `+0x4c` = −50.0, `+0x70` = 0.2, `+0x58` = `+0x5c` = −1, `+0x20`, `+0x24`, `+0x50`, `+0x54`, `+0x60`, `+0x68`, `+0x6c` = 0. **Hypothesis:** 23.0 is the default temperature (°C), −1 is “hour/climate not selected” (then the first frame throws a new target); the meaning of other fields is not traced.
 
 Total high-altitude fog of the field: `H = sat((min(Y camera, 250) − y′ − FogStart)/(FogEnd − FogStart))·humidity/100`, color `FogColor`, y' = y + 25·(2·noise − 1), noise - channel R texture `cloud_noise` (64×64 BC4, `SystemModel.Tex2.sbfres`, sampler0 material = `uking_tex0`) on the world x/z·0.001. Internal D - `YFog` only inside `inner_mask`.
 

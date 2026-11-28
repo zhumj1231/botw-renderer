@@ -158,3 +158,120 @@ Use pattern `renderer-weather-scaled-%d_capture.rdc` to compare
 the weather-scaled runs and `renderer-weather-scaled-%d-clear_capture.rdc`
 with `BOTW_DAY_NIGHT_FRAMES=142924` for the additional clear control.
 The isolated fog experiment uses `renderer-weather-adhoc-%d_capture.rdc`.
+
+### Snow-day cloud projector and wind-driven fog
+
+The native shadow gap appears after Expand. At half pixel (272, 237),
+both paths write 255 in Expand red. Native pre-shading E11337
+still writes 255, while the previous viewer writes 17. Shader
+debugging traces those values to projected cloud-mask samples of
+1.000000 and 0.066316 at different UVs. The 1024×1024 BC4
+mask matches between the paths at all 11 mips.
+
+The native fragment reads the projector's W, U and V rows from
+`uf_remappedPS[22..24]` and `proj_shadow_off` from
+`[27].z` (0 in this frame). At the world origin the unshifted
+projector UV is (0.5, 0.5). Dividing U.w and V.w by W.w and
+subtracting 0.5 yields the native translation, in texture repeats.
+Run [validate_snow_cloud_projector.py](../../tools/research/validate_snow_cloud_projector.py)
+to recover it from this capture. For the fixed sky and camera set
+`--cloud-shadow-offset -0.717248672,-0.063380493` alongside the
+clear control. The flag seeds the live cloud projector's existing
+drift; `--freeze-animation` holds it for the comparison.
+
+The local JP v208 RPX provides a second independent change. In
+`TempMgr`, `0x0365d9f4` calls the climate FogType getter
+`0x036774b4`. When FogType is nonzero, `0x0365da04`
+calls the world wind getter `0x03672fe8`. Through
+`0x0365da3c` the new target is
+`60 * max(wind_mps/10, 0) + retained_weather_moisture`.
+The divisors and multipliers are at `0x10301538` and
+`0x1030153c`. For ordinary climates the target still uses
+the random regional humidity. The hour-5–9 bias at
+`0x0365d368..0x0365d38c` is skipped for FogType 1.
+The Switch decompilation exposes the same bias guard in
+[`TempMgr::calcRandomMoisture`](https://github.com/zeldaret/botw/blob/master/src/KingSystem/World/worldTempMgr.cpp),
+while the wind formula here comes from the Wii U executable.
+
+The existing weather timer supplies 15 angle degrees after rain
+and 0.5 after snow (one game hour and two game minutes).
+The renderer shares this table between bloom and humidity. In this
+frozen dry baseline the climate's 10 m/s wind gives a 60% target,
+which reaches the surface-fog look texel as 0.600098 in FP16.
+The renderer's deterministic initial wind, its weather-arrival
+input and the native event-specific humidity chase remain distinct
+cases to audit (SI-SKY-12).
+
+| Controlled viewer case at 09:05 | Pre-shading shadow R MAE, 8-bit codes | Fog RGB MAE, linear | Display-input HDR RGB MAE, linear |
+| --- | ---: | ---: | ---: |
+| Clear control | 156.3235 | 0.08489 | 0.55268 |
+| Native cloud offset | 2.0341 | 0.08489 | 0.16915 |
+| Wind-driven fog | 156.3235 | 0.00581 | 0.48934 |
+| Both changes | 2.0341 | 0.00581 | 0.14270 |
+
+All four use 81,916 matched class-4 half pixels and Expand R
+MAE is 1.7806 codes. The combined run's transmission MAE is
+2.8414 codes against 25.0998 in the original clear control.
+The screenshots recover the large bright slope and the blue haze
+in the shaded valley. They still differ in snow-surface vegetation,
+the player and far geometry. Use the stage numbers for a
+same-camera lighting comparison.
+
+Run the same stage validator with
+`BOTW_RENDERER_CAPTURE_PATTERN=renderer-weather-registered-%d_capture.rdc`
+and `BOTW_DAY_NIGHT_FRAMES=142924` for the combined case.
+Set `BOTW_SNOW_VIEWER_CAPTURE=renderer-weather-registered-142924_capture.rdc`
+for the projector validation to read the combined viewer's fog texel.
+
+### Snow-day foreground vegetation
+
+The registered snow-day comparison still lacks the tall white foreground
+blades. Pixel History at (354, 576) finds E5158, primitive 9, writing
+the bright foreground into RT1. Its vertex stage uses two packed
+`R8G8B8A8_UINT` attributes in an 8-byte stride, with VS texture
+slots 0–3 bound to the 256² mow, 512² wide mow, 128² terrain summary
+and 320×64 wind swell maps. The fragment has no sampled resources.
+This signature and the RT0/1/3 writes match program 3 of
+`uking_flower_turf` in the JP v208 flower archive. In
+`Model/Terrain.sbfres`, shape `TeraFlower/DrawTurf__Turf` uses
+material `Turf`, which assigns that shader. Earlier
+`DrawCross` draws bind the separate 256×128 alpha atlas.
+
+E5107–E5329 contain 75 draws of this pipeline across 18 tiles of
+3×3 m, with 2,860 triangles. Run
+[validate_snow_turf.py](../../tools/research/validate_snow_turf.py)
+on frame 142924 to discard the turf fragment during replay. The
+A/B changes 56,633 camera-depth pixels, including 16,011 in the
+foreground rectangle x=[140,545), y=[470,685). Within the same
+rectangle 5,524 G-buffer albedo RGB pixels change. The tall white
+strands vanish in the saved final image. Shorter scatter is still
+visible, so the next pass should reproduce the 3 m turf before
+adding other ground detail.
+
+The JP RPX relocations at `0x103382fc` and `0x10338304`
+refer to vertex construction `0x0390b01c` and index writing
+`0x0390b630`. The per-variant vertex count includes the 6,400
+factor at `0x0390ae48`; the index count includes the 19,200 factor
+at `0x0390aed4`. E5158 draws 29 triangles using indices
+24993–25079 and base vertex 38400. Each template contains 6,400
+triangles before binning. Sorting by the same 4×4 Morton rule used
+by DrawCross reproduces the two sorted regions through the last
+referenced vertex. All 75 draws are contiguous bin prefixes, with
+one compatible length multiplier interval per tile. E5158 uses
+29 of bucket 3's 504 triangles. The shared ratio for that 3 m tile
+lies in [0.0577617, 0.0580645).
+
+The generator can reuse the existing `sead::Random` step at
+`0x030c499c`. Its first four draws at `0x0390b0fc`,
+`0x0390b118`, and the branch pairs at `0x0390b198/0x0390b1b4`
+or `0x0390b210/0x0390b22c` feed two Box–Muller samples.
+`0x10338084` and `0x10338088` hold `-2` and `2π`.
+There are later random draws for the remaining packed attributes.
+The float constants used by the packing block at `0x0390b4f0`–
+`0x0390b570` include 255 and 127. Verify the remaining draw order
+and quantization against the unsorted template before comparing
+the binned index lists.
+
+The next implementation needs the original template generator,
+the per-tile selection and density writer, and the terrain and wind
+inputs. The independent viewer's turf path remains pending.

@@ -78,6 +78,7 @@ usage: render [options]
   --shadow-cascades <a,b,c>  override the three shadow split distances (metres)
   --shadow-fixture <json>   use measured shadow projection in a fixed-camera screenshot
   --cross-card-fixture <json>   draw generated ground-cover cards for a fixed-camera test
+  --cloud-shadow-offset u,v   initial cloud projector offset in texture repeats
   --time <HH:MM>   time of day to start at (default 10:00); screenshots
                    hold it still
   --weather <name> keep one weather everywhere: bluesky, cloudy, rain,
@@ -121,6 +122,7 @@ struct Args {
     shadow_cascades: Option<[f32; 3]>,
     shadow_fixture: Option<PathBuf>,
     cross_card_fixture: Option<PathBuf>,
+    cloud_shadow_offset: Option<Vec2>,
     /// Time of day to start at, in hours.
     time: Option<f32>,
     /// Weather to keep everywhere (index into `env::WEATHERS`).
@@ -153,6 +155,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         shadow_cascades: None,
         shadow_fixture: None,
         cross_card_fixture: None,
+        cloud_shadow_offset: None,
         time: None,
         weather: None,
         resolution: None,
@@ -189,6 +192,17 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--projection" => args.projection = parse_projection(&value()?)?,
             "--shadow-fixture" => args.shadow_fixture = Some(value()?.into()),
             "--cross-card-fixture" => args.cross_card_fixture = Some(value()?.into()),
+            "--cloud-shadow-offset" => {
+                let text = value()?;
+                let (u, v) = text
+                    .split_once(',')
+                    .ok_or("--cloud-shadow-offset needs u,v")?;
+                let offset = Vec2::new(parse_number(u)?, parse_number(v)?);
+                if !offset.is_finite() || offset.abs().max_element() > 1.0 {
+                    return Err("--cloud-shadow-offset components must be within [-1, 1]".into());
+                }
+                args.cloud_shadow_offset = Some(offset);
+            }
             "--shadow-cascades" => {
                 let text = value()?;
                 let distances: Vec<f32> = text.split(',').map(parse_number).collect::<Result<_, _>>()?;
@@ -456,7 +470,9 @@ fn main() -> AppExit {
         cast::CastPlugin { cast },
     );
     let sky = (
-        clouds::CloudsPlugin,
+        clouds::CloudsPlugin {
+            shadow_offset: args.cloud_shadow_offset,
+        },
         fog::FogPlugin {
             assets: args.assets.clone(),
         },

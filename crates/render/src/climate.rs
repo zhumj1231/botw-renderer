@@ -1063,15 +1063,18 @@ impl Default for Moisture {
 /// (`TEMPMGR_UpdateMoisture` `0x0365d3c4`: `WeatherMgr+0x14` ≥ 0.9).
 const MOISTURE_ARRIVED: f32 = 0.9;
 
-impl Moisture {
-    /// Which `WeatherInfluence_N` entry weather `weather` sets the bloom
-    /// to and for how many game hours it holds afterwards (`TempMgr+0x64`:
+impl Weather {
+    /// The active `WeatherInfluence_N` entry for moisture and bloom, and
+    /// how many game hours it holds afterwards (`TempMgr+0x64`:
     /// 15 or 0.5 of the game's units, an hour or two minutes); none under
     /// a clear sky.
-    fn entry(weather: usize) -> Option<(usize, f32)> {
+    pub(crate) fn moisture_entry(&self) -> Option<(usize, f32)> {
+        if self.transition < MOISTURE_ARRIVED {
+            return None;
+        }
         // `TimeMgr`'s units: 15 per game hour.
         let hours = |units: f32| units / 15.0;
-        match weather {
+        match self.arriving {
             CLOUDY | THUNDERSTORM => Some((0, hours(0.5))),
             RAIN => Some((2, hours(15.0))),
             SNOW => Some((2, hours(0.5))),
@@ -1081,14 +1084,14 @@ impl Moisture {
             _ => None,
         }
     }
+}
 
+impl Moisture {
     /// Where the factors end up under `weather` and stay (what the viewer
     /// shows without the chase, e.g. in tests).
     pub fn settled(weather: &Weather, entries: &[Influence]) -> Self {
         let mut moisture = Self::default();
-        if weather.transition >= MOISTURE_ARRIVED
-            && let Some((index, _)) = Self::entry(weather.arriving)
-        {
+        if let Some((index, _)) = weather.moisture_entry() {
             let entry = entries.get(index).copied().unwrap_or_default();
             moisture.bloom_threshold = entry.bloom_threshold;
             moisture.bloom_intensity = entry.bloom_intensity;
@@ -1104,17 +1107,13 @@ impl Moisture {
             // 1 and the chase after it (about 3 s) are left out.
             *self = Self {
                 clock: Some(clock),
-                wet_hours: Self::entry(weather.arriving)
-                    .filter(|_| weather.transition >= MOISTURE_ARRIVED)
-                    .map_or(0.0, |(_, hold)| hold),
+                wet_hours: weather.moisture_entry().map_or(0.0, |(_, hold)| hold),
                 ..Self::settled(weather, entries)
             };
             return;
         };
         let passed = (clock - last).max(0.0);
-        let arrived = (weather.transition >= MOISTURE_ARRIVED)
-            .then(|| Self::entry(weather.arriving))
-            .flatten();
+        let arrived = weather.moisture_entry();
         let target = match arrived {
             Some((index, hold)) => {
                 self.wet_hours = hold;

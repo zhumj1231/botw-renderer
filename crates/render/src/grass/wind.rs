@@ -399,6 +399,11 @@ impl GrassWind {
         (self.speed, self.direction)
     }
 
+    /// Weather reads the current climate's power even between grass steps.
+    pub(crate) fn world_speed_for(&self, climate_power: f32) -> f32 {
+        climate_power * self.multiplier
+    }
+
     /// Rolls the multiplier and the direction when the game `hour` (hours
     /// since the first midnight) changes (`0x03667d20`); the first hour
     /// seen only starts the count.

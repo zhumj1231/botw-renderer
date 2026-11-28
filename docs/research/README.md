@@ -13,6 +13,15 @@ records the current checkpoint and how to run the renderer.
 For a walkthrough of the outdoor frame and the seven study topics,
 read the [Chinese field guide](reading-an-outdoor-frame.zh-CN.md).
 
+## Visual parity priorities
+
+Use the fixed-camera pairs and representative motion to prioritize
+visible differences. Missing effects and differences visible at normal
+viewing scale take precedence. For a path that is already visually close,
+keep its remaining discrepancies in the module notes with the capture,
+reproduction steps, measured error and a discriminating experiment.
+Resume those cases after the larger gaps have been addressed.
+
 ## Before researching a module
 
 1. Read the module notes and search for work already done. Search by visible
@@ -64,7 +73,7 @@ positions. Whole-frame savings and hardware traffic require measurement.
 | --- | --- | --- |
 | Frame pipeline and reconstruction | [Deferred frame chain](wiiu-deferred-shading.md) | Match the four-tap guide and downstream composition across depth breaks and material classes. |
 | Dynamic and baked shadows | [Field shadows](wiiu-field-shading.md#ps-128-shadows-and-ssao--expand) and [foliage and character Expand visibility](wiiu-character-shading.md#expand-visibility-for-foliage-and-opaque-characters) | Trace the orthographic near cascade and the two light-space perspective projections back to the CPU builder. In the fixed night frame, control for [player shadow coverage](wiiu-deferred-shading.md#night-shadow-inputs) before comparing static casters. |
-| SSAO | [Field Expand](wiiu-field-shading.md#ps-128-shadows-and-ssao--expand) and [DrawCross depth and material A/B](wiiu-deferred-shading.md#independent-drawcross-camera-depth-ab) | The generated cards improve receiver-patch depth and AO. Compare the single missing blocker against the native terrain summary and authored alpha mip. Then trace the live tile-record writer. |
+| SSAO | [Field Expand](wiiu-field-shading.md#ps-128-shadows-and-ssao--expand) and [DrawCross depth and material A/B](wiiu-deferred-shading.md#independent-drawcross-camera-depth-ab) | The local blocker is sensitive to a small UV and coverage discrepancy on mip 2. Keep its reproduction as a regression. Trace the live tile-record writer when arbitrary-camera ground-cover parity is in scope. |
 | Indirect light and exposure | [Outdoor lighting](wiiu-deferred-shading.md#global-outdoor-lighting) and [LightAnalyzer](wiiu-character-shading.md#the-light-of-the-environment-lightanalyzer--gsys_user4--sem2) | The [live camera trace](wiiu-deferred-shading.md#live-geometry-capture-camera) covers all six directions and compares mirror-parallax and capture centers. Trace long-displacement recentering and smaller mip target initialization next. |
 | Atmosphere and day/night | [Sky resources](wiiu-sky-resources.md) | Align the original clear day/night inputs and read sky, fog and transmission before tone mapping. |
 | Weather and precipitation | [Weather](weather.md), [Effect archives](eft-shaders.md) and [Effect runtime](eft-runtime.md) | Compare clear/rain at matched terrain samples. The [live snow draw](eft-shaders.md#live-snowfall-in-frame-123839) confirms additive HDR flakes with depth testing. Match the draw to its emitter settings. |
