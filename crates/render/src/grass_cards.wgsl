@@ -282,11 +282,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     surface.translucent = 0.0;
     let look = read_look_at(look_texture, world);
     let cover = sky_cover(look_texture, look, world);
-    // The cloud shadow at the pixel, like the ground: the game's tufts are
-    // G-buffer class 4, shaded by the terrain's pre-shading (PS 112).
+    // Class-4 tufts inherit the field's weather scale before cloud shadowing.
     let shade = cloud_shadow(cloud_shadow_map, cloud_shadow_sampler, clouds, world);
+    let sun_visibility = (1.0 - shade) * look.light[0].z;
     let rain = vec2<f32>(field_wetness_at(look_texture, look, world, cover, surface.N.y, surface.flag), look.weather[0].y);
-    var lit = field_color(pbr_input, surface, frame, 1.0 - shade, 1.0, cover, cube_means, rain, look.weather[0].w);
+    var lit = field_color(pbr_input, surface, frame, sun_visibility, 1.0, cover, cube_means, rain, look.weather[0].w);
     lit = apply_haze(look, lit, world, normalize(world - view.world_position));
     var out: FragmentOutput;
     out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(lit, 1.0));

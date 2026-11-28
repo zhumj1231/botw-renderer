@@ -134,6 +134,18 @@ still differ. Treat surface snow, active particles, shadow weather
 ratio and palette transition as separate state checks in this scene.
 Rain wetness has an unchanged mean error of 29.92 codes.
 
+The forward blade and tuft paths previously used cloud shadow but
+omitted the field's outdoor `depth_shadow_scale`. With the same settled
+weather controls, forwarding that scale into their direct visibility
+reduces the overbright grass in 85916. In the displayed left-foreground
+region `128 ≤ x < 360`, `390 ≤ y < 597`, the native mean green is
+103.89 display codes. The viewer goes from 169.44 to 107.01 and
+same-region RGB MAE goes from 38.76 to 5.52 display codes (48,024 pixels).
+The 78333 clear screenshot has the same SHA-256 before and after
+the change. Read these as final-image region comparisons; the exact
+native blade raster is still different. The reduced terrain wetness
+channel and low projected haze are separate checks.
+
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse
 range 0.00333333 m⁻¹. The viewer clear control binds RGB
