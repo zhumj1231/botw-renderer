@@ -1019,6 +1019,46 @@ this two-parameter test. Additional inputs still produce
 residual error. Prioritize the humidity-to-ad-hoc writer
 before fitting fog colors.
 
+#### Snow-night global fog and height-fog controls
+
+Frame 133790 uses the same native Pre-Shading PS key as the
+village audit. The JP v208 `HebraFrostClimate` bake has
+`FogType=1` and a 10 m/s wind. Snow uses the 20-point
+moisture addition. For the deterministic viewer pose the
+settled target is therefore `60 * (10 / 10) + 20 = 80`.
+The current build's `Look[16].w` reads 0.799805 in FP16
+and `Look[18].x` reads 3.839844, matching the native
+ad hoc values 0.8 and 3.84 to storage precision.
+
+On the older 133790 renderer capture (0.224976 in
+`Look[16].w`), replacing the ad hoc amplitude alone in
+offline replay lowers Fog RGB MAE from 0.035208 to 0.001709
+on the 82,103 depth-matched terrain samples. The current
+stock build lowers it to 0.006248 and display-input HDR
+MAE to 0.03053, from 0.05052 in the earlier weather-scaled
+capture. Its live humidity update also affects height fog.
+The two layers need separate evidence.
+
+Native `e13.rgba`, the height-fog record, is
+(0.08329, 0.21816, 0.18806, 0.40510) in this frame.
+Current `Look[12]` is (0.13379, 0.23376, 0.23096, 0.79980).
+On the current capture, `BOTW_STAGE_HEIGHT_FOG_AB=1`
+holds ad hoc fog fixed while substituting the measured
+height-fog values. The unmodified shader and restoration
+match both target buffers bitwise.
+
+| Current 133790 replay | Transmission MAE (8-bit codes) | Fog RGB MAE (linear) |
+| --- | ---: | ---: |
+| Stock | 8.975 | 0.006248 |
+| Native height-fog Alpha only | 4.624 | 0.002993 |
+| Native height-fog RGB and Alpha | 4.624 | 0.002465 |
+
+The substitutions are controls for Pre-Shading, not runtime
+parameters. Trace the height-fog record's writer before
+changing the default. Evaluate the low localized mist and
+foreground grass separately; whole-pair visual acceptance
+remains open.
+
 #### LightPrePass two-layer draw in frame 4188
 
 Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`

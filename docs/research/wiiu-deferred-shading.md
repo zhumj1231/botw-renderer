@@ -754,6 +754,28 @@ splits and limited overlap compatible with the six captures.
 The exact warp parameterization and edge margins still
 need a CPU builder trace.
 
+In JP v208 RPX, the native shadow record stores the cascade count
+at `+0x26c` and the array pointer at `+0x270`. The cascade
+stride is `0x574` and the matrix is at cascade offset `+0x284`.
+At `0x039df264` and `0x039cfae0` the original record is the
+source for a 64-byte matrix copy at `0x03c6fa4c`; the destination
+is a stack buffer. The other branch in `0x039df150–0x039df1f4`
+also reads the record for a matrix operation before uniform upload.
+A further consumer passes the matrix through `0x03b1768c`
+and `0x03ac0e9c` to `0x030c2fdc`, which loads matrix rows
+at `0x030c30b8–0x030c3168`. These static consumer traces rule
+out the identified callsites as the origin of the warp.
+
+Pass a candidate report with the same matrix schema as the final
+argument to `compare_cascade_crop.cjs` to compare values instead
+of containment alone. The comparison uses each native split's eight
+corners and two asymmetric interior points, and reports maximum
+absolute errors in post-divide U, V and forward depth. A positive
+uniform scale of 2.5 on all four rows reproduces the reference
+to within 1e-12 on all six frames. Raising only the perspective
+divider's constant term by 10% raises the maximum U error for
+each outer cascade to between 0.047 and 0.095 on the same frames.
+
 #### Fixed-camera projection and caster check
 
 The shadow reader supplies homogeneous UV and forward depth as rows
