@@ -1022,6 +1022,19 @@ conditions. These deltas include earlier draws that reuse
 the shader resource. The counts are not the footprint of
 the single E12706 draw.
 
+The same A/B sets `cUkingPointLight[0].w` to zero to bypass
+the common gate. For world-space point `P` and each axis
+`i`, the AABB term is
+`g_i = 1 - max(sat(lower_i - P_i), sat(P_i - upper_i))`.
+The shared gate is
+`1 + cUkingPointLight[0].w * (a * g_x * g_y * g_z - 1)`,
+where `a` is the extra saturated scalar entering the gate.
+Trace of the output dependencies shows the gate multiplies
+RGB in both exports. The validated replay changes 11,646
+layer-0 and 31,170 layer-1 texels, with increases in all
+three RGB channels at the peak sample in each layer. The
+gate A/B does not isolate the extra scalar from the bounds.
+
 The five consecutive examined 864-index draws E12702–E12710
 use the same pixel shader. Readback confirms that the shared
 RGB uniform at `uf_remappedPS[5]` varies per draw. Its red

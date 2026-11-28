@@ -126,10 +126,9 @@ composition and exposes a second layer read by water.
 [Current LightPrePass checkpoint](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)
 
 - Item 1 now has complete projection rows and a corner-coverage check.
-  Both village views cover disjoint split corners, and the night view
-  rejects cumulative-frustum coverage in the two outer cascades.
-  Next compare the warp parameters for disjoint splits and limited overlap
-  across additional camera/light conditions.
+  All six baseline views cover disjoint split corners. Three reject
+  cumulative-frustum coverage in the two outer cascades. Next resolve
+  warp parameters and edge margins for the live builder.
   [Cascade projection data](wiiu-deferred-shading.md#cascade-projections-in-the-two-original-frames)
 - Item 2 now has a channel A/B on the recorded 160×160 summary.
   Flattening R/G with B/A unchanged reduces shared DrawCross depth

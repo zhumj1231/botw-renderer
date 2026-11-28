@@ -745,10 +745,14 @@ The day capture also covers the cumulative corners. In the
 night capture, four cumulative corners per outer cascade
 fall outside the bounds. Their minimum v is −0.31359 for
 the middle cascade and −0.27942 for the far cascade.
-This rejects a crop that covers the entire cumulative range
-in both conditions. The next CPU comparison can focus on
-disjoint splits and limited overlap when explaining the
-projective denominator and edge margins.
+The same test on frames 78333, 85916, 133790, and 142924
+covers all disjoint corners. Both hillside captures miss four
+cumulative corners per outer cascade, and both snow captures
+include all cumulative corners. This rejects cumulative
+coverage as a general requirement while leaving disjoint
+splits and limited overlap compatible with the six captures.
+The exact warp parameterization and edge margins still
+need a CPU builder trace.
 
 #### Fixed-camera projection and caster check
 

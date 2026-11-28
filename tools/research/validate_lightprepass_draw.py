@@ -156,15 +156,17 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers):
         input=shader_bytes).decode("utf-8")
     stock = snapshot(replay, 12706, diffuse, layers)
     results = {}
-    for name, assignment in (
-        ("unmodified_glsl", None),
-        ("textureUnitPS2", r"R0i\.w = floatBitsToInt\(texture\(textureUnitPS2, [^;]+;"),
-        ("textureUnitPS3", r"R0i\.y = floatBitsToInt\(texture\(textureUnitPS3, [^;]+;"),
+    for name, assignment, replacement_text in (
+        ("unmodified_glsl", None, None),
+        ("textureUnitPS2", r"(R0i\.w = )floatBitsToInt\(texture\(textureUnitPS2, [^;]+;",
+         r"\g<1>floatBitsToInt(1.0);"),
+        ("textureUnitPS3", r"(R0i\.y = )floatBitsToInt\(texture\(textureUnitPS3, [^;]+;",
+         r"\g<1>floatBitsToInt(1.0);"),
+        ("light_record_0_w_zero", r"intBitsToFloat\(_\d+\.uf_remappedPS\[9\]\.w\)", "0.0"),
     ):
         patched = source
         if assignment is not None:
-            patched, count = re.subn(assignment, lambda m: m[0].split(" = ")[0]
-                                     + " = floatBitsToInt(1.0);", source)
+            patched, count = re.subn(assignment, replacement_text, source)
             assert count == 1, name
         replacement, errors = replay.BuildTargetShader(
             "main", rd.ShaderEncoding.GLSL, patched.encode("utf-8"), rd.ShaderCompileFlags(),
