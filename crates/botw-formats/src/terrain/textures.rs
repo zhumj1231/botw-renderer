@@ -11,7 +11,7 @@
 //! reads any of them.
 
 use crate::bfres::model::Material;
-use crate::bfres::{Bfres, TextureImage, assemble_texture, bc};
+use crate::bfres::{Bfres, Texture, TextureImage, assemble_texture, bc};
 use crate::content::ContentRoots;
 use crate::{FormatError, Result};
 
@@ -42,9 +42,9 @@ pub struct TextureArray {
 #[derive(Clone, Debug)]
 pub struct TerrainTextures {
     pub albedo: TextureArray,
-    /// `MaterialCmb`, the same layers' normals: X and Y in red and green
-    /// (blue holds something else). 512×512, not sRGB.
-    pub normals: Option<TextureArray>,
+    /// `MaterialCmb`, the same layers' normal slopes (RG) and gloss (B).
+    /// 512×512, linear BC1, with authored mips when present.
+    pub normals: Option<TextureImage>,
     /// Texture layer of each material index.
     pub material_layers: Vec<u32>,
     pub material_names: Vec<String>,
@@ -71,13 +71,17 @@ pub fn load_texture_with_mips(roots: &ContentRoots, name: &str) -> Result<Option
     let Some(texture) = base.texture(name)? else {
         return Ok(None);
     };
+    with_terrain_mips(roots, name, &texture).map(Some)
+}
+
+fn with_terrain_mips(roots: &ContentRoots, name: &str, texture: &Texture) -> Result<TextureImage> {
     let mip_bytes = title_bg_file(roots, TERRAIN_TEX2)?;
     let mips = mip_bytes.as_deref().map(Bfres::parse).transpose()?;
     let mip_texture = match mips {
         Some(bfres) => bfres.texture(name)?,
         None => None,
     };
-    assemble_texture(&texture, mip_texture.as_ref()).map(Some)
+    assemble_texture(texture, mip_texture.as_ref())
 }
 
 fn terrain_tex1(roots: &ContentRoots) -> Result<Vec<u8>> {
@@ -115,7 +119,7 @@ impl TerrainTextures {
         let material_names = list("file");
         let albedo = build_array(&texture, texture.surface.depth)?;
         let normals = match bfres.texture("MaterialCmb")? {
-            Some(normals) => Some(build_array(&normals, normals.surface.depth)?),
+            Some(normals) => Some(with_terrain_mips(roots, "MaterialCmb", &normals)?),
             None => None,
         };
         Ok(Self {

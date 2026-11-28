@@ -213,7 +213,7 @@ pub fn bake_textures(roots: &ContentRoots, tscb: &Tscb, out: &Path) -> Result<()
     };
     write_array(&textures.albedo, &out.join(paths::TERRAIN_ALBEDO))?;
     if let Some(normals) = &textures.normals {
-        write_array(normals, &out.join(paths::TERRAIN_NORMALS))?;
+        crate::sky::write_texture(normals, &out.join(paths::TERRAIN_NORMALS))?;
     }
     asset_format::write_ron(&out.join(paths::TERRAIN_MATERIALS), &table)
         .map_err(|e| e.to_string())?;

@@ -838,9 +838,20 @@ matched material inputs.
 0, 8, 34, 49 and 82 across all ten mips. Both viewer captures
 match the same KTX2 in all 50 samples. The Wii U comparison
 matches all five mip-0 slices and differs in all 45 lower-mip
-slices. `TerrainTextures::load` currently rebuilds the lower mips
-from mip 0. The next controlled input is the authored lower
-mips from `Terrain.Tex2`, checked against PS10 before use.
+slices. The previous baker rebuilt the lower mips from mip 0.
+The baker now assembles `MaterialCmb` with the authored mip
+chain from `Terrain.Tex2` when it is present. A targeted
+`bake --only terrain-textures` and replay of Wii U PS10 verified
+the new `normals.ktx2` matches all 50 sampled slices, including
+all 45 lower-mip slices. The table above isolates the
+color-space correction using the older bake. A third capture
+of 4188 swaps only `normals.ktx2` for the authored mip chain.
+The 3,970-pixel cohort still has median errors of 11 normal
+codes and 0 gloss codes. The full G-buffer match rises from
+457 to 465 pixels. The authored mips fix the verified texture
+input, with a small RT3 effect in this camera. The next
+comparison can use those 465 pixels as a downstream lighting
+control and trace terrain normal assembly on the rest.
 
 In the viewer, bypassing DrawCross increases the count of
 strongly warm display pixels in the foreground ROI from 1,044
