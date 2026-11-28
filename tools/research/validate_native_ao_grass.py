@@ -5,10 +5,12 @@ The comparison directory must contain active-flags-assets/grass/tuft.ktx2.
 """
 
 import json
+import math
 import os
 import struct
 import sys
 import traceback
+from collections import Counter
 from pathlib import Path
 
 import renderdoc as rd
@@ -79,11 +81,36 @@ def report(replay, event, baked):
     assert len(indices) % 6 == 0
     quads = sum(tuple(v - group[0] for v in group) == (0, 1, 2, 1, 2, 3)
                 for group in (indices[i:i + 6] for i in range(0, len(indices), 6)))
+    card_stats = None
+    if 6 * quads == len(indices):
+        packed = bytes(packed)
+        base_xz = lambda ix: struct.unpack_from("2B", packed, 4 * (ix - first))
+        widths = []
+        centres = []
+        uv_types = Counter()
+        for start in range(0, len(indices), 6):
+            i = indices[start]
+            a, b = base_xz(i), base_xz(i + 1)
+            widths.append(math.hypot(2 * (b[0] - a[0]) / 255 * tile[0],
+                                     2 * (b[1] - a[1]) / 255 * tile[1]))
+            centres.append(((a[0] + b[0]) / 255 - 0.5, (a[1] + b[1]) / 255 - 0.5))
+            uv_types[tuple(struct.unpack_from("2B", packed, 4 * (i + v - first) + 2)
+                           for v in range(4))] += 1
+        occupants = Counter((math.floor(x*24), math.floor(z*24)) for x, z in centres)
+        card_stats = {
+            "xz_normalized_bounds": [[min(axis), max(axis)] for axis in zip(*centres)],
+            "occupied_24_grid_cells": len(occupants),
+            "outside_24_grid": sum(n for (x, z), n in occupants.items() if not 0 <= x < 24 or not 0 <= z < 24),
+            "24_grid_cell_occupancy": dict(Counter(occupants.values())),
+            "median_card_width_m": sorted(widths)[len(widths)//2],
+            "min_max_card_width_m": [min(widths), max(widths)],
+            "uv_patterns": [{"uv": uv, "cards": count} for uv, count in uv_types.most_common()],
+        }
     return {"event": event, "pipeline": str(pipeline.GetGraphicsPipelineObject()),
             "index_count": len(indices), "vertices": len(set(indices)),
             "four_vertex_quads": quads, "tile_scale_xz_origin_xz": tile, "alpha_ref": alpha,
             "first_quad_packed_xz_uv": list(struct.iter_unpack("4B", bytes(packed[:16]))),
-            "texture_alpha_comparison": texture_match(native, baked)}
+            "texture_alpha_comparison": texture_match(native, baked), "card_stats": card_stats}
 
 
 with (OUT / "ao-native-grass-input.log").open("w", buffering=1) as log:

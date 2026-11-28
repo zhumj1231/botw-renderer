@@ -1,4 +1,4 @@
-"""Compare the 4188/12902 Tarrey Town pair on four matched Vulkan replays."""
+"""Compare fixed native and viewer captures across the field and display stages."""
 import json, math, os, struct, sys, traceback
 from pathlib import Path
 import renderdoc as rd
@@ -8,9 +8,16 @@ out = Path(os.environ["BOTW_FOG_OUT"])
 reference = Path(os.environ["BOTW_DAY_NIGHT_DIR"])
 stage = rd.ShaderStage.Pixel
 check_ao = os.environ.get("BOTW_COMPARE_EXPAND_INPUTS") == "1"
+report_name = os.environ.get("BOTW_STAGE_REPORT", "day-night-stage-validation")
+check_overlay = os.environ.get("BOTW_STAGE_SKIP_SKY_OVERLAY") != "1"
+match_corner = tuple(int(value) for value in os.environ.get("BOTW_STAGE_MATCH_CORNER", "1,1").split(","))
 original_events = {
     4188: (10327,11389,11296,13867),
     12902: (8677,9763,9670,12258),
+    78333: (11585,12655,None,16458),
+    85916: (9273,10343,None,14200),
+    133790: (11007,11964,None,14172),
+    142924: (10404,11337,None,13537),
 }
 
 def walk(nodes):
@@ -254,7 +261,8 @@ def read_replay(c, frame, native):
         b=matching_input(p,lambda t:t.width==1280 and t.height==720 and t.format.Name()=="R16G16B16A16_FLOAT")
     result["hdr"]=read(b)
     result["hdr_event"]=e
-    result["sky_overlay"] = sky_overlay(c, actions, textures, e, native)
+    if check_overlay:
+        result["sky_overlay"] = sky_overlay(c, actions, textures, e, native)
     return result
 
 
@@ -349,6 +357,7 @@ def pixel(image,x,y):
 
 def compare(a,b):
     errors=[0.]*7
+    wet_native = wet_renderer = wet_error = wet_active_union = wet_error_active = 0
     severe_shadow_tiles = Counter()
     severe_shadow_pixels = {}
     shadow_ranges={label:[0,0,0,0,0] for label in ("under_20m","20_to_120m","over_120m")}
@@ -361,7 +370,7 @@ def compare(a,b):
         if pixel(a["class"],x,y)!=1028 or pixel(b["class"],x,y)!=1028:
             return None
         z=1+24999*pixel(a["depth"],x,y)
-        rev=pixel(b["depth"],2*x+1,2*y+1)
+        rev=pixel(b["depth"],2*x+match_corner[0],2*y+match_corner[1])
         if rev<=0:
             return None
         return z,1/rev
@@ -399,6 +408,12 @@ def compare(a,b):
                 for j,v in enumerate((1,abs(ax[2]-bx[2]),ax[2]<255,bx[2]<255,bx[2]-ax[2])):
                     ao_active[j]+=v
             as_,bs=pixel(a["shadow"],x,y),pixel(b["shadow"],x,y)
+            wet_native += as_[1] > 0
+            wet_renderer += bs[1] > 0
+            wet_error += abs(as_[1]-bs[1])
+            if max(as_[1], bs[1]) > 0:
+                wet_active_union += 1
+                wet_error_active += abs(as_[1]-bs[1])
             samples=[abs(ax[0]-bx[0]),abs(ax[2]-bx[2]),abs(as_[0]-bs[0]),abs(as_[2]-bs[2])]
             for stage in ("fog","diffuse","hdr"):
                 nx,ny=(2*x+1,2*y+1) if stage=="hdr" else (x,y)
@@ -417,7 +432,10 @@ def compare(a,b):
             "ao_active_union":{"samples":ao_active[0],"mean_abs_codes":ao_active[1]/max(1,ao_active[0]),"original_active":ao_active[2],"renderer_active":ao_active[3],"signed_codes":ao_active[4]/max(1,ao_active[0])},
             "fog_points":sample,
             "sky_hdr_at_640_45":[pixel(a["hdr"],640,45),pixel(b["hdr"],640,45)],
-            "sky_overlay": {"original": a["sky_overlay"], "renderer": b["sky_overlay"]}}
+            "sky_overlay": {"original": a.get("sky_overlay"), "renderer": b.get("sky_overlay")},
+            "wetness": {"active_native": wet_native, "active_renderer": wet_renderer,
+                        "mean_abs_codes": wet_error/n, "active_union": wet_active_union,
+                        "active_union_mean_abs_codes": wet_error_active/max(1, wet_active_union)}}
 
     report["severe_near_shadow"] = {
         "samples": sum(severe_shadow_tiles.values()),
@@ -433,7 +451,7 @@ def compare(a,b):
     return report
 
 
-with (out/"day-night-stage-validation.log").open("w",encoding="utf-8",buffering=1) as log:
+with (out/(report_name+".log")).open("w",encoding="utf-8",buffering=1) as log:
     sys.stdout=sys.stderr=log
     try:
         report={}
@@ -456,7 +474,7 @@ with (out/"day-night-stage-validation.log").open("w",encoding="utf-8",buffering=
                     cap.Shutdown()
             report[frame]=compare(*data)
             print(frame,json.dumps(report[frame]))
-        (out/"day-night-stage-validation.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+        (out/(report_name+".json")).write_text(json.dumps(report,indent=2),encoding="utf-8")
     except Exception:
         traceback.print_exc()
         sys.exit(1)

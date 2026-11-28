@@ -1,5 +1,6 @@
 """Measure a native skinned draw in frame 12902 using its near-shadow target."""
 import json, math, os, struct, sys, traceback
+from collections import defaultdict
 from pathlib import Path
 import renderdoc as rd
 
@@ -9,6 +10,7 @@ reference=json.loads((out/"shadow-fixture-12902.json").read_text(encoding="utf-8
 rows=reference["projection"][0]["reverse_z_clip_from_view_rows"]
 report=json.loads((out/"shadow-hotspots-native-projection.json").read_text(encoding="utf-8-sig"))["12902"]
 caster_event=int(os.environ.get("BOTW_CASTER_EVENT","5599"))
+additional_casters = tuple(int(event) for event in os.environ.get("BOTW_ADDITIONAL_CASTERS", "").split(",") if event)
 ps=rd.ShaderStage.Pixel
 sub=rd.Subresource(0,0,0)
 
@@ -77,6 +79,14 @@ def read(c,native):
             c.SetFrameEvent(event,True)
             values.append(bytes(c.GetTextureData(source,sub)))
         result["maps"]=values
+        additional_maps = []
+        for event in additional_casters:
+            snapshots = []
+            for point in (event - 1, event):
+                c.SetFrameEvent(point, True)
+                snapshots.append(bytes(c.GetTextureData(source,sub)))
+            additional_maps.append(snapshots)
+        result["additional_maps"] = additional_maps
         result["main_view_bounds"]=screen_bounds(c,steps[caster_event])
     return result
 
@@ -85,8 +95,11 @@ def decode(data,i,fmt):
 
 def compare(a,b):
     previous,current=a["maps"]
+    maps = [(memoryview(before).cast("H"), memoryview(after).cast("H"))
+            for before, after in ([a["maps"]] + a["additional_maps"])]
     count=covered=center=0
     groups = {name: [] for name in ("matched", "center_excluded", "radius3_excluded")}
+    residual_tiles = defaultdict(list)
     t=math.tan(math.radians(25))
     changed=sum(one>two for (one,),(two,) in zip(struct.iter_unpack("<H",previous),struct.iter_unpack("<H",current)))
     for y in range(20,340):
@@ -103,11 +116,10 @@ def compare(a,b):
             u,v,receiver=0.5+0.5*h[0]/h[3],0.5-0.5*h[1]/h[3],h[2]/h[3]
             if not 0<u<1 or not 0<v<1:continue
             ix,iy=int(720*u),int(720*v)
+            cutoff = 65535 * (1 - receiver - 0.002)
             def contribution(i,j):
                 n=j*768+i
-                before=1-decode(previous,n,"<H")/65535
-                after=1-decode(current,n,"<H")/65535
-                return before<=receiver+0.002<after
+                return any(after[n] < cutoff <= before[n] for before, after in maps)
             hit_center = contribution(ix, iy)
             hit_radius = any(contribution(i,j) for i in range(max(0,ix-3),min(720,ix+4))
                              for j in range(max(0,iy-3),min(720,iy+4)))
@@ -120,34 +132,49 @@ def compare(a,b):
                 count += 1
                 center += hit_center
                 covered += hit_radius
+                if not hit_radius:
+                    residual_tiles[x // 32, y // 32].append((x, y, z, delta, ix, iy))
     stats = {name: {"pixels": len(values),
                     "mean_abs_error_codes": sum(map(abs, values)) / len(values),
                     "mean_host_minus_native_codes": sum(values) / len(values),
                     "host_brighter_by_at_least_192": sum(value >= 192 for value in values)}
              for name, values in groups.items()}
-    return dict(caster_event=caster_event, main_view=a["main_view_bounds"], changed_texels=changed,dark_native_lit_host_severe_within_near_map=count,
+    residual_hotspots = []
+    for (tx, ty), samples in sorted(residual_tiles.items(), key=lambda item: -len(item[1]))[:5]:
+        mx = sum(sample[0] for sample in samples) / len(samples)
+        my = sum(sample[1] for sample in samples) / len(samples)
+        x, y, depth, delta, ix, iy = min(samples, key=lambda sample: (sample[0]-mx)**2 + (sample[1]-my)**2)
+        residual_hotspots.append({
+            "half_tile_top_left": [32*tx, 32*ty], "severe_pixels": len(samples),
+            "example": {"half_xy": [x, y], "depth_m": depth, "error_codes": delta,
+                        "near_map_center": [ix, iy]},
+        })
+    return dict(caster_event=caster_event, additional_caster_events=additional_casters,
+                main_view=a["main_view_bounds"], changed_texels=changed,dark_native_lit_host_severe_within_near_map=count,
                 become_occluded_at_projected_center=center,become_occluded_within_3_texels=covered,
-                error_by_receiver_mask=stats)
+                error_by_receiver_mask=stats, residual_hotspots=residual_hotspots)
 
-with (out/"shadow-caster-contribution.log").open("w",buffering=1) as log:
-    sys.stdout=sys.stderr=log
-    try:
-        cases=[]
-        for native,path in ((True,next(ref.glob("*frame12902.rdc"))),(False,out/"renderer-paired-12902-native-projection_capture.rdc")):
-            cap=rd.OpenCaptureFile()
-            c=None
-            try:
-                assert cap.OpenFile(str(path),"",None)==rd.ResultCode.Succeeded
-                status,c=cap.OpenCapture(rd.ReplayOptions(),None)
-                assert status==rd.ResultCode.Succeeded,status
-                cases.append(read(c,native))
-            finally:
-                if c: c.Shutdown()
-                cap.Shutdown()
-        result=compare(*cases)
-        print(result)
-        (out/("shadow-caster-contribution-%d.json" % caster_event)).write_text(json.dumps(result,indent=2))
-    except Exception:
-        traceback.print_exc()
-        sys.exit(1)
-    sys.exit(0)
+if __name__ == "__main__":
+    with (out/"shadow-caster-contribution.log").open("w",buffering=1) as log:
+        sys.stdout=sys.stderr=log
+        try:
+            cases=[]
+            for native,path in ((True,next(ref.glob("*frame12902.rdc"))),(False,out/"renderer-paired-12902-native-projection_capture.rdc")):
+                cap=rd.OpenCaptureFile()
+                c=None
+                try:
+                    assert cap.OpenFile(str(path),"",None)==rd.ResultCode.Succeeded
+                    status,c=cap.OpenCapture(rd.ReplayOptions(),None)
+                    assert status==rd.ResultCode.Succeeded,status
+                    cases.append(read(c,native))
+                finally:
+                    if c: c.Shutdown()
+                    cap.Shutdown()
+            result=compare(*cases)
+            print(result)
+            suffix = "group" if additional_casters else str(caster_event)
+            (out/f"shadow-caster-contribution-{suffix}.json").write_text(json.dumps(result,indent=2))
+        except Exception:
+            traceback.print_exc()
+            sys.exit(1)
+        sys.exit(0)

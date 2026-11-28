@@ -41,7 +41,7 @@ AO 用邻近几何估算环境光被挡住多少。在这里可以检查 **Expan
 
 帧 4188 的全分辨率像素 **(492, 442)** 在原版由草卡片写到 **19.44 m**，独立渲染器为 **20.93 m**。原版用了四顶点草卡片。保留原版几何和纹理、去掉裁切前的 **Alpha + 0.2** 后，这笔绘制就没有写入目标点。后续 AO 读到 **20.89 m**，测得接收点的蓝通道由 **0 变为 255**。
 
-再到独立渲染器做反向实验。加上 0.2，甚至完全放行透明裁切后，目标点仍为 20.93 m。后一个改动确实改变了画面其他位置的 30,053 个深度像素，因此这处要继续检查草卡片的位置、形状和变形。两次实验把同一个可见结果追到了两个影响覆盖的环节。 [AO 深度来源](wiiu-deferred-shading.md#ssao-depth-source-isolation) · [裁切对照](wiiu-deferred-shading.md#native-tuft-alpha-bias-ab)
+再到独立渲染器做反向实验。加上 0.2，甚至完全放行透明裁切后，目标点仍为 20.93 m。投影两边的顶点后，看到原版在裁切前已有六个三角形覆盖这里，独立渲染器的草卡片则没有三角形覆盖像素中心。现在可以分别检查两件事，卡片能否盖住像素，以及像素是否通过透明裁切。 [AO 深度来源](wiiu-deferred-shading.md#ssao-depth-source-isolation) · [裁切对照](wiiu-deferred-shading.md#native-tuft-alpha-bias-ab) · [三角形覆盖对照](wiiu-deferred-shading.md#projected-card-coverage-at-the-ao-blocker)
 
 ## 3. 间接光照 | 把六张面分到不同帧
 
@@ -77,4 +77,4 @@ LightAnalyzer 是另一条多级归约的数据流，负责为后续着色提供
 
 从帧 3830 的一块交叠地形开始。用 **Pixel History** 找到谁先写基色和深度。切到 E5680、E5681 读取 RT0、RT1、RT3 的原始字节，再切到预着色及 HDR 合成，检查这些字节怎样被消费。想看阴影或 AO 时，把检查对象换成 Expand 的 R 或 B。这样能确定差异首先出在场景几何、输入数据、Shader 运算还是显示。
 
-原始抓帧可以在本机打开。各章也链接了记录数值和复验方法的技术笔记。 [七项研究清单](wiiu-deferred-shading.md#original-wii-u-capture-checklist) · [研究索引](README.md)
+原始抓帧可以在本机打开。晴天昼夜、晴雨、雪地昼夜和雨中雨后都有登记的固定机位。各章也链接了记录数值和复验方法的技术笔记。 [固定机位基线](wiiu-fixed-camera-baselines.md) · [七项研究清单](wiiu-deferred-shading.md#original-wii-u-capture-checklist) · [研究索引](README.md)

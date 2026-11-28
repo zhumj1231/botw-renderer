@@ -146,9 +146,10 @@ The opt-in `--shadow-fixture` diagnostic already supplies recorded
 matrices to both Vulkan caster and receiver views. In frame 12902
 the near-shadow discrepancy persists after the projection A/B.
 Native caster E5599 projects over the player, omitted in the renderer
-baseline. Excluding its three-texel receiver candidates reduces the
-near-cascade Expand red mean absolute error from 23.35 to 11.15
-codes on the audited subset. Use the residual for subsequent caster
+baseline. Considering ten confirmed skinned draws at the player
+location and excluding their three-texel receiver candidates reduces
+near-cascade Expand red mean absolute error from 23.35 to 1.50 codes
+on the audited subset. Use residual candidates for subsequent caster
 and filter comparisons. The grass depth experiment
 (`BOTW_GRASS_PREPASS=1`) puts deformed blades and alpha-cut tuft
 cards in the live camera prepass. The A/B changed 1,157 full-depth
@@ -158,7 +159,8 @@ a measured 10 m tile transform. A native shader A/B verifies that
 this bias allows E4621 to write 19.443 m at the blocker and affects
 Expand AO. For the live renderer cards, bias and a full cut-out
 bypass both leave the blocker at 20.928 m. Test the four-vertex
-geometry and its placement next.
+geometry and its placement next. A post-VS audit finds six native
+triangles at the blocker pixel and no viewer card triangle there.
 Native captures are 4188 and 12902.
 
 1. **Close the outdoor clear-day baseline.** Use frame 3830 for the
@@ -171,7 +173,8 @@ Native captures are 4188 and 12902.
    and the [clear-day atmosphere samples](docs/research/wiiu-deferred-shading.md#clear-day-atmosphere-in-frame-3830)
    are verified. The [Tarrey Town day/night pair](docs/research/wiiu-deferred-shading.md#fixed-camera-clear-day-and-night-in-tarrey-town)
    provides matched camera, terrain fog, LightAnalyzer and display samples.
-   Capture matched rainy daylight and Hebra snowfall for the weather checks.
+   Reuse the audited clear/rain and snowy night/day poses in the
+   [fixed-camera baseline set](docs/research/wiiu-fixed-camera-baselines.md).
 3. **Trace remaining material paths.** Frame 3830 establishes the
    [terrain overlap weights](docs/research/wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830)
    and the [foliage route](docs/research/wiiu-character-shading.md#live-class-7-foliage-in-frame-3830).

@@ -74,6 +74,9 @@ positions. Whole-frame savings and hardware traffic require measurement.
 
 ## Baseline for repeated comparison
 
+The [fixed-camera baseline set](wiiu-fixed-camera-baselines.md) includes
+clear day/night, clear/rain, snowy night/day and rain/post-rain.
+
 The shared frame reference is Wii U JP v208, Cemu 1.26.2f Vulkan, RenderDoc
 1.38, zero active graphics packs, frame 3830 in Tarrey Town. The
 [paired-camera setup](wiiu-paired-tarrey-3830.md) records the exact

@@ -445,6 +445,29 @@ cards have no nearer depth contribution at this pixel even with
 the pixel cut-out disabled. The next variable is the four-vertex
 geometry, including placement, deformation and coverage.
 
+#### Projected card coverage at the AO blocker
+
+[validate_ao_grass_geometry.py](../../tools/research/validate_ao_grass_geometry.py)
+projects the indexed post-VS data of native E4621 and the 12 viewer
+tuft prepass draws that use the captured texture and shader.
+At the center of pixel (492, 442), six native triangles cover the
+sample before alpha testing. Primitive 10 interpolates 19.443419 m,
+within 0.02 mm of the native D32 measurement. Primitive 68
+interpolates 19.017611 m and matches the cut-out-bypass depth.
+No viewer triangle in the inspected set covers the center. This
+agrees with the GPU cut-out bypass and localizes the remaining
+viewer discrepancy to its terrain-aligned card geometry.
+
+The packed input audit identifies the same four UVs across all
+576 cards submitted at E4588 and all 64 at E4621. In the decoded
+pre-deformation XZ coordinates the median card width is about
+0.845 m. Binning the 576 centers into a 24×24 grid relative to the
+draw's tile origin gives only 238 occupied cells, including cells
+beyond the nominal tile. The measured layout therefore rules out
+one card per regular 24×24 cell in this coordinate frame. Preserve
+the distinction between the draw's origin and the card generator's
+placement rules.
+
 #### Live blade and tuft coverage
 
 The `BOTW_GRASS_PREPASS=1` run adds the renderer's current tuft cards
@@ -650,6 +673,30 @@ These masks delimit the contribution of the measured draw. They
 are computed from the shadow map before and after E5599, not from
 the actual per-pixel PCF taps. The remaining errors can still include
 other player draws, other caster coverage and shadow filtering.
+On the radius-3 residual, the 32×32 half-resolution tile starting
+at (512, 320) contains the most severe samples (263). The representative
+receiver (530, 324) has 4.704 m view depth and a 255-code visibility
+gap. Its projected near-map center is (347, 371). Track this cluster
+separately from the earlier E5599 receiver region.
+
+[trace_residual_shadow_writers.py](../../tools/research/trace_residual_shadow_writers.py)
+uses Pixel History on the native near map and backprojects the first
+candidate and last depth writers at each hotspot's representative
+receiver. The first candidates E5575, E5582, E5567, E5617 and E5592 are
+skinned draws. Their projected bounds lie on the visible player and
+equipment, from the head through the boots. E5674, E5660 and E5624
+also land on that player region. Counting those draws, E5643 and
+E5599 in a combined mask gives this result:
+
+| Player candidate exclusion | Samples | Mean absolute R error (8-bit codes) | Renderer brighter by 192+ codes |
+| --- | ---: | ---: | ---: |
+| None | 37,112 | 23.35 | 3,109 |
+| 10 draws, center texel | 34,369 | 6.51 | 664 |
+| 10 draws, radius 3 | 32,748 | 1.50 | 43 |
+
+This measures the retained subset, and the candidate region can
+include neighboring pixels influenced by other passes. It does
+not establish the whole scene as pixel-equivalent.
 
 Run [validate_shadow_caster_contribution.py](../../tools/research/validate_shadow_caster_contribution.py)
 in RenderDoc Python with `BOTW_FOG_OUT` and `BOTW_DAY_NIGHT_DIR`
@@ -657,6 +704,11 @@ pointing to the comparison and the native capture directories.
 The comparison directory supplies `shadow-fixture-12902.json`
 and `shadow-hotspots-native-projection.json`. Set `BOTW_CASTER_EVENT`
 to 5599 or 5643.
+For the combined mask set `BOTW_CASTER_EVENT=5599` and
+`BOTW_ADDITIONAL_CASTERS=5575,5582,5567,5617,5592,5674,5660,5624,5643`.
+The residual writer tool uses the same directories and additionally
+needs `BOTW_RESEARCH_TOOLS` pointing to `tools/research`. Set
+`BOTW_SHADOW_RESIDUAL_MASK=group` to trace the combined result.
 
 ## Outdoor material paths
 
