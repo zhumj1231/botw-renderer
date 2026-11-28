@@ -130,6 +130,13 @@ Hateno night mixes the 125 m source with its 250 m parent
 at the same GPU mip. Movement frame 100803 E195 reads two adjacent
 baked tiles from different UV regions of layer 6 at mip 2.
 Track residency per subresource and UV region across camera updates.
+Post-VS scope confirms four 16×16 update quads per consecutive
+frame; their covered regions advance even when B is byte-identical.
+The [recorded-summary DrawCross control](docs/research/wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
+recovers 1,103 of 1,432 native foreground depth pixels. The fixture
+accepts local RGBA16 input for replay control. Next compare the
+matched short-card pixels through field lighting and recover a
+live source selector without the recorded summary.
 Keep the distinct E4967 layer lower priority for this view. Both
 checks use local captures without a running emulator or mounted game dump.
 Record smaller discrepancies at their module checkpoints for later parity work.

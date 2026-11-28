@@ -665,3 +665,59 @@ Frame 97432 has no writer event prior to the consumer in this
 capture. The evidence supports a fixed world-aligned ring
 addressing scheme. The update window extent and scheduling remain
 open.
+
+#### Incremental height-summary writer coverage
+
+Use `BOTW_SUMMARY_EXPORT_HEIGHT=1` for the consumer's raw B channel
+and `BOTW_SUMMARY_RASTER_BOUNDS=1` for the submitted post-VS
+instance bounds. The snow day/night pair (142924/133790) and the
+hillside clear/rain pair (78333/85916) agree at all 25,600 B
+texels in each pair. The consecutive movement frames 100801–100803
+also have the same B channel, yet each submits four 16×16
+update quads, totaling 1,024 texels of disjoint geometrical
+coverage per frame. The camera moves only centimetres.
+
+The E145/E111/E192 sequence advances 16 texels in X each
+frame. E148/E114/E195 crosses the horizontal wrap seam and
+advances 16 texels in Y; each draw contributes two visible
+8×16 pieces in different post-VS instances. In snow day
+142924, the visible quads of E126, E129, E138 and E141 all
+come from instances other than zero. Pixel comparisons alone
+can miss equal-value redraws. These observations establish the
+incremental raster footprint; the CPU scheduling order and
+the dirty-region policy across larger displacements remain open.
+Frames 97432 and 100801 are 16.25 m apart and differ at 11,586
+B texels, with 6,364 differing by more than one R16 code. These
+captures are nonconsecutive, so the final byte difference cannot
+assign those changes to the four draws in frame 100801.
+
+#### Recorded summary A/B for snow DrawCross
+
+For the 142924 fixture, set `summary_rgba16` in the unshifted
+DrawCross JSON to a local path relative to that JSON. The input
+is the original 160×160 little-endian RGBA16 summary exported by
+`compare_grass_summary_origins.py` with
+`BOTW_SUMMARY_EXPORT_RGBA16=1`. The renderer repeats it
+at a fixed world phase of 0.5, filters R/G and B bilinearly, and
+decodes the normal and height. This is a diagnostic under SI-GRS-11.
+Templates, tile selection, wind and raster still run in the renderer.
+
+The Vulkan compare used snow camera 142924, the same 4,446
+procedural cards, and the same foreground rectangle as the local
+sample-shift trial.
+
+| Measurement | Shifted baked summary | Recorded summary |
+| --- | ---: | ---: |
+| First-tile root screen Y MAE (px) | 1.23 | 0.31 |
+| First-tile root height MAE (cm) | 0.98 | 0.23 |
+| Foreground depth coverage shared with Wii U (pixels) | 604 | 1,103 |
+| Foreground depth MAE on overlapping pixels (cm) | 0.91 | 0.21 |
+| RT1 RGB MAE on overlapping pixels (sRGB8 codes) | 8.77 | 2.73 |
+
+The recorded-summary run overlaps 1,103 of 1,432 native foreground
+depth pixels with alpha testing enabled. Its own footprint is 1,694
+pixels. The comparison confirms that the summary accounts for much
+of the residual short-card position and albedo coverage mismatch.
+Warm glints and dark bands remain visible in the final image, and
+the taller turf remains a separate coverage gap. Use this run as
+the matched-input control when testing runtime summary reconstruction.

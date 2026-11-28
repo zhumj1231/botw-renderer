@@ -34,6 +34,9 @@ struct State {
     /// summary lookup for fixed-camera A/B. Blade anchors stay in place.
     #[serde(default)]
     summary_sample_shift_m: [f32; 2],
+    /// SI-GRS-11: local replay control for a world-aligned RGBA16 summary.
+    #[serde(default)]
+    summary_rgba16: Option<std::path::PathBuf>,
     tiles: Vec<Tile>,
 }
 
@@ -108,7 +111,18 @@ impl CrossCardFixture {
             ..default()
         });
         let eye = Vec3::new(camera[0], camera[1], camera[2]);
-        let (mesh, cards) = make_mesh(&state, sampler, eye)?;
+        let summary = state
+            .summary_rgba16
+            .as_ref()
+            .map(|source| {
+                if state.summary_sample_shift_m != [0.0; 2] {
+                    return Err("a recorded summary cannot use the baked sample shift".into());
+                }
+                let folder = path.parent().unwrap_or_else(|| Path::new("."));
+                HeightSummary::read(&folder.join(source))
+            })
+            .transpose()?;
+        let (mesh, cards) = make_mesh(&state, sampler, summary.as_ref(), eye)?;
         Ok(Self {
             texture,
             mesh,
@@ -182,7 +196,12 @@ impl MaterialExtension for CrossExtension {
     }
 }
 
-fn make_mesh(state: &State, sampler: &HeightSampler, eye: Vec3) -> Result<(Mesh, usize), String> {
+fn make_mesh(
+    state: &State,
+    sampler: &HeightSampler,
+    summary: Option<&HeightSummary>,
+    eye: Vec3,
+) -> Result<(Mesh, usize), String> {
     let templates = scatter::templates();
     let bins = templates.each_ref().map(|cards| scatter::binned(cards));
     let swell = SwellTexture::new();
@@ -206,8 +225,12 @@ fn make_mesh(state: &State, sampler: &HeightSampler, eye: Vec3) -> Result<(Mesh,
             for &vertex in card {
                 let local = Vec2::from_array(scatter::position(vertex));
                 let xz = Vec2::from_array(tile.origin) + local * super::buffer::TUFT_TILE;
-                let (terrain_y, normal) = terrain_at(sampler, &mut ground, xz + summary_shift)
-                    .ok_or_else(|| format!("missing terrain near {xz}"))?;
+                let surface = match summary {
+                    Some(summary) => Some(summary.sample(xz)),
+                    None => terrain_at(sampler, &mut ground, xz + summary_shift),
+                };
+                let (terrain_y, normal) =
+                    surface.ok_or_else(|| format!("missing terrain near {xz}"))?;
                 let root = Vec3::new(xz.x, terrain_y, xz.y);
                 let offset = root - eye;
                 let distance = offset.length();
@@ -254,6 +277,46 @@ fn make_mesh(state: &State, sampler: &HeightSampler, eye: Vec3) -> Result<(Mesh,
     Ok((mesh, cards))
 }
 
+/// One 160 m repeat period with the captured world-to-UV phase of 0.5.
+struct HeightSummary(Vec<Vec3>);
+
+impl HeightSummary {
+    const SIDE: i32 = 160;
+
+    fn read(path: &Path) -> Result<Self, String> {
+        let raw = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if raw.len() != (Self::SIDE * Self::SIDE * 8) as usize {
+            return Err("recorded terrain summary must be 160×160 RGBA16".into());
+        }
+        let texels = raw
+            .chunks_exact(8)
+            .map(|texel| {
+                let code = |i| u16::from_le_bytes([texel[i], texel[i + 1]]);
+                let normal_axis = |i| f32::from(code(i)) * (2.0 / 65535.0) - 1.0;
+                Vec3::new(
+                    normal_axis(0),
+                    normal_axis(2),
+                    terrain::hght::raw_to_world(code(4)),
+                )
+            })
+            .collect();
+        Ok(Self(texels))
+    }
+
+    fn sample(&self, world: Vec2) -> (f32, Vec3) {
+        let sample = world - 0.5;
+        let cell = sample.floor().as_ivec2();
+        let uv = sample - cell.as_vec2();
+        let texel = |point: IVec2| {
+            let x = (point.x + Self::SIDE / 2).rem_euclid(Self::SIDE);
+            let y = (point.y + Self::SIDE / 2).rem_euclid(Self::SIDE);
+            self.0[(y * Self::SIDE + x) as usize]
+        };
+        let points = [cell, cell + IVec2::X, cell + IVec2::Y, cell + IVec2::ONE];
+        unpack_surface(bilerp(points.map(texel), uv))
+    }
+}
+
 impl Wind {
     fn bend(&self, swell: &SwellTexture, xz: Vec2) -> Vec2 {
         self.directions
@@ -293,9 +356,12 @@ pub(super) fn terrain_at(
         let n = Vec3::new(slope_x, 2.0, slope_z).normalize();
         *sample = Vec3::new(n.x, n.z, height(center)?);
     }
-    let sample = bilerp(samples, uv);
+    Some(unpack_surface(bilerp(samples, uv)))
+}
+
+fn unpack_surface(sample: Vec3) -> (f32, Vec3) {
     let ny = (1.0 - sample.xy().length_squared()).max(0.0).sqrt();
-    Some((sample.z, Vec3::new(sample.x, ny, sample.y)))
+    (sample.z, Vec3::new(sample.x, ny, sample.y))
 }
 
 fn bilerp<T: bevy::math::VectorSpace<Scalar = f32> + Copy>(values: [T; 4], uv: Vec2) -> T {

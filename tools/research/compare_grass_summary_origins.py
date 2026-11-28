@@ -6,6 +6,9 @@ Omit event to locate the first DrawCross consumer automatically.
 BOTW_ZSTD_DLL points to a local libzstd shared library matching RenderDoc.
 BOTW_SUMMARY_DEBUG_WRITERS=1 traces the two R16 height samples in live pixel shaders.
 BOTW_SUMMARY_HASH_ATLAS=1 fingerprints the height texture subresources bound per draw.
+BOTW_SUMMARY_EXPORT_HEIGHT=1 writes raw 160x160 little-endian B codes locally.
+BOTW_SUMMARY_EXPORT_RGBA16=1 writes the original RGBA16 texels locally.
+BOTW_SUMMARY_RASTER_BOUNDS=1 checks the submitted writer instances.
 """
 
 import ctypes
@@ -85,6 +88,10 @@ def height(data, uv, model):
 
 def inspect_writers(replay, updates, label):
     textures = {texture.resourceId: texture for texture in replay.GetTextures()}
+    audit_bounds = os.environ.get("BOTW_SUMMARY_RASTER_BOUNDS") == "1"
+    actions = {}
+    if audit_bounds:
+        actions = {action.eventId: action for action in all_draws(replay.GetRootActions())}
     writers = []
     for update in updates:
         event = update["event"]
@@ -141,11 +148,23 @@ def inspect_writers(replay, updates, label):
                 data = replay.GetTextureData(height_image, rd.Subresource(mip, layer, 0))
                 stages["height_subresources"]["{}:{}".format(layer, mip)] = (
                     hashlib.sha256(bytes(data)).hexdigest())
-        writers.append({"event": event,
-                        "viewport": [view.x, view.y, view.width, view.height],
-                        "scissor": [scissor.x, scissor.y, scissor.width, scissor.height],
-                        "stages": stages})
+        writer = {"event": event,
+                  "viewport": [view.x, view.y, view.width, view.height],
+                  "scissor": [scissor.x, scissor.y, scissor.width, scissor.height],
+                  "stages": stages}
+        if audit_bounds:
+            writer["instance_bounds"] = [
+                projected_writer_bounds(replay, writer["viewport"], instance)
+                for instance in range(actions[event].numInstances)]
+        writers.append(writer)
     return writers
+
+
+def all_draws(actions):
+    for action in actions:
+        if action.flags & rd.ActionFlags.Drawcall:
+            yield action
+        yield from all_draws(action.children)
 
 
 def trace_height_samples(replay, event, x, y):
@@ -232,7 +251,18 @@ def uv_transform(point, control):
 
 
 def writer_probe_points(replay, viewport):
-    mesh = replay.GetPostVSData(0, 0, rd.MeshDataStage.VSOut)
+    bounds = projected_writer_bounds(replay, viewport, 0)
+    if bounds is None:
+        return []
+    left, top, right, bottom = bounds
+    return sorted({((left + right) // 2, (top + bottom) // 2),
+                   (left, top), (left, bottom), (right, top), (right, bottom)})
+
+
+def projected_writer_bounds(replay, viewport, instance):
+    mesh = replay.GetPostVSData(instance, 0, rd.MeshDataStage.VSOut)
+    if not mesh.numIndices:
+        return None
     if mesh.indexByteStride:
         fmt = {2: "<H", 4: "<I"}[mesh.indexByteStride]
         raw = replay.GetBufferData(mesh.indexResourceId, mesh.indexByteOffset,
@@ -249,13 +279,12 @@ def writer_probe_points(replay, viewport):
         if z:
             positions.append((x0 + (x / z + 1) * 0.5 * w, y0 + (y / z + 1) * 0.5 * h))
     if not positions:
-        return []
+        return None
     left, top = [max(0, math.ceil(min(axis) - 0.5)) for axis in zip(*positions)]
     right, bottom = [min(159, math.ceil(max(axis) - 0.5) - 1) for axis in zip(*positions)]
     if right < left or bottom < top:
-        return []
-    return sorted({((left + right) // 2, (top + bottom) // 2),
-                   (left, top), (left, bottom), (right, top), (right, bottom)})
+        return None
+    return [left, top, right, bottom]
 
 
 def capture_inputs(scene):
@@ -315,6 +344,13 @@ def find_draw_cross(replay):
 
 def errors_for_scene(scene, decompress):
     event, tile, mapping, eye, surface, updates, writers, probes = capture_inputs(scene)
+    if os.environ.get("BOTW_SUMMARY_EXPORT_RGBA16") == "1":
+        (OUT / "{}-summary-rgba16.bin".format(scene["name"])).write_bytes(surface)
+    height_codes = bytearray(160 * 160 * 2)
+    height_codes[0::2] = surface[4::8]
+    height_codes[1::2] = surface[5::8]
+    if os.environ.get("BOTW_SUMMARY_EXPORT_HEIGHT") == "1":
+        (OUT / "{}-height-r16.bin".format(scene["name"])).write_bytes(height_codes)
     scale_x, scale_z, origin_x, origin_z = tile
     sx, sz, ox, oz = mapping
     assert abs(sx / scale_x * 160 - 1) < 1e-5
@@ -389,7 +425,7 @@ def errors_for_scene(scene, decompress):
                    ((ox, origin_x, sx, scale_x), (oz, origin_z, sz, scale_z))]
     return {"event": event, "summary_transform": mapping,
             "consumer_tile_xz": tile, "summary_world_uv_phase": world_phase,
-            "summary_height_sha256": hashlib.sha256(surface[4::8] + surface[5::8]).hexdigest(),
+            "summary_height_sha256": hashlib.sha256(height_codes).hexdigest(),
             "camera_eye": eye[:3],
             "patch_metres": PATCH_METRES, "excluded_near_bake_boundaries": boundary,
             "non_shader_read_events": updates, "writers": writers,
