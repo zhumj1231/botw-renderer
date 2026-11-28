@@ -644,8 +644,11 @@ Within **one draw** (100803 E195), layer 6 at mip 2 reads
 world tile `56000006C7` near wrapped V=0.986 and
 `56000006CD` near V=0.046. The matching tile errors at those
 points are 0.2–1.1 cm, and alternate tile errors are at least
-9.17 m. An array layer can therefore contain contributions
-from multiple world tiles even within one draw. Resolve residency
-per UV region and subresource, and use captures with larger
-camera displacement to observe summary recentering independently
-from the child/parent blend.
+9.17 m. With `BOTW_SUMMARY_HASH_ATLAS=1`, direct RenderDoc
+readback of layer 6, mip 2 has the same SHA-256 at every one of
+the 12 writer events in these three captures (`be72dfaaeb68…`).
+An unchanged array layer can therefore contain contributions
+from multiple world tiles. Resolve residency per UV region
+and subresource, and use captures with larger camera displacement
+to observe summary recentering independently from the child/parent
+blend.

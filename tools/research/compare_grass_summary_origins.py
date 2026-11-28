@@ -5,9 +5,11 @@ BOTW_SUMMARY_SCENES is a JSON list of {name, capture, event, assets} records.
 Omit event to locate the first DrawCross consumer automatically.
 BOTW_ZSTD_DLL points to a local libzstd shared library matching RenderDoc.
 BOTW_SUMMARY_DEBUG_WRITERS=1 traces the two R16 height samples in live pixel shaders.
+BOTW_SUMMARY_HASH_ATLAS=1 fingerprints the height texture subresources bound per draw.
 """
 
 import ctypes
+import hashlib
 import json
 import math
 import os
@@ -93,6 +95,7 @@ def inspect_writers(replay, updates, label):
         view = pipe.GetViewport(0)
         scissor = pipe.GetScissor(0)
         stages = {}
+        height_image = None
         for stage in (rd.ShaderStage.Vertex, rd.ShaderStage.Pixel):
             refl = pipe.GetShaderReflection(stage)
             if refl is None:
@@ -116,6 +119,7 @@ def inspect_writers(replay, updates, label):
                     inputs.append([name, texture.width, texture.height, texture.format.Name(),
                                    texture.arraysize, texture.mips])
                     if stage == rd.ShaderStage.Pixel and name == "textureUnitPS1":
+                        height_image = binding.descriptor.resource
                         access = binding.access
                         descriptor_range = rd.DescriptorRange()
                         descriptor_range.offset = access.byteOffset
@@ -129,6 +133,14 @@ def inspect_writers(replay, updates, label):
                                        str(sampler.filter.mip)],
                         }
             stages[stage_name] = {"inputs": inputs, "uniform_prefix": uniforms}
+        if height_image is not None and os.environ.get("BOTW_SUMMARY_HASH_ATLAS") == "1":
+            u = stages["Pixel"]["uniform_prefix"][0][1]
+            sources = {(round(u[i][0]), round(u[i][1])) for i in (1, 5)}
+            stages["height_subresources"] = {}
+            for layer, mip in sorted(sources):
+                data = replay.GetTextureData(height_image, rd.Subresource(mip, layer, 0))
+                stages["height_subresources"]["{}:{}".format(layer, mip)] = (
+                    hashlib.sha256(bytes(data)).hexdigest())
         writers.append({"event": event,
                         "viewport": [view.x, view.y, view.width, view.height],
                         "scissor": [scissor.x, scissor.y, scissor.width, scissor.height],
