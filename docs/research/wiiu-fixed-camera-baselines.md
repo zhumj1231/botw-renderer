@@ -916,6 +916,70 @@ is background for guided reconstruction. The specific
 four-tap coordinate shift and Diffuse writes above are based
 on the BotW shader and captures.
 
+#### LightPrePass two-layer draw in frame 4188
+
+Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`
+pointing to the village day/night captures and `BOTW_FOG_OUT`
+to a local output directory. The tool reads consecutive draw
+events E12704 and E12706 and compares the active 640×360
+extent of the two `R11G11B10_FLOAT` array layers. The
+Cemu-translated fragment shader is exported locally for inspection.
+
+| E12706 attachment | Changed texels | Footprint bounds (inclusive) | RGB delta at (429,223) |
+| --- | ---: | --- | --- |
+| RT0, layer 0 | 1,956 | (338,175)–(554,236) | (+28.10156, +22.58203, +11.09766) |
+| RT1, layer 1 | 6,308 | (316,173)–(554,330) | (+0.65615, +0.52337, +0.25778) |
+
+Both attachments use `One + One` for RGB and all changed
+texels have nonnegative RGB deltas. The shader samples
+half-resolution `R32_FLOAT` at PS0 and full-resolution
+`R8G8B8A8_UNORM` at PS1. PS2 is a 3×3 single-channel cube
+with six layers and PS3 is a 64×64 `R16_FLOAT` 2D texture.
+PS2 and PS3 are sampled through their red channels. The
+translated shader has two different RGB expressions with a
+shared uniform RGB multiplier and separate scalar factors.
+It clamps each exported RGB component to at most 32 before
+the additive blend. The measured coverage and amplitudes
+rule out duplicating one color output into both layers.
+
+The allocation trace places `PreShading(Specular)` on the last
+slice of `PreShading(Diffuse)`. That name describes the
+attachment. Layer 1 can already contain the shaded bottom
+color before local-light accumulation and its contents
+depend on the writer. The source light type, exact lobe
+equations, and PS2/PS3 semantics remain open.
+[Allocation and water consumer](wiiu-deferred-shading.md)
+
+With `BOTW_LIGHTPREPASS_AB=1`, offline RenderDoc replay
+substitutes a shader that exports zero to both targets.
+The substitution applies to every draw using the selected
+shader resource. In a replay that passed the restoration
+control, 322,846 class-4 HDR pixels at E12911 changed and
+no compared RGB component increased. The restoration
+control requires bitwise equality in both active Diffuse
+layers and in class-4 HDR. It failed in a repeat run, so
+the tool flags those runs and suppresses their HDR
+comparison. Treat the exact pixel count as a measured
+run, pending investigation of replay reproducibility.
+Use the single-draw readback above for attribution to E12706.
+
+The host currently evaluates Bevy local lights in
+`field_compose` (`SI-LGT-11`). Its terrain lava light is
+spawned in `terrain.rs` via `water_material::lava_light`.
+The hook for reproducing the reduced pass is after
+`preshade` and before `compose` in
+`terrain_gbuffer/lighting.rs`. An implementation needs a
+separate accumulation for each layer and needs to avoid
+counting the same light again in the existing full-resolution
+evaluation. A single-layer color fit cannot verify this path.
+
+The public search on 2026-11-29 used
+`Zelda Breath of the Wild Wii U agl LightPrePass gsys_light_prepass`.
+The recompilation project's public
+[native renderer notes](https://github.com/Zarn17521/botwrecomp/blob/main/docs/native-renderer.md)
+list `lght.sharcb` as a Wii U shader archive lead. A match
+between E12706 and a particular GX2 program is still required.
+
 In the viewer, bypassing DrawCross increases the count of
 strongly warm display pixels in the foreground ROI from 1,044
 to 1,690 as the surfaces underneath become visible. The effect
