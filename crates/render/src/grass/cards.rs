@@ -13,11 +13,17 @@ use std::sync::LazyLock;
 use bevy::asset::{RenderAssetUsages, load_internal_asset, uuid_handle};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::NotShadowCaster;
-use bevy::mesh::{Indices, PrimitiveTopology};
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+    MeshPipelineKey,
+};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, Extent3d, Face, TextureDimension, TextureFormat};
-use bevy::shader::ShaderRef;
+use bevy::render::render_resource::{
+    AsBindGroup, Extent3d, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+    TextureDimension, TextureFormat,
+};
+use bevy::shader::{ShaderDefVal, ShaderRef};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use std::path::{Path, PathBuf};
 
@@ -117,16 +123,46 @@ impl MaterialExtension for GrassCardExtension {
         SHADER.into()
     }
 
-    /// Not in a depth prepass: Bevy's prepass shaders would draw the cards
-    /// as whole quads (no tuft cut-out, no growing in), and that depth would
-    /// hide the ground behind their empty parts.
+    fn prepass_vertex_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
+    fn prepass_fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
     fn enable_prepass() -> bool {
-        false
+        super::grass_prepass_enabled(true)
     }
 
     /// The cards cast no shadows (`NotShadowCaster`); no shadow pipelines.
     fn enable_shadows() -> bool {
         false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let prepass =
+            descriptor.vertex.shader_defs.iter().any(
+                |def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"),
+            );
+        if prepass
+            && !key
+                .mesh_key
+                .intersects(MeshPipelineKey::NORMAL_PREPASS | MeshPipelineKey::DEFERRED_PREPASS)
+        {
+            let extra = layout
+                .0
+                .get_layout(&[Mesh::ATTRIBUTE_NORMAL.at_shader_location(3)])?;
+            descriptor.vertex.buffers[0]
+                .attributes
+                .extend(extra.attributes);
+        }
+        Ok(())
     }
 }
 
@@ -281,6 +317,11 @@ fn finish_material(
         .unwrap_or_else(generated_tuft_image);
     let material = materials.add(GrassCardMaterial {
         base: StandardMaterial {
+            alpha_mode: if super::grass_prepass_enabled(true) {
+                AlphaMode::Mask(0.5)
+            } else {
+                AlphaMode::Opaque
+            },
             cull_mode: None::<Face>,
             double_sided: false,
             ..default()

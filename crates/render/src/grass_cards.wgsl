@@ -15,15 +15,36 @@
 
 #import bevy_pbr::{
     mesh_functions,
-    forward_io::{Vertex, VertexOutput, FragmentOutput},
-    view_transformations::{position_world_to_clip, position_world_to_view, frag_coord_to_uv},
+    view_transformations::position_world_to_clip,
     mesh_view_bindings::{globals, view},
+}
+#ifdef PREPASS_PIPELINE
+#import bevy_pbr::prepass_io::VertexOutput
+#ifdef PREPASS_FRAGMENT
+#import bevy_pbr::prepass_io::FragmentOutput
+#endif
+
+// Bending and the slope cut-out need the ground normal in depth-only views.
+struct Vertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) uv_b: vec2<f32>,
+    @location(3) normal: vec3<f32>,
+    @location(7) color: vec4<f32>,
+}
+#else
+#import bevy_pbr::{
+    forward_io::{Vertex, VertexOutput, FragmentOutput},
+    view_transformations::{position_world_to_view, frag_coord_to_uv},
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::main_pass_post_lighting_processing,
 }
-#import botw::clouds::{CloudParams, cloud_shadow}
+#import botw::clouds::cloud_shadow
 #import botw::look::{read_look_at, apply_haze, sky_cover, field_wetness_at}
 #import botw::deferred_light::{FieldSurface, field_color, game_frame, main_light}
+#endif
+#import botw::clouds::CloudParams
 
 struct GrassSettings {
     // The game's grass wind, `gsys_environment` 32, 33, 57, 58, 59, 60
@@ -157,8 +178,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     // The tuft's normal before the pixel shader's blend (the vertex shader's
     // `Sem3`): the ground's plus the bend × (1 − v), drawn a tenth of the
     // gust towards the light's direction.
+#ifdef VERTEX_NORMALS
     let bent = ground + along * vec3<f32>(bend.x, 0.0, bend.y);
     out.world_normal = mix(bent, to_light, 0.1 * gust);
+#endif
 #ifdef VERTEX_UVS_A
     // The tuft sinks into the ground rather than shrinking: its texture's v
     // is scaled with its height (`Sem1.y = v·size`), so the top keeps its
@@ -180,6 +203,34 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 #endif
     return out;
 }
+
+// Cross1/2 alpha test: Sem2.w times the texture's alpha.
+fn outside_tuft(alpha: f32, slope: f32) -> bool {
+    return alpha * slope < 0.5;
+}
+
+#ifdef PREPASS_PIPELINE
+#ifdef PREPASS_FRAGMENT
+@fragment
+fn fragment(in: VertexOutput) -> FragmentOutput {
+    if outside_tuft(textureSample(tuft, tuft_sampler, in.uv).a, in.color.a) {
+        discard;
+    }
+    var out: FragmentOutput;
+#ifdef NORMAL_PREPASS
+    out.normal = vec4<f32>(normalize(in.world_normal) * 0.5 + 0.5, 1.0);
+#endif
+    return out;
+}
+#else
+@fragment
+fn fragment(in: VertexOutput) {
+    if outside_tuft(textureSample(tuft, tuft_sampler, in.uv).a, in.color.a) {
+        discard;
+    }
+}
+#endif
+#else
 
 // The tuft's albedo as the game's G-buffer holds it (grass not mown): the
 // base colour shifted by the map's colour against the reference, as far
@@ -207,9 +258,7 @@ fn tuft_normal(bent: vec3<f32>, to_camera: vec3<f32>, to_light: vec3<f32>, gust:
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     let texel = textureSample(tuft, tuft_sampler, in.uv);
-    // `Sem2.w·a`, against the material's alpha test (`Cross1/2` render
-    // state: 0.5, pass at or above).
-    if in.color.a * texel.a < 0.5 {
+    if outside_tuft(texel.a, in.color.a) {
         discard;
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -243,3 +292,4 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(lit, 1.0));
     return out;
 }
+#endif

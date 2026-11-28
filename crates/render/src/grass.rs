@@ -34,11 +34,15 @@ use bevy::asset::{RenderAssetUsages, load_internal_asset, uuid_handle};
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::NoAutoAabb;
 use bevy::light::NotShadowCaster;
-use bevy::mesh::{Indices, PrimitiveTopology};
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+    MeshPipelineKey,
+};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, Face, ShaderType, TextureDimension, TextureFormat,
+    AsBindGroup, Extent3d, Face, RenderPipelineDescriptor, ShaderType,
+    SpecializedMeshPipelineError, TextureDimension, TextureFormat,
 };
 use bevy::shader::ShaderRef;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
@@ -158,12 +162,45 @@ impl MaterialExtension for GrassExtension {
         SHADER.into()
     }
 
-    /// Not in the camera's depth prepass: the prepass would draw the blades
-    /// unbent (Bevy's vertex shader), and that depth would hide the swaying
-    /// ones.
-    fn enable_prepass() -> bool {
-        false
+    fn prepass_vertex_shader() -> ShaderRef {
+        SHADER.into()
     }
+
+    fn enable_prepass() -> bool {
+        grass_prepass_enabled(false)
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let prepass = descriptor.vertex.shader_defs.iter().any(|def| {
+            matches!(def, bevy::shader::ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE")
+        });
+        if prepass
+            && !key
+                .mesh_key
+                .intersects(MeshPipelineKey::NORMAL_PREPASS | MeshPipelineKey::DEFERRED_PREPASS)
+        {
+            let extra = layout.0.get_layout(&[
+                Mesh::ATTRIBUTE_NORMAL.at_shader_location(3),
+                Mesh::ATTRIBUTE_TANGENT.at_shader_location(4),
+            ])?;
+            descriptor.vertex.buffers[0]
+                .attributes
+                .extend(extra.attributes);
+        }
+        Ok(())
+    }
+}
+
+fn grass_prepass_enabled(cards: bool) -> bool {
+    static MODE: LazyLock<Option<std::ffi::OsString>> =
+        LazyLock::new(|| std::env::var_os("BOTW_GRASS_PREPASS"));
+    MODE.as_deref()
+        .is_some_and(|value| value == "1" || (!cards && value == "blades"))
 }
 
 /// See `grass.wgsl` and `grass_cards.wgsl`.

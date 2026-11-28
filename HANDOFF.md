@@ -145,9 +145,16 @@ writer before replacing the Bevy shadow maps in the normal route.
 The opt-in `--shadow-fixture` diagnostic already supplies recorded
 matrices to both Vulkan caster and receiver views. In frame 12902
 the near-shadow discrepancy persists after the projection A/B.
-Trace native caster E5643 and the renderer's caster visibility at
-the identified cluster. For AO, trace native scene-depth E4621 and
-renderer E18239 at (492, 442). Native captures are 4188 and 12902.
+The native caster E5599 projects over the player, omitted in the
+renderer baseline. Control player coverage before further static
+near-shadow comparisons. The grass depth experiment
+(`BOTW_GRASS_PREPASS=1`) puts deformed blades and alpha-cut tuft
+cards in the live camera prepass. The A/B changed 1,157 full-depth
+pixels but left (492, 442) unchanged. Native E4621 submits 64 grass
+quads using the same `GrassCrossAlb` alpha with a +0.2 bias and
+a measured 10 m tile transform. Isolate this variant's geometry and alpha
+coverage before changing the renderer's general grass distribution.
+Native captures are 4188 and 12902.
 
 1. **Close the outdoor clear-day baseline.** Use frame 3830 for the
    [terrain shadow and SSAO readbacks](docs/research/wiiu-deferred-shading.md#clear-day-terrain-expand-at-eid-9949).

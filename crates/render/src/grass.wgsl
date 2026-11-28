@@ -15,17 +15,33 @@
 // ground's; color.rgb the map's grass colour there (`.grass.extm`, 0-1),
 // color.a the map's grass (its height / 255, the game's `summary0.w`).
 
+#import bevy_pbr::{mesh_functions, view_transformations::position_world_to_clip, mesh_view_bindings::view}
+#import botw::clouds::CloudParams
+
+#ifdef PREPASS_PIPELINE
+#import bevy_pbr::prepass_io::VertexOutput
+
+// Supply the blade's lean and root normal even in a depth-only view.
+struct Vertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) uv_b: vec2<f32>,
+    @location(3) normal: vec3<f32>,
+    @location(4) tangent: vec4<f32>,
+    @location(7) color: vec4<f32>,
+}
+#else
 #import bevy_pbr::{
-    mesh_functions,
     forward_io::{Vertex, VertexOutput, FragmentOutput},
-    view_transformations::{position_world_to_clip, position_world_to_view, frag_coord_to_uv},
-    mesh_view_bindings::{globals, view},
+    view_transformations::{position_world_to_view, frag_coord_to_uv},
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::main_pass_post_lighting_processing,
 }
-#import botw::clouds::{CloudParams, cloud_shadow}
+#import botw::clouds::cloud_shadow
 #import botw::look::{read_look_at, apply_haze, sky_cover, field_wetness_at}
 #import botw::deferred_light::{FieldSurface, field_color, game_frame}
+#endif
 
 struct GrassSettings {
     // The game's grass wind, `gsys_environment` 32, 33, 57, 58, 59, 60
@@ -142,7 +158,9 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     // above 0.99 (`0x03925f64`); d here from the cell's middle at the
     // blade's ground.
     // SI-GRS-04: fade without gsys_shape_ex[3].y; no shortening near the camera.
+#ifndef PREPASS_PIPELINE
     let distance = length(base - view.world_position);
+#endif
     let k = max(MIN_K, 1.0 / view.clip_from_view[1][1]);
     let cell_distance = length(vec3<f32>(cell.x, base.y, cell.y) - view.world_position);
     let size = 1.0 / max(cell_distance * k, 1e-4);
@@ -184,11 +202,25 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     // The game's blade normal: the ground's plus 0.3 × sat(row/3) × the
     // upper segment, not normalized.
     let ground = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
-    out.world_normal = ground + 0.3 * saturate(row / 3.0) * upper * half_length;
+    let normal = ground + 0.3 * saturate(row / 3.0) * upper * half_length;
+#ifdef PREPASS_PIPELINE
+#ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
+    out.world_normal = normal;
+#ifdef VERTEX_TANGENTS
+    // No normal map is bound for blades.
+    out.world_tangent = vec4<f32>(1.0, 0.0, 0.0, 1.0);
+#endif
+#endif
+#else
+    out.world_normal = normal;
+#endif
 #ifdef VERTEX_UVS_A
     out.uv = vertex.uv;
 #endif
 #ifdef VERTEX_UVS_B
+#ifdef PREPASS_PIPELINE
+    out.uv_b = vertex.uv_b;
+#else
     // How far the blade has turned to the far colour (y): sat(w − r)², r
     // falling from 1 to 0 until its type's full count ends (`gsys_shape[3]`,
     // `0x03702c18`). x is unused.
@@ -199,6 +231,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     // SI-GRS-04: fade without gsys_shape_ex[3].y; no shortening near the camera.
     let far = saturate(lod.z - r);
     out.uv_b = vec2<f32>(0.0, far * far);
+#endif
 #endif
 #ifdef VERTEX_COLORS
     out.color = vertex.color;
@@ -213,6 +246,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     return out;
 }
 
+#ifndef PREPASS_PIPELINE
 // The blade's albedo as the game's G-buffer holds it (layer 0, grass not
 // mown): the blade texture, blended with the ground's colour (`grass_color`)
 // where it is dark, turning to the far colour as it fades, shifted by the
@@ -270,3 +304,4 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(lit, 1.0));
     return out;
 }
+#endif

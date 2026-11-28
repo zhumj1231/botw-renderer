@@ -374,14 +374,59 @@ are below 20 m only in the native frame. This identifies a region
 of different depth coverage and the winning draws. A fresh pipeline
 replay of native E4621 shows one packed R8G8B8A8 vertex stream. The
 shader computes X/Z placements and samples three terrain textures,
-including separate height samples along a blade. This is consistent
-with the traced grass geometry path. The renderer's grass material
-opts out of the camera prepass because the stock Bevy vertex shader
-would write undeformed blades. A matching deformed grass depth path
-is the next A/B, with the native contact patch as a regression case.
+including two height samples. Its 256 vertices form 64 four-vertex
+quads. The first quad uses U bytes 51 and 140 and V bytes 0 and 255.
+The tile scale and origin are (10, 10) m and (3950, -1610) m.
+[validate_native_ao_grass.py](../../tools/research/validate_native_ao_grass.py)
+matches all 32,768 top-mip alpha texels of the source BC3 texture to the
+baked `GrassCrossAlb`. The fragment shader uses
+`min(1000*n.y - 600, 1) * (sampleAlpha + 0.2) >= 0.5`
+and a gloss code of `floor(19.125 * saturate(1 - 2*v))`.
+The texture and gloss tie this to the tuft family. This draw's four
+vertices and alpha bias differ from the two tuft shapes in the
+[previous Wii U trace](wiiu-field-shading.md#beam-0x03709774-buffer-and-0x03705700-drawing-density-and-shape).
+The 64 cards are one draw, within 11 draws that share this pipeline
+and the tile origin (3950, -1610). E4588 submits 576 quads in one
+draw on the adjacent tile at (3940, -1610), using the same shader
+and packed layout.
+The specific program and runtime branch that selects this variant
+remain open.
 Run [validate_ao_blocker_depth.py](../../tools/research/validate_ao_blocker_depth.py)
 with the two existing capture directory variables and
 `BOTW_HOST_EXPAND_EVENT=20964`.
+
+#### Deformed blade and tuft depth A/B
+
+`BOTW_GRASS_PREPASS=blades` puts the same deformed blade vertices into
+the camera prepass. The prepass reads the lean and tangent inputs
+even on the forward camera's depth-only path. The renderer's default
+leaves the experimental path off. The fixed comparison uses frame
+4188's camera, `--terrain-deferred --freeze-animation`, 1280x720 and
+no live haze override, with the switch off/on for the two captures
+`renderer-paired-4188-grass-depth-control_capture.rdc` and
+`renderer-paired-4188-grass-depth-experiment_capture.rdc`.
+
+[validate_grass_prepass.py](../../tools/research/validate_grass_prepass.py)
+finds Expand E21922/E21951. The experiment writes nearer geometry at
+489 full-resolution scene-depth pixels. Of 78,057 half pixels that
+remain field class in both renders, 12 change their AO values
+(11 darker, one lighter). The original blocker checkpoint at
+(492, 442) stays at 20.92755 m in both runs and both retain 55
+sub-20 m pixels in its 13x13 patch. The closest newly shortened
+depth is at (542, 487), well outside that patch. Forward mode
+with the opt-in depth-only variant also renders successfully.
+
+The `BOTW_GRASS_PREPASS=1` run adds the renderer's current tuft cards
+with the same deformation and opacity cut as their forward material.
+`BOTW_GRASS_CAPTURE_MODE=tufts` selects that capture for the validator.
+Compared with the same control, Expand E19657 reads 1,157 nearer
+full-resolution pixels. Of 77,904 half pixels that retain field class,
+18 change AO (17 darker, one lighter). The center and the patch's 55
+sub-20 m pixels remain unchanged, versus 86 in the native capture.
+The closest added depth is at (495, 418). A 640x360 forward Vulkan
+run also completed. The experiment remains opt-in. For the next
+comparison, isolate the four-vertex variant within the measured tile and
+test geometry coverage and the alpha bias separately.
 
 #### Night shadow inputs
 
@@ -533,6 +578,36 @@ renderer visibility decision remain open.
 reproduces the comparison with the fixture JSON named
 `shadow-fixture-12902.json` and the stage report named
 `shadow-hotspots-native-projection.json` in the local output directory.
+
+#### Player shadow inside the near-field error
+
+The skinned E5643 vertex output can be projected back into the main
+view. Invert the measured first-cascade clip transform, using the
+native negative-height raster viewport and converting native depth
+to reverse Z. All 639 vertices project to (607-648, 414-468) on the
+1280x720 camera, inside the visible player torso. A depth A/B at
+E5642/E5643 changes only 91 near-map texels. The last writer found
+by Pixel History at (324, 366) therefore describes a surface that
+was already mostly in shadow.
+
+Earlier E5599 has the same skinning input layout and changes 1,087
+near-map texels. Its 2,653 vertices project to (603-653, 414-519)
+at 5.57-6.22 m, on the same player. Of 3,109 severe native-dark
+renderer-bright pixels in the closest cascade with matching
+receiver depth, 942 first become shadowed at the center map texel
+due to E5599 alone. A conservative candidate search within three
+shadow texels finds 1,828. This second measure accounts for
+uncertainty in un-offset receiver coordinates and does not
+represent exact shader PCF. E5643 adds no new occluded samples
+in this comparison. The baseline screenshots omit the player,
+so player coverage must be controlled in future static-shadow A/Bs.
+The exact equipment mesh name is still unverified.
+Run [validate_shadow_caster_contribution.py](../../tools/research/validate_shadow_caster_contribution.py)
+in RenderDoc Python with `BOTW_FOG_OUT` and `BOTW_DAY_NIGHT_DIR`
+pointing to the comparison and the native capture directories.
+The comparison directory supplies `shadow-fixture-12902.json`
+and `shadow-hotspots-native-projection.json`. Set `BOTW_CASTER_EVENT`
+to 5599 or 5643.
 
 ## Outdoor material paths
 
