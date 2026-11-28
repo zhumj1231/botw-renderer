@@ -34,7 +34,7 @@ Native GX2 offsets are checked with [WUT shaders.h](https://github.com/devkitPro
 A common example takes Yaz0/SARC and repeatable `--entry` to avoid requiring pre-temporary unpacking.The root of the original dump is taken from `renderer.toml`; for layered lookup, select `ContentRoots::find` first.The example below intentionally explores a specific update pack.
 
 ```sh
-cargo run --offline -p the original format parser --example shader_archive -- \
+cargo run --offline -p botw-formats --example shader_archive -- \
   "$DUMP_UPDATE/content/Pack/Bootup_Graphics.pack" \
   --entry System/KSys/U-King.Cafe_Cafe_GX2.release.ssarc \
   --entry uking_pass_shader.sharcb --out "$RESEARCH_OUT/uking_pass_shader"
@@ -53,6 +53,20 @@ Local output: `game-data/reference/visual-formulas/shader-archives/`.
 | agl_technique_lght_lpp | 4 | 182 |
 | agl_technique | 21 | 638 |
 | agl_technique_lght | 37 | 2056 |
+
+For the JP v208 lighting archives, use
+`Bootup_Graphics.pack` →
+`System/Agl/agl_resource.Cafe_Cafe_GX2.release.ssarc` →
+`agl_technique_lght_lpp.sharcb` or `agl_technique_lght.sharcb`.
+Both paths were verified from the local update. The first
+archive's 182 binaries are covered by the point, spot,
+projected, and developer LightPrePass programs. Their
+reflected pixel samplers include `cDepth`, `cNormal`,
+`cSpecPowTable`, `cDepthShadow`, and `cProjTex`.
+These names provide candidates for inspection. Matching
+E12706 still requires the native runtime shader bytes or
+an independently verified GX2-to-Cemu correspondence.
+[E12706 bindings](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)
 
 ## Verifications and limits
 

@@ -1,5 +1,6 @@
 """Read frame 4188's two Diffuse layers across the selected additive draw."""
 import json
+import math
 import os
 import struct
 import traceback
@@ -47,6 +48,21 @@ def snapshot(replay, event, resource, layers):
     return [bytes(replay.GetTextureData(resource, rd.Subresource(0, layer, 0))) for layer in layers]
 
 
+def small_sampler_stats(replay, descriptor, texture):
+    fmt = texture.format.Name()
+    if (texture.width, texture.height, fmt) not in ((3, 3, "R8_UNORM"), (64, 64, "R16_FLOAT")):
+        return None
+    slices = []
+    for index in range(descriptor.firstSlice, min(texture.arraysize, descriptor.firstSlice + descriptor.numSlices)):
+        raw = bytes(replay.GetTextureData(texture.resourceId, rd.Subresource(descriptor.firstMip, index, 0)))
+        values = list(raw) if fmt == "R8_UNORM" else [value for value, in struct.iter_unpack("<e", raw)]
+        assert len(values) == texture.width * texture.height and all(math.isfinite(v) for v in values)
+        center = texture.height // 2 * texture.width + texture.width // 2
+        slices.append({"slice": index, "min": min(values), "max": max(values),
+                       "unique": len(set(values)), "corner": values[0], "center": values[center]})
+    return slices
+
+
 def report(replay, out):
     replay.SetFrameEvent(12706, True)
     pipe = replay.GetPipelineState()
@@ -64,11 +80,15 @@ def report(replay, out):
     stage = rd.ShaderStage.Pixel
     ref = pipe.GetShaderReflection(stage)
     bindings = []
+    small_samplers = {}
     for item in pipe.GetReadOnlyResources(stage):
         image = textures.get(item.descriptor.resource)
         if image:
-            bindings.append([ref.readOnlyResources[item.access.index].name, image.width,
-                             image.height, image.arraysize, image.format.Name()])
+            name = ref.readOnlyResources[item.access.index].name
+            bindings.append([name, image.width, image.height, image.arraysize, image.format.Name()])
+            stats = small_sampler_stats(replay, item.descriptor, image)
+            if stats is not None:
+                small_samplers[name] = stats
     shader = pipe.GetShader(stage)
     shader_bytes = bytes(ref.rawBytes)
     if shader_bytes:
@@ -84,6 +104,7 @@ def report(replay, out):
              for i, (a, b) in enumerate(zip(before, after))}
     output = {"frame": 4188, "events": [12704, 12706], "blend_rgb": blend_rgb,
               "pixel_shader": str(shader), "pixel_shader_inputs": bindings, "layers": stats}
+    output["small_samplers"] = small_samplers
     if os.environ.get("BOTW_LIGHTPREPASS_AB") == "1":
         output["shader_variant_ab"] = variant_ab(replay, shader, tex.resourceId, layers)
     return output

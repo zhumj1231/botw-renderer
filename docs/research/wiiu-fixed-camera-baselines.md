@@ -942,6 +942,14 @@ It clamps each exported RGB component to at most 32 before
 the additive blend. The measured coverage and amplitudes
 rule out duplicating one color output into both layers.
 
+The E12706 PS2 view has six nonconstant faces. Across them
+the raw UNORM8 codes span 1–255. PS3 contains 2,213 distinct
+finite values in the active 64×64 extent and spans
+0–0.9106445. The data confirm that neither input is a
+constant fallback on this draw. Their interpretation
+requires connecting the shader's sample coordinates to
+the native shader and CPU light input.
+
 The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the
 attachment. Layer 1 can already contain the shaded bottom
@@ -979,6 +987,7 @@ The recompilation project's public
 [native renderer notes](https://github.com/Zarn17521/botwrecomp/blob/main/docs/native-renderer.md)
 list `lght.sharcb` as a Wii U shader archive lead. A match
 between E12706 and a particular GX2 program is still required.
+[Verified local archive paths](wiiu-shader-containers.md#reproduction)
 
 In the viewer, bypassing DrawCross increases the count of
 strongly warm display pixels in the foreground ROI from 1,044
