@@ -721,3 +721,39 @@ of the residual short-card position and albedo coverage mismatch.
 Warm glints and dark bands remain visible in the final image, and
 the taller turf remains a separate coverage gap. Use this run as
 the matched-input control when testing runtime summary reconstruction.
+
+#### Short-grass warmth before display mapping
+
+Run `validate_snow_turf.py` with `BOTW_SNOW_SHORT_SCATTER=1`
+and `BOTW_SNOW_WARM_AB=1`, pointing the viewer capture at the
+recorded-summary run above. It compares short-grass depth with
+and without the draw, then samples the full-resolution display
+input on the shared depth mask. A warm HDR sample has R > G
+and R − B ≥ 10% of its maximum channel.
+
+Of 1,103 foreground pixels written by DrawCross on both sides,
+1,088 match within 2 cm in camera depth. Among the 704 that
+also match RT1 RGB within two codes per channel, **431 viewer
+samples and zero native samples** are warm. The respective
+median linear HDR RGB values are (0.953, 0.980, 0.861) and
+(0.945, 1.141, 1.125). The difference is already present in the
+input to display mapping. The three most visibly warm sample
+locations selected for inspection have a viewer DrawCross write
+but no native DrawCross write, so use the 704-sample cohort to
+compare like geometry.
+
+On the 704-pixel cohort, the nearest half-resolution texel has
+median shadow red 255 in both pipelines. Median blue diffuse
+is 0.344 native and 0.484 viewer; median blue fog is 0.0625
+in both. This rules out a blue deficit in that sampled
+pre-shading texel. The full-resolution shader can choose other
+guide-weighted taps or fall back to shading at the receiver, so
+the half-texel readback does not determine the terms the blade
+actually used. Audit the guide taps, fallback branch, main light
+and reflection terms at the same pixels next.
+
+In the viewer, bypassing DrawCross increases the count of
+strongly warm display pixels in the foreground ROI from 1,044
+to 1,690 as the surfaces underneath become visible. The effect
+therefore cannot be assigned to the grass shader based on
+the appearance of isolated glints alone.

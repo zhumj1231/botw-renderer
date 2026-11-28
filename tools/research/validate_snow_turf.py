@@ -7,6 +7,7 @@ Set BOTW_SNOW_TURF_VIEWER to the filename of the matching viewer capture.
 Set BOTW_SNOW_SHORT_SCATTER=1 to isolate the two earlier scatter groups.
 Set BOTW_SNOW_CROSS_ALPHA_AB=1 to compare DrawCross depth without alpha
 discard on both sides of the short-scatter comparison.
+Set BOTW_SNOW_WARM_AB=1 to measure display warmth with each grass pass disabled.
 """
 
 import hashlib
@@ -34,6 +35,8 @@ TRIANGLE_BYTES = 3 * VERTEX_BYTES
 SHARED_BYTES = 6
 SIGNED_CORNERS = ((-127, 0), (127, 0), (0, 127))
 WIDTH, HEIGHT = 1280, 720
+WARM_AB = os.environ.get("BOTW_SNOW_WARM_AB") == "1"
+GLINT_PROBES = ((342, 514), (439, 509), (409, 502))
 
 
 def actions(items):
@@ -258,6 +261,9 @@ def inspect_short_scatter(replay, depth, albedo, backbuffer, present):
                     "foreground_albedo_pixels": changed(final_albedo, without_albedo, ROI, True),
                     "foreground_display_pixels": changed(display, without_display, ROI, True),
                 })
+                if WARM_AB:
+                    figures[-1]["display_warmth"] = compare_warmth(
+                        display, without_display, textures[backbuffer].format.Name())
             finally:
                 replay.RemoveReplacement(shader)
             if event == groups[0] and os.environ.get("BOTW_SNOW_CROSS_ALPHA_AB") == "1":
@@ -273,6 +279,113 @@ def changed(before, after, region, rgb_only=False):
     width = 3 if rgb_only else 4
     offsets = (4 * (y * WIDTH + x) for y in range(y0, y1) for x in range(x0, x1))
     return sum(before[i:i + width] != after[i:i + width] for i in offsets)
+
+
+def compare_warmth(with_grass, without_grass, fmt):
+    half_float = fmt == "R16G16B16A16_FLOAT"
+    stride = 8 if half_float else 4
+    assert len(with_grass) == len(without_grass) == WIDTH * HEIGHT * stride
+    assert half_float or fmt.startswith(("R8G8B8A8_", "B8G8R8A8_")), fmt
+    channels = (2, 1, 0) if fmt.startswith("B") else (0, 1, 2)
+
+    def display_code(value):
+        value = min(1.0, max(0.0, value))
+        return round(255 * (12.92 * value if value <= 0.0031308
+                            else 1.055 * value ** (1.0 / 2.4) - 0.055))
+
+    deltas = []
+    strong = [0, 0]
+    x0, y0, x1, y1 = ROI
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            i = stride * (y * WIDTH + x)
+            warmth = []
+            for image, data in enumerate((with_grass, without_grass)):
+                if half_float:
+                    r, g, b = map(display_code, struct.unpack_from("<3e", data, i))
+                else:
+                    r, g, b = (data[i + index] for index in channels)
+                warmth.append(max(0, (r + g) * 0.5 - b))
+                strong[image] += r >= 125 and r - b >= 15 and r - g >= 4
+            deltas.append(warmth[0] - warmth[1])
+    return {"increase_over_8_codes": sum(v > 8 for v in deltas),
+            "decrease_over_8_codes": sum(v < -8 for v in deltas),
+            "mean_signed_codes": statistics.mean(deltas),
+            "strong_warm_pixels_with_without_grass": strong}
+
+
+def viewer_screen_event(replay, entry, instance=None):
+    for action in reversed(list(actions(replay.GetRootActions()))):
+        if action.numIndices != 3 or not action.flags & rd.ActionFlags.Drawcall:
+            continue
+        if instance is not None and action.instanceOffset != instance:
+            continue
+        replay.SetFrameEvent(action.eventId, False)
+        shader = replay.GetPipelineState().GetShaderReflection(PS)
+        if shader and shader.entryPoint == entry:
+            return action.eventId
+    raise ValueError("DrawCross viewer pass not found: " + entry)
+
+
+def trace_glint_inputs(replay, field_event, hdr_event, native, coverage):
+    replay.SetFrameEvent(field_event, True)
+    outputs = replay.GetPipelineState().GetOutputTargets()
+    buffers = {name: read(replay, field_event, outputs[index].resource)
+               for name, index in (("class", 0), ("albedo", 1), ("normal_gloss", 3))}
+    replay.SetFrameEvent(hdr_event, True)
+    pipe = replay.GetPipelineState()
+    ref = pipe.GetShaderReflection(PS)
+    textures = {texture.resourceId: texture for texture in replay.GetTextures()}
+    for binding in pipe.GetReadOnlyResources(PS):
+        if native and ref.readOnlyResources[binding.access.index].name != "textureUnitPS1":
+            continue
+        desc = binding.descriptor
+        tex = textures.get(desc.resource)
+        if tex and (tex.width, tex.height) == (WIDTH, HEIGHT) and tex.format.Name() in (
+                "R11G11B10_FLOAT", "R16G16B16A16_FLOAT"):
+            hdr = bytes(replay.GetTextureData(desc.resource,
+                                             rd.Subresource(desc.firstMip, desc.firstSlice, 0)))
+            break
+    else:
+        raise ValueError("DrawCross viewer display HDR input not found")
+    result = []
+    for x, y in GLINT_PROBES:
+        pixel = y * WIDTH + x
+        sample = {"xy": [x, y], "cross_writes_depth": (x, y) in coverage,
+                  "hdr_rgb": hdr_rgb(hdr, pixel, tex.format.Name())}
+        for name, data in buffers.items():
+            stride = len(data) // (WIDTH * HEIGHT)
+            sample[name] = list(data[pixel * stride:(pixel + 1) * stride])
+        result.append(sample)
+    captured = {"hdr": {xy: hdr_rgb(hdr, xy[1] * WIDTH + xy[0], tex.format.Name())
+                        for xy in coverage}}
+    pre_event = 11337 if native else viewer_screen_event(replay, "preshade", instance=4)
+    replay.SetFrameEvent(pre_event, True)
+    targets = replay.GetPipelineState().GetOutputTargets()
+    half_index = {p: (p[1] // 2) * (WIDTH // 2) + p[0] // 2 for p in coverage}
+    shadow = read(replay, pre_event, targets[0].resource)
+    captured["shadow_red"] = {p: shadow[i * 4] for p, i in half_index.items()}
+    for index, key in ((1, "fog"), (2, "diffuse")):
+        resource = targets[index].resource
+        data = read(replay, pre_event, resource)
+        fmt = textures[resource].format.Name()
+        captured[key] = {p: hdr_rgb(data, i, fmt) for p, i in half_index.items()}
+    return {"field_event": field_event, "hdr_event": hdr_event, "points": result}, captured
+
+
+def hdr_rgb(data, pixel, fmt):
+    if fmt == "R16G16B16A16_FLOAT":
+        return struct.unpack_from("<3e", data, pixel * 8)
+    assert fmt == "R11G11B10_FLOAT", fmt
+    word, = struct.unpack_from("<I", data, pixel * 4)
+
+    def decode(value, bits):
+        exponent = value >> bits
+        fraction = (value & ((1 << bits) - 1)) / (1 << bits)
+        return math.ldexp(fraction if exponent == 0 else 1 + fraction,
+                          -14 if exponent == 0 else exponent - 15)
+
+    return decode(word & 2047, 6), decode((word >> 11) & 2047, 6), decode(word >> 22, 5)
 
 
 def inspect(replay):
@@ -372,10 +485,17 @@ def inspect(replay):
     if measure_all:
         assert len(widths) == triangles
         result["native_turf_vertex_stage"] = vertex_summary(widths, tips, angles)
+    if WARM_AB:
+        backbuffer_format = next(t.format.Name() for t in replay.GetTextures()
+                                 if t.resourceId == backbuffer)
+        result["turf_display_warmth"] = compare_warmth(display, no_turf_display, backbuffer_format)
     cross_surface = None
     if os.environ.get("BOTW_SNOW_SHORT_SCATTER") == "1":
         result["short_scatter"], cross_surface = inspect_short_scatter(
             replay, depth, albedo, backbuffer, present.eventId)
+        if WARM_AB:
+            result["glint_inputs"], cross_surface["hdr"] = trace_glint_inputs(
+                replay, LAST, 13537, True, cross_surface["cutout"])
     return result, turf_surface(last_depth, no_turf_depth, last_albedo), cross_surface
 
 
@@ -436,6 +556,18 @@ def compare_viewer(replay, native, expected_triangles, native_cross):
             "viewer_event": cross.eventId, "submitted_cards": cross.numIndices // 6,
             **compare_surfaces(native_cross["cutout"], cross_surface),
         }
+        if WARM_AB:
+            display_event = viewer_screen_event(replay, "hdr_compose")
+            replay.SetFrameEvent(display_event, True)
+            target = replay.GetPipelineState().GetOutputTargets()[0].resource
+            display = read(replay, display_event, target)
+            for key, event in (("turf_display_warmth", draws[0].eventId),
+                               ("cross_display_warmth", cross.eventId)):
+                suppressed = depth_without_draw(replay, event, display_event, target)
+                result[key] = compare_warmth(display, suppressed, formats[target])
+            result["glint_inputs"], viewer_hdr = trace_glint_inputs(
+                replay, end, display_event, False, cross_surface)
+            result["matched_cross_hdr"] = compare_cross_hdr(native_cross, cross_surface, viewer_hdr)
         if "opaque" in native_cross:
             native_opaque = native_cross["opaque"]
             opaque_depth = depth_with_fragment(replay, cross.eventId, end, depth, "")
@@ -451,6 +583,41 @@ def compare_viewer(replay, native, expected_triangles, native_cross):
 
 def depth_without_draw(replay, draw, event, depth):
     return depth_with_fragment(replay, draw, event, depth, "discard;")
+
+
+def compare_cross_hdr(native_cross, viewer_cross, viewer_hdr):
+    native = native_cross["cutout"]
+    joint = native.keys() & viewer_cross.keys()
+    # Match the near-1 m finite native and infinite reverse-Z viewer projections.
+    depth_match = [p for p in joint
+                   if abs(25000.0 / (25000.0 - 24999.0 * native[p][0])
+                          - 1.0 / viewer_cross[p][0]) <= 0.02]
+    same_albedo = [p for p in depth_match
+                   if max(abs(a - b) for a, b in zip(native[p][1], viewer_cross[p][1])) <= 2]
+
+    def warm(rgb):
+        r, g, b = rgb
+        return r > g and r - b >= 0.1 * max(rgb)
+
+    def summarize(points):
+        original = native_cross["hdr"]["hdr"]
+        rendered = viewer_hdr["hdr"]
+        median = lambda src: ([statistics.median(src[p][i] for p in points)
+                               for i in range(3)] if points else None)
+        return {"samples": len(points),
+                "warm_native": sum(warm(original[p]) for p in points),
+                "median_native_rgb": median(original),
+                "warm_viewer": sum(warm(rendered[p]) for p in points),
+                "median_viewer_rgb": median(rendered),
+                "nearest_half_texel": {
+                    side: {"diffuse_rgb_median": median(stages["diffuse"]),
+                           "fog_rgb_median": median(stages["fog"]),
+                           "shadow_red_median": statistics.median(stages["shadow_red"][p]
+                                                                 for p in points) if points else None}
+                    for side, stages in (("native", native_cross["hdr"]), ("viewer", viewer_hdr))}}
+
+    return {"depth_within_2cm": summarize(depth_match),
+            "depth_and_albedo_within_2_codes": summarize(same_albedo)}
 
 
 def depth_with_fragment(replay, draw, event, depth, body):

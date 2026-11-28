@@ -135,8 +135,13 @@ frame; their covered regions advance even when B is byte-identical.
 The [recorded-summary DrawCross control](docs/research/wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
 recovers 1,103 of 1,432 native foreground depth pixels. The fixture
 accepts local RGBA16 input for replay control. Next compare the
-matched short-card pixels through field lighting and recover a
-live source selector without the recorded summary.
+actual guide taps and full-resolution lighting terms. The
+[short-card HDR audit](docs/research/wiiu-fixed-camera-baselines.md#short-grass-warmth-before-display-mapping)
+finds warmth in 431 of 704 matched viewer pixels and zero
+native pixels before tone mapping. The nearest half-resolution
+diffuse texel has more blue in the viewer, so check the taps
+actually consumed and the per-pixel fallback separately.
+Recover the live source selector without the recorded summary.
 Keep the distinct E4967 layer lower priority for this view. Both
 checks use local captures without a running emulator or mounted game dump.
 Record smaller discrepancies at their module checkpoints for later parity work.
