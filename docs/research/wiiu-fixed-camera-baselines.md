@@ -1271,9 +1271,35 @@ The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the
 attachment. Layer 1 can already contain the shaded bottom
 color before local-light accumulation and its contents
-depend on the writer. The source light type, exact lobe
-equations, and PS2/PS3 semantics remain open.
+depend on the writer. The equations and sampler roles above
+are specific to the verified sphere-light variant.
 [Allocation and water consumer](wiiu-deferred-shading.md)
+
+Set `BOTW_LIGHTPREPASS_INVENTORY=1` to enumerate the draws
+that bind both slices and the downstream pixel-shader views.
+After deduplicating the per-slice usage records, frame 4188
+has 108 dual-target draws from E12593 through E12827. 46 draw
+transitions change at least one active texel. 106 draws use
+864 indices and two use 1,056. The two dominant shader
+resources account for 64 and 42 draws. E12616 changes 43,934
+primary and 51,225 secondary texels. E12646 changes 46,124 and
+50,614 with much smaller maximum increments. Those counts
+are per-draw changes and overlap across draws.
+
+Cemu copies the target into a separate shader-readable
+two-slice array. The class-4 E12911 HDR shader binds that array
+at PS10. The live E12911 variant issues one PS10 lookup with
+array index 1 after displacement computed from the PS6/PS7
+gathers. This is distinct from explicitly summing four
+independently depth-weighted values. With
+`BOTW_LIGHTPREPASS_SECONDARY_AB=1`, guarded
+replacement clears only E12706's secondary output. The
+preceding two slices and E12706 primary remain bitwise equal,
+and secondary reverts to its preceding contents. Class-4 HDR
+changes at 9,600 pixels (maximum absolute RGB component
+delta 1.1875), with the original restored after removing the
+replacement. This measures the consumer's response to one
+light without discarding the existing contents of slice 1.
 
 With `BOTW_LIGHTPREPASS_AB=1`, offline RenderDoc replay
 substitutes a shader that exports zero to both targets.

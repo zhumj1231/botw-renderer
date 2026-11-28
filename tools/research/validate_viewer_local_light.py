@@ -10,7 +10,9 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import struct
+import subprocess
 import sys
 import traceback
 
@@ -23,6 +25,7 @@ def inspect(replay, before_event, additive_event, compose_event, mode):
     replay.SetFrameEvent(additive_event, True)
     pipe = replay.GetPipelineState()
     shader = pipe.GetShader(pixel)
+    raw_shader = bytes(pipe.GetShaderReflection(pixel).rawBytes) if mode == "composed" else None
     outputs = pipe.GetOutputTargets()[:2]
     assert all(textures[out.resource].format.Name() == "R16G16B16A16_FLOAT" for out in outputs)
     assert outputs[0].resource != outputs[1].resource
@@ -75,6 +78,8 @@ def inspect(replay, before_event, additive_event, compose_event, mode):
     hdr = pipe.GetOutputTargets()[0]
     reads_primary = any(binding.descriptor.resource == outputs[0].resource
                         for binding in pipe.GetReadOnlyResources(pixel))
+    reads_secondary = any(binding.descriptor.resource == outputs[1].resource
+                          for binding in pipe.GetReadOnlyResources(pixel))
     composed = read(hdr)
     zero_source = b"""#version 450
 layout(location=0) out vec4 first_layer;
@@ -101,6 +106,33 @@ void main() { first_layer = vec4(0.0); second_layer = vec4(0.0); }
     pixel_format = {"R16G16B16A16_FLOAT": "<Q", "R11G11B10_FLOAT": "<I"}[hdr_format]
     pixels = sum(a != b for a, b in zip(struct.iter_unpack(pixel_format, composed),
                                        struct.iter_unpack(pixel_format, zero_hdr)))
+    secondary_control = None
+    if mode == "composed":
+        source = subprocess.check_output(
+            [os.environ.get("BOTW_SPIRV_CROSS", "spirv-cross"), "-", "--vulkan-semantics"],
+            input=raw_shader).decode("utf-8")
+        secondary_name = re.search(r"layout\s*\(location\s*=\s*1\) out vec4 (\w+);", source)[1]
+        source, count = re.subn(rf"\b{secondary_name}\s*=\s*[^;]+;",
+                                f"{secondary_name} = vec4(0.0);", source)
+        assert count >= 1
+        replacement, messages = replay.BuildTargetShader(
+            "main", rd.ShaderEncoding.GLSL, source.encode("utf-8"), rd.ShaderCompileFlags(), pixel)
+        assert replacement != rd.ResourceId.Null(), messages
+        replay.ReplaceResource(shader, replacement)
+        try:
+            replay.SetFrameEvent(additive_event, True)
+            secondary_control = {"primary_unchanged": read(outputs[0]) == after[0],
+                                 "secondary_cleared": not any(read(outputs[1]))}
+            replay.SetFrameEvent(compose_event, True)
+            zero_secondary_hdr = read(hdr)
+        finally:
+            replay.RemoveReplacement(shader)
+            replay.FreeTargetResource(replacement)
+        replay.SetFrameEvent(compose_event, True)
+        secondary_control["hdr_restored"] = read(hdr) == composed
+        secondary_control["hdr_changed_pixels"] = sum(
+            a != b for a, b in zip(struct.iter_unpack(pixel_format, composed),
+                                  struct.iter_unpack(pixel_format, zero_secondary_hdr)))
     return {
         "events": [before_event, additive_event, compose_event],
         "mode": mode,
@@ -109,12 +141,14 @@ void main() { first_layer = vec4(0.0); second_layer = vec4(0.0); }
         "secondary_nonzero_pixels": secondary_nonzero, "secondary_max": secondary_max,
         "primary_mismatches": wrong0, "secondary_mismatches": wrong1,
         "outside_draw_mask_modified": outside_modified,
-        "compose_reads_primary": reads_primary, "hdr_changed_by_addition": pixels,
+        "compose_reads_primary": reads_primary, "compose_reads_secondary": reads_secondary,
+        "hdr_changed_by_addition": pixels, "secondary_only_control": secondary_control,
         "zero_restores_diffuse": zero_restores_diffuse,
         "zero_clears_secondary": zero_clears_secondary, "stock_hdr_restored": restore_hdr,
         "passed": ((changed > 0 if mode != "constant" else hits > 0)
                    and (mode != "primary" or secondary_nonzero == 0)
-                   and (mode != "both" or secondary_nonzero > 0)
+                   and (mode not in ("both", "composed") or secondary_nonzero > 0)
+                   and (mode != "composed" or (reads_secondary and all(secondary_control.values())))
                    and wrong0 == wrong1 == outside_modified == 0
                    and reads_primary and pixels > 0 and restore_hdr
                    and zero_restores_diffuse and zero_clears_secondary),
@@ -130,7 +164,7 @@ try:
     assert result == rd.ResultCode.Succeeded, result
     events = list(map(int, os.environ["BOTW_VIEWER_LIGHT_EVENTS"].split(":")))
     mode = os.environ.get("BOTW_VIEWER_LIGHT_MODE", "constant")
-    assert mode in ("constant", "primary", "both")
+    assert mode in ("constant", "primary", "both", "composed")
     results = inspect(replay, *events, mode=mode)
     report.write_text(json.dumps(results, indent=2), encoding="utf-8")
     if not results["passed"]:

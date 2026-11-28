@@ -28,6 +28,9 @@
 @group(2) @binding(8) var half_shadow: texture_2d<f32>;
 @group(2) @binding(9) var half_fog: texture_2d<f32>;
 @group(2) @binding(10) var half_diffuse: texture_2d<f32>;
+#ifdef FIELD_LOCAL_LIGHT_SECONDARY
+@group(2) @binding(21) var half_local_light_secondary: texture_2d<f32>;
+#endif
 @group(2) @binding(11) var half_guides: texture_2d<f32>;
 @group(2) @binding(13) var half_expand: texture_2d<f32>;
 @group(2) @binding(14) var scene_normals: texture_2d<f32>;
@@ -407,12 +410,16 @@ fn compose(in: FieldVertexOutput) -> @location(0) vec4<f32> {
     var shadow = vec4(0.0);
     var fog = vec3(0.0);
     var diffuse = vec3(0.0);
+    var local_light_secondary = vec3(0.0);
     if any(weights > vec4(0.0)) {
         for (var i = 0u; i < 4u; i += 1u) {
             let at = footprint.taps[i];
             shadow += weights[i] * textureLoad(half_shadow, at, 0);
             fog += weights[i] * textureLoad(half_fog, at, 0).rgb;
             diffuse += weights[i] * textureLoad(half_diffuse, at, 0).rgb;
+#ifdef FIELD_LOCAL_LIGHT_SECONDARY
+            local_light_secondary += weights[i] * textureLoad(half_local_light_secondary, at, 0).rgb;
+#endif
         }
     } else {
         let full = shade_field(pixel, field_visibility(pixel, light));
@@ -423,5 +430,5 @@ fn compose(in: FieldVertexOutput) -> @location(0) vec4<f32> {
     let look = read_look_at(look_texture, pixel.pbr.world_position.xyz);
     let surface = wet_field(pixel.surface, -pixel.pbr.V, vec2(shadow.y, look.weather[0].y));
     let lit = field_compose(pixel.pbr, surface, pixel.frame, light, shadow.x, diffuse, shadow.w, look.weather[0].w);
-    return main_pass_post_lighting_processing(pixel.pbr, vec4(lit * shadow.z + fog, 1.0));
+    return main_pass_post_lighting_processing(pixel.pbr, vec4((lit + local_light_secondary) * shadow.z + fog, 1.0));
 }

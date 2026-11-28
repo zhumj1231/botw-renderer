@@ -212,6 +212,7 @@ struct LightingLayouts {
     pre: BindGroupLayoutDescriptor,
     local_light_fixture: BindGroupLayoutDescriptor,
     compose: BindGroupLayoutDescriptor,
+    compose_local_light: BindGroupLayoutDescriptor,
 }
 
 fn init_layouts(mut commands: Commands) {
@@ -273,11 +274,18 @@ fn init_layouts(mut commands: Commands) {
             (20, sampler(SamplerBindingType::Filtering)),
         ),
     );
+    let compose_layout = BindGroupLayoutDescriptor::new("field_compose", &compose);
+    compose.extend(
+        BindGroupLayoutEntries::with_indices(ShaderStages::FRAGMENT, ((21, float()),))
+            .iter()
+            .cloned(),
+    );
     commands.insert_resource(LightingLayouts {
         local_light_fixture: BindGroupLayoutDescriptor::new("field_local_light_fixture", &local),
         expand: BindGroupLayoutDescriptor::new("field_expand", &expand),
         pre: BindGroupLayoutDescriptor::new("field_preshading", &pre),
-        compose: BindGroupLayoutDescriptor::new("field_compose", &compose),
+        compose: compose_layout,
+        compose_local_light: BindGroupLayoutDescriptor::new("field_compose_local_light", &compose),
     });
 }
 
@@ -297,6 +305,13 @@ fn queue_pipelines(
     });
     let shader_defs = defs.clone();
     let queue = |name: &str, layout: &BindGroupLayoutDescriptor, targets| {
+        let mut shader_defs = shader_defs.clone();
+        if name == "compose" && shared.local_light_fixture {
+            shader_defs.push(bevy::shader::ShaderDefVal::Bool(
+                "FIELD_LOCAL_LIGHT_SECONDARY".to_owned(),
+                true,
+            ));
+        }
         cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some(format!("field_{name}").into()),
             layout: vec![
@@ -312,7 +327,7 @@ fn queue_pipelines(
             fragment: Some(FragmentState {
                 shader: SHADER,
                 entry_point: Some(name.to_owned().into()),
-                shader_defs: shader_defs.clone(),
+                shader_defs,
                 targets,
                 ..default()
             }),
@@ -361,7 +376,11 @@ fn queue_pipelines(
         ),
         queue(
             "compose",
-            &layouts.compose,
+            if shared.local_light_fixture {
+                &layouts.compose_local_light
+            } else {
+                &layouts.compose
+            },
             vec![target(key.target_format())],
         ),
     ];
@@ -559,9 +578,18 @@ fn prepare_lighting(
         .iter()
         .cloned(),
     );
+    let compose_layout = if shared.local_light_fixture {
+        let Some((_, layer1, _)) = &local_light else {
+            return;
+        };
+        compose_inputs.extend(BindGroupEntries::with_indices(((21, layer1),)).iter().cloned());
+        &layouts.compose_local_light
+    } else {
+        &layouts.compose
+    };
     let compose_inputs = device.create_bind_group(
         "field_compose_inputs",
-        &cache.get_bind_group_layout(&layouts.compose),
+        &cache.get_bind_group_layout(compose_layout),
         &compose_inputs,
     );
 

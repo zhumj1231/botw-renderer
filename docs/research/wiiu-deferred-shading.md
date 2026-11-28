@@ -1126,12 +1126,20 @@ light center to world space and uses the live viewer camera.
 At the 1280×720 Tarrey baseline pose, before/additive/compose events
 E19572/E19586/E19611 verify 2,112 changed primary texels and 8,226
 nonzero secondary texels. The maxima are 24.2053 added to primary RGB
-and 4.515625 in the secondary output. The primary HDR consumer changes
-5,355 full-resolution pixels. A two-zero-output control restores primary
-to its pre-addition contents and clears secondary. Removing the control
-restores HDR bitwise. The secondary output is retained for readback;
-its HDR consumer is still absent from this viewer path.
+and 4.515625 in the secondary output. The later composed run
+(E19709/E19723/E19748) retains those attachment results. Its
+field composer adds the reconstructed secondary term before applying
+transmittance. Both local-light outputs affect 31,585 full-resolution
+HDR pixels; clearing only secondary changes 30,389. Primary remains
+bitwise unchanged during that control. Removing either control
+restores HDR bitwise.
 [GPU validator](../../tools/research/validate_viewer_local_light.py)
+
+The viewer currently uses its existing four-tap depth/normal footprint
+for this secondary term. The verified native E12911 variant uses a
+displaced PS10 lookup on slice 1. Input layers and sample positions
+must be checked when comparing coverage. The viewer fixture does
+not reconstruct the other writers of the original slice.
 
 In the native E12706 replay, transforming receiver-minus-light by the
 inverse view reproduces the PS2 cube direction and preserves both

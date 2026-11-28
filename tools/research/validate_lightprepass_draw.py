@@ -51,6 +51,94 @@ def snapshot(replay, event, resource, layers):
     return [bytes(replay.GetTextureData(resource, rd.Subresource(0, layer, 0))) for layer in layers]
 
 
+def inventory(replay, resource, layers):
+    """Measure original writes and identify the views bound by downstream readers."""
+    stage = rd.ShaderStage.Pixel
+    names = {item.resourceId: item.name for item in replay.GetResources()}
+    stack = list(replay.GetRootActions())
+    actions = {}
+    while stack:
+        action = stack.pop()
+        actions[action.eventId] = action
+        stack.extend(action.children)
+    writes = []
+    previous_event = None
+    usages = sorted({(usage.eventId, usage.usage) for usage in replay.GetUsage(resource)},
+                    key=lambda usage: usage[0])
+    for event, use in usages:
+        if use in (rd.ResourceUsage.ColorTarget, rd.ResourceUsage.Clear):
+            replay.SetFrameEvent(event, True)
+            pipe = replay.GetPipelineState()
+            targets = pipe.GetOutputTargets()[:2]
+            both_bound = len(targets) == 2 and all(
+                target.resource == resource and target.firstSlice == layer
+                for target, layer in zip(targets, layers)
+            )
+            if both_bound and previous_event is not None and use == rd.ResourceUsage.ColorTarget:
+                action = actions[event]
+                vs = pipe.GetShader(rd.ShaderStage.Vertex)
+                ps = pipe.GetShader(stage)
+                blend = [[str(slot.colorBlend.source), str(slot.colorBlend.operation),
+                          str(slot.colorBlend.destination)] if slot.enabled else None
+                         for slot in pipe.GetColorBlends()[:2]]
+                before = snapshot(replay, previous_event, resource, layers)
+                after = snapshot(replay, event, resource, layers)
+                writes.append({
+                    "event": event, "before": previous_event, "index_count": action.numIndices,
+                    "vs": str(vs), "vs_name": names.get(vs),
+                    "ps": str(ps), "ps_name": names.get(ps), "blend": blend,
+                    "layers": [compare(a, b, 640, 360) for a, b in zip(before, after)],
+                })
+            previous_event = event
+    assert writes
+    readers = {}
+    copies = []
+    # Cemu may copy the color image into a separate shader-readable image.
+    # A copy only establishes whole-array provenance here. Record the
+    # consumer view; do not infer which array index a shader samples.
+    pending = [(resource, writes[-1]["event"])]
+    seen = set()
+    while pending:
+        current, start_event = pending.pop()
+        if (current, start_event) in seen:
+            continue
+        seen.add((current, start_event))
+        uses = sorted({(entry.eventId, entry.usage) for entry in replay.GetUsage(current)},
+                      key=lambda entry: entry[0])
+        for event, use in uses:
+            if event <= start_event:
+                continue
+            action = actions.get(event)
+            if (action is not None and action.copySource == current
+                    and action.copyDestination != current
+                    and action.copyDestination != rd.ResourceId.Null()):
+                pending.append((action.copyDestination, event))
+                copies.append({"event": event, "from": str(current),
+                               "to": str(action.copyDestination), "usage": str(use)})
+            if use != rd.ResourceUsage.PS_Resource:
+                continue
+            replay.SetFrameEvent(event, True)
+            pipe = replay.GetPipelineState()
+            shader = pipe.GetShader(stage)
+            reflection = pipe.GetShaderReflection(stage)
+            if reflection is None:
+                continue
+            for binding in pipe.GetReadOnlyResources(stage):
+                desc = binding.descriptor
+                if desc.resource != current:
+                    continue
+                slot = reflection.readOnlyResources[binding.access.index].name
+                key = (current, shader, slot, desc.firstSlice, desc.numSlices)
+                row = readers.setdefault(key, {
+                    "image": str(current), "ps": str(shader), "ps_name": names.get(shader), "slot": slot,
+                    "first_slice": desc.firstSlice, "slice_count": desc.numSlices, "events": [],
+                })
+                if event not in row["events"]:
+                    row["events"].append(event)
+    return {"two_layer_draws": writes, "copies_after_last_write": copies,
+            "pixel_shader_readers": list(readers.values())}
+
+
 def small_sampler_stats(replay, descriptor, texture):
     fmt = texture.format.Name()
     if (texture.width, texture.height, fmt) not in ((3, 3, "R8_UNORM"), (64, 64, "R16_FLOAT")):
@@ -208,7 +296,63 @@ def report(replay, out):
     if os.environ.get("BOTW_LIGHTPREPASS_SAMPLER_AB") == "1":
         output["sampler_ab"] = sampler_ab(
             replay, shader, shader_bytes, tex.resourceId, layers, record)
+    if os.environ.get("BOTW_LIGHTPREPASS_INVENTORY") == "1":
+        output["inventory"] = inventory(replay, tex.resourceId, layers)
+    if os.environ.get("BOTW_LIGHTPREPASS_SECONDARY_AB") == "1":
+        for event in (12902, 12907, 12911):
+            replay.SetFrameEvent(event, True)
+            reflection = replay.GetPipelineState().GetShaderReflection(stage)
+            (out / f"lightprepass-field-compose-{event}-local.spv").write_bytes(bytes(reflection.rawBytes))
+        output["secondary_consumer_ab"] = secondary_consumer_ab(
+            replay, shader, shader_bytes, tex.resourceId, layers, record, "passPixelColor1")
     return output
+
+
+def secondary_consumer_ab(replay, original, shader_bytes, diffuse, layers, record, output_name):
+    hdr_event = 12911
+    stage = rd.ShaderStage.Pixel
+    source = subprocess.check_output(
+        [os.environ.get("BOTW_SPIRV_CROSS", "spirv-cross"), "-", "--vulkan-semantics"],
+        input=shader_bytes).decode("utf-8")
+    block = re.search(r"(_\d+)\.uf_remappedPS\[8\]\.x", source)[1]
+    position = ", ".join(str(word) + "u" for word in record["all_remapped_words"][3][:3])
+    guard = f"all(equal(uvec3({block}.uf_remappedPS[3].xyz), uvec3({position})))"
+    source, count = re.subn(
+        rf"(\b{output_name}\s*=\s*)([^;]+)(;)",
+        rf"\g<1>{guard} ? vec4(0.0) : (\g<2>)\g<3>", source)
+    assert count == 1, count
+    replay.SetFrameEvent(hdr_event, True)
+    hdr = replay.GetPipelineState().GetOutputTargets()[0].resource
+    replay.SetFrameEvent(6008, True)
+    rt0 = replay.GetPipelineState().GetOutputTargets()[0].resource
+    material, = snapshot(replay, 10326, rt0, [0])
+    assert len(material) == 1280 * 720 * 2
+    prefix = snapshot(replay, 12704, diffuse, layers)
+    post = snapshot(replay, 12706, diffuse, layers)
+    composed, = snapshot(replay, hdr_event, hdr, [0])
+    replacement, errors = replay.BuildTargetShader(
+        "main", rd.ShaderEncoding.GLSL, source.encode("utf-8"), rd.ShaderCompileFlags(), stage)
+    assert replacement != rd.ResourceId.Null(), errors
+    replay.ReplaceResource(original, replacement)
+    try:
+        zero_prefix = snapshot(replay, 12704, diffuse, layers)
+        zero_post = snapshot(replay, 12706, diffuse, layers)
+        zero_hdr, = snapshot(replay, hdr_event, hdr, [0])
+    finally:
+        replay.RemoveReplacement(original)
+        replay.FreeTargetResource(replacement)
+    restored, = snapshot(replay, hdr_event, hdr, [0])
+    active_size = 640 * 360 * 4
+    same = lambda a, b: a[:active_size] == b[:active_size]
+    control = {
+        "preceding_both_layers_unchanged": all(same(a, b) for a, b in zip(prefix, zero_prefix)),
+        "primary_unchanged_at_draw": same(post[0], zero_post[0]),
+        "secondary_reverts_to_preceding": same(prefix[1], zero_post[1]),
+        "class4_hdr_restored": compare(composed, restored, 1280, 720, material)["changed_active_texels"] == 0,
+    }
+    return {"events": [12704, 12706, hdr_event], "controls": control,
+            "class4_hdr_stock_minus_zero": compare(zero_hdr, composed, 1280, 720, material)
+            if all(control.values()) else None}
 
 
 def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
