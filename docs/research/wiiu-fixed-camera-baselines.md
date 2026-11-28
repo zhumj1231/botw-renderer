@@ -1037,9 +1037,18 @@ The public search on 2026-11-29 used
 `Zelda Breath of the Wild Wii U agl LightPrePass gsys_light_prepass`.
 The recompilation project's public
 [native renderer notes](https://github.com/Zarn17521/botwrecomp/blob/main/docs/native-renderer.md)
-list `lght.sharcb` as a Wii U shader archive lead. A match
-between E12706 and a particular GX2 program is still required.
-[Verified local archive paths](wiiu-shader-containers.md#reproduction)
+list `lght.sharcb` as a Wii U shader archive lead. The exact
+VS/PS match identifies E12706 in the game's KSys archive
+`uking_pass_shader.sharcb` as `lightprepass_point` variant
+102. In this variant `IS_ENABLE_SPECULAR`, `IS_ENABLE_CUBEMAP`,
+`IS_ENABLE_AABB`, and `IS_ENABLE_AABB_GEO` are 1.
+`IS_OLD_LIGHT`, `IS_POINT_LIGHT`, and `IS_ENABLE_CONVEX_HULL`
+are 0. Keep the literal options until their behavior is
+traced. Native reflection names the four samplers
+`cSamplerDepth`, `cSamplerNormal`, `cSamplerRayCheckCubeMap`,
+and `cSamplerSphereLight` in slots 0–3. The uniform blocks are
+`UKingContext` (256 bytes) and `UKingPointLight` (112 bytes).
+[Draw-to-cache match](wiiu-shader-containers.md#linking-a-draw-to-the-cache)
 
 In the viewer, bypassing DrawCross increases the count of
 strongly warm display pixels in the foreground ROI from 1,044

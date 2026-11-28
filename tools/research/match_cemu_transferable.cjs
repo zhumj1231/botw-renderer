@@ -1,6 +1,6 @@
-// Read Cemu FileCache v3 transferables and match native pixel-shader bytes
+// Read Cemu FileCache v3 transferables and match native shader bytes
 // against Wii U archive .code files. Emits metadata only.
-// node match_cemu_transferable.cjs CACHE ShaderSerializer.cpp ARCHIVE_DIRECTORY...
+// node match_cemu_transferable.cjs CACHE ShaderSerializer.cpp ARCHIVE_DIRECTORY... [--shader-key KEY]
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
@@ -41,11 +41,15 @@ function* entries(cache) {
     }
 }
 
-function pixelShader(data, dictionary) {
+function shaderProgram(data, dictionary, vertex) {
     assert.equal(data[18], 1, 'Unsupported register serializer version');
     // The register payload precedes the shader bytes. Its contents do not
     // affect the native code comparison and can be skipped with its length.
-    const at = 21 + data.readUInt16BE(19);
+    let at = 21 + data.readUInt16BE(19);
+    if (vertex) {
+        assert.equal(data[at], 1, 'Unsupported fetch shader serializer version');
+        at += 9 + data.readUInt32BE(at + 5);
+    }
     assert.equal(data[at], 1, 'Unsupported shader serializer version');
     const size = data.readUInt32BE(at + 1);
     const packedSize = data.readUInt32BE(at + 5);
@@ -64,33 +68,49 @@ function sha(bytes) {
 }
 
 const [cachePath, serializerPath, ...archives] = process.argv.slice(2);
+const stageIndex = archives.indexOf('--stage');
+const stage = stageIndex === -1 ? 'pixel' : archives.splice(stageIndex, 2)[1];
+assert(['pixel', 'vertex'].includes(stage), 'Expected --stage pixel or --stage vertex');
+const vertex = stage === 'vertex';
+const fileStage = vertex ? 0 : 1;
+const cacheStage = vertex ? 0x01 : 0x21;
+const keyIndex = archives.indexOf('--shader-key');
+let targetKey;
+if (keyIndex !== -1) {
+    const supplied = archives.splice(keyIndex, 2)[1];
+    assert(supplied, 'Expected a value for --shader-key');
+    targetKey = supplied.toLowerCase().replace(/^shader_/, '').replace('_', '');
+    assert(/^[0-9a-f]{32}$/.test(targetKey), 'Expected Cemu base and auxiliary shader hashes');
+}
 assert(cachePath && serializerPath && archives.length,
     'Usage: node match_cemu_transferable.cjs CACHE ShaderSerializer.cpp ARCHIVE_DIRECTORY...');
 const dictionary = dictionaryFromSource(fs.readFileSync(serializerPath, 'utf8'));
 const candidates = new Map();
 for (const dir of archives) {
     for (const name of fs.readdirSync(dir)) {
-        if (!/^\d+-stage1\.code$/.test(name)) continue;
+        if (!name.endsWith(`-stage${fileStage}.code`)) continue;
         const binary = fs.readFileSync(path.join(dir, name));
         const hash = sha(binary);
         if (!candidates.has(hash)) candidates.set(hash, []);
         candidates.get(hash).push({ archive: path.basename(dir), name, binary });
     }
 }
-assert(candidates.size > 0, 'No extracted pixel shader code files found');
+assert(candidates.size > 0, 'No extracted shader code files found for the selected stage');
 
 const entryTypes = {};
 const matches = [];
+const targetEntries = [];
 for (const data of entries(fs.readFileSync(cachePath))) {
     const type = data[0].toString(16);
     entryTypes[type] = (entryTypes[type] || 0) + 1;
-    if (data[0] !== 0x21) continue; // v1 separable pixel shader
-    const { binary, cacheShaderHash } = pixelShader(data, dictionary);
+    if (data[0] !== cacheStage) continue; // selected v1 separable stage
+    const { binary, cacheShaderHash } = shaderProgram(data, dictionary, vertex);
     const binarySha256 = sha(binary);
     const exact = (candidates.get(binarySha256) || []).filter(item => binary.equals(item.binary));
-    if (exact.length) {
-        matches.push({ cacheShaderHash, binarySha256, codeBytes: binary.length,
-            archiveCandidates: exact.map(({ archive, name }) => ({ archive, name })) });
-    }
+    const row = { cacheShaderHash, binarySha256, codeBytes: binary.length,
+        archiveCandidates: exact.map(({ archive, name }) => ({ archive, name })) };
+    if (exact.length) matches.push(row);
+    if (targetKey && cacheShaderHash.startsWith(targetKey.slice(0, 16))) targetEntries.push(row);
 }
-console.log(JSON.stringify({ entryTypes, archivePixelHashes: candidates.size, matches }, null, 2));
+console.log(JSON.stringify({ stage, entryTypes, archiveShaderHashes: candidates.size,
+    matches, targetKey, targetEntries }, null, 2));

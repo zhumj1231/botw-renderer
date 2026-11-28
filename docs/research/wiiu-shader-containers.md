@@ -156,17 +156,31 @@ node tools/research/match_cemu_transferable.cjs \
   "$RESEARCH_OUT/uking-pass" "$RESEARCH_OUT/agl-technique"
 ```
 
-The FileCache table uses little-endian entries. For a v1 separable pixel
-shader, the tool skips the length-prefixed register snapshot, decodes the
-zstd program using the matching Cemu dictionary, and verifies the GX2
-bytes against SHA-256 candidates. The JSON contains metadata and match
-aliases. It does not dump game program bytes.
+The FileCache table uses little-endian entries. For a v1 separable shader,
+the tool skips the length-prefixed register snapshot, decodes the zstd
+program using the matching Cemu dictionary, and verifies the GX2 bytes
+against SHA-256 candidates. The vertex reader skips the preceding fetch
+shader payload. The JSON contains metadata and match aliases.
 
 The tested JP cache contains 1,516 vertex and 942 pixel shader records.
 Across these four archives, 71 cache records match 65 distinct GX2 pixel
 program byte sequences. In `agl_technique_lght_lpp`, the only exact hit in
 this cache is binary 181, `light_pre_pass_dev`, under three cache keys.
-This cache has no proven identity link to capture 4188 E12706. It can
-narrow comparisons but cannot establish the original program for that
-draw. A build-matched translator comparison or an event-linked native
-shader dump remains necessary.
+
+#### Linking a draw to the cache
+
+`validate_lightprepass_draw.py` exports Cemu's Vulkan shader object
+names in the form `shader_<baseHash>_<auxHash>`. Use
+`--stage pixel|vertex --shader-key NAME` to retrieve cache entries with
+matching base hashes. Use equality of the full two-part key for draw
+attribution. Then intersect the byte-exact VS and PS archive candidates
+through their shared program variant, preserving aliases in each stage.
+
+For frame 4188 E12706, the pixel key is
+`ab0a485b9ae1bb1e_00000000000ff259` and the vertex key is
+`e80204b52e980d9f_0000000000000000`. Each has one exact cache
+entry. The PS has four aliases in `uking_pass_shader.sharcb`
+(binary indices 215, 217, 219 and 221). The VS aliases intersect
+the four paired vertex binaries only at index 218. This identifies
+`lightprepass_point`, variant 102, VS 218 and PS 219.
+[Frame evidence and sampler names](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)

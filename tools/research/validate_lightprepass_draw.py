@@ -113,6 +113,9 @@ def report(replay, out):
             if stats is not None:
                 small_samplers[name] = stats
     shader = pipe.GetShader(stage)
+    resource_names = {item.resourceId: item.name for item in replay.GetResources()}
+    shader_name = resource_names.get(shader)
+    vertex_shader_name = resource_names.get(pipe.GetShader(rd.ShaderStage.Vertex))
     shader_bytes = bytes(ref.rawBytes)
     if shader_bytes:
         (out / "lightprepass-e12706-local.spv").write_bytes(shader_bytes)
@@ -126,7 +129,9 @@ def report(replay, out):
                                                  for data in (a, b)]}
              for i, (a, b) in enumerate(zip(before, after))}
     output = {"frame": 4188, "events": [12704, 12706], "blend_rgb": blend_rgb,
-              "pixel_shader": str(shader), "pixel_shader_inputs": bindings, "layers": stats}
+              "pixel_shader": str(shader), "pixel_shader_name": shader_name,
+              "vertex_shader_name": vertex_shader_name,
+              "pixel_shader_inputs": bindings, "layers": stats}
     output["small_samplers"] = small_samplers
     output["same_shader_uniforms"] = light_uniforms(replay, range(12702, 12711, 2), shader)
     if os.environ.get("BOTW_LIGHTPREPASS_AB") == "1":

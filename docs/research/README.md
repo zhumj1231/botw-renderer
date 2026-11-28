@@ -136,9 +136,9 @@ composition and exposes a second layer read by water.
   coverage from 1,103 to 304 pixels. Next compare the runtime normals
   with the recorded R/G while holding native B and the fixture fixed.
   [Snow DrawCross control](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
-- Item 6 now has an offline GX2 cache matcher and a validated A/B for
-  the two E12706 lookup sources. Next establish the event-to-native
-  program identity and trace per-light uniforms.
+- Item 6 now identifies E12706 as KSys `lightprepass_point` variant 102
+  through paired VS/PS bytecode matches. Both lookup sources have a
+  validated A/B. Next trace the per-light uniforms and output equations.
   [Cache matching](wiiu-shader-containers.md#offline-matching-from-filecache-v3)
 
 Prioritize shared field lighting in item 6 and the live inputs affecting
