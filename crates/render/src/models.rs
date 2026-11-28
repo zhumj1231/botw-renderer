@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use asset_format::model::{Alpha, DynamicExposure, MaterialInfo, Model, SecondUv};
+use asset_format::model::{Alpha, DynamicExposure, MaterialInfo, Model, PointLightLocator, SecondUv};
 use asset_format::objects::{ActorModels, ModelRef};
 use asset_format::paths;
 use asset_format::texture::{Swizzle, Texture};
@@ -228,6 +228,7 @@ enum FolderEntry {
     Loading(Task<CpuFolder>),
     Ready {
         units: HashMap<String, Arc<Vec<Part>>>,
+        point_light_locators: HashMap<String, Vec<PointLightLocator>>,
         sky: HashMap<String, Arc<SkyShape>>,
     },
 }
@@ -282,6 +283,36 @@ impl ModelLibrary {
             library.resolved.insert(actor.to_owned(), parts.clone());
             ActorModel::Ready(parts)
         }
+    }
+
+    /// Point-light locators for the same model units used by the placed actor.
+    pub(crate) fn point_light_locators(
+        &self,
+        actor: &str,
+    ) -> impl Iterator<Item = (&str, &str, &PointLightLocator)> {
+        let library = self.0.as_ref();
+        library
+            .and_then(|library| library.actors.get(actor))
+            .into_iter()
+            .flatten()
+            .filter_map(move |model| {
+                let FolderEntry::Ready {
+                    point_light_locators, ..
+                } = library?.folders.get(&model.folder)?
+                else {
+                    return None;
+                };
+                Some((model, point_light_locators))
+            })
+            .flat_map(|(model, point_light_locators)| {
+                model.units.iter().flat_map(move |unit| {
+                    point_light_locators
+                        .get(unit)
+                        .into_iter()
+                        .flatten()
+                        .map(move |locator| (model.folder.as_str(), unit.as_str(), locator))
+                })
+            })
     }
 
     /// Some model is still being loaded.
@@ -366,6 +397,7 @@ fn finish_loads(
             )
         });
         let sky = std::mem::take(&mut folder.sky);
+        let point_light_locators = std::mem::take(&mut folder.point_light_locators);
         *entry = FolderEntry::Ready {
             units: folder.upload(
                 &mut meshes,
@@ -376,6 +408,7 @@ fn finish_loads(
                 (&mut waters, &mut water_materials, look.as_deref()),
             ),
             sky,
+            point_light_locators,
         };
     }
 }
@@ -452,6 +485,7 @@ struct CpuFolder {
     materials: Vec<CpuMaterial>,
     /// Unit name → its shapes.
     units: HashMap<String, Vec<CpuShape>>,
+    point_light_locators: HashMap<String, Vec<PointLightLocator>>,
     /// Unit name → its shapes that cover the sky.
     sky: HashMap<String, Arc<SkyShape>>,
 }
@@ -687,6 +721,7 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&Texture>) -> CpuFo
         images: Vec::new(),
         materials: Vec::new(),
         units: HashMap::new(),
+        point_light_locators: HashMap::new(),
         sky: HashMap::new(),
     };
     let mut image_cache: HashMap<String, Option<(usize, Swizzle)>> = HashMap::new();
@@ -777,6 +812,11 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&Texture>) -> CpuFo
             });
         }
         folder.units.insert(unit.clone(), shapes);
+        if !model.point_light_locators.is_empty() {
+            folder
+                .point_light_locators
+                .insert(unit.clone(), model.point_light_locators);
+        }
         if !sky_triangles.is_empty() {
             folder.sky.insert(
                 unit.clone(),
