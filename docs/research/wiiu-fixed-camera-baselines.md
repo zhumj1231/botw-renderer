@@ -292,8 +292,51 @@ could be reduced to one six-byte payload with implicit corner IDs in
 an independent renderer. That byte count describes the input
 representation. GPU bandwidth and time would need separate profiling.
 
-The independent viewer's turf path remains pending. An isolated
-prototype can use generated triangle inputs and compare root placement,
-post-VS dimensions and foreground G-buffer coverage in that order.
-The full terrain-summary and wind evaluation, plus per-tile selection
-and density, still need validation.
+#### Independent live turf
+
+The fixed-camera viewer can draw independent procedural blades with
+`--terrain-deferred --turf-fixture <json>`. Generate the local JSON
+with `BOTW_SNOW_TURF_EXPORT_FIXTURE=1` when replaying the native frame.
+It stores per-tile origins and submission counts and the median
+horizontal-to-vertical lean from E5158. The renderer generates all
+blades from its own baked terrain and a deterministic random stream.
+The vertex shader advances with the existing grass wind clock. The
+new geometry writes camera depth and RT0/1/3 before Expand. Its
+fragment has no texture binding.
+
+SI-GRS-12 covers the procedural root distribution, blade
+dimensions, simplified wind, frost albedo and foliage normal/gloss
+in this diagnostic. The neutral albedo uses the native median on
+shared coverage after conversion from sRGB8 to linear. This is a
+fixed-scene reference value. Per-blade tint and the full
+terrain-summary, wind, tile selection and density writers remain
+open. The fixture leaves normal scene startup unchanged.
+
+For the registered 142924 camera, use the clear 09:05 run with the
+same projection and cloud offset as above. Set
+`BOTW_SNOW_TURF_VIEWER=renderer-snow-turf-aligned-142924_capture.rdc`
+to compare the viewer to the Wii U capture. The viewer draws 2,860
+triangles in 18 batches (E11921–11938). The reference draws the same
+total in 75 batches. Post-VS values below cover the complete draw set
+on each side. The shared foreground rectangle is x=[140,545),
+y=[470,685). Depth coverage comes from disabling the Wii U turf or
+comparing the viewer's camera depth directly before and after its
+turf draws.
+
+| Measurement | Wii U | Viewer |
+| --- | ---: | ---: |
+| Median base width (mm) | 34.006 | 34.008 |
+| Median base midpoint to tip (cm) | 21.87 | 27.06 |
+| Median screen lean from vertical (degrees) | 23.19 | 17.39 |
+| Turf depth coverage in the foreground (pixels) | 16,011 | 14,946 |
+| Median RT1 RGB on shared coverage (sRGB8) | 183 / 183 / 183 | 180 / 180 / 180 |
+
+Only 2,427 pixels are covered by turf on both sides. On that overlap,
+linear view-depth MAE is **0.316 m** and per-channel albedo MAE is
+**16.61 sRGB8 codes**. The first procedural run yielded 7.92° median
+screen lean and 36.46 albedo codes over a different overlap set of
+3,160 pixels. Aligning lean and the neutral albedo improves the
+visible direction and tone. The per-blade distribution and height
+profile remain prominent residuals. Check the native density and
+cluster inputs and the shorter scatter draws before refining
+sub-pixel turf rasterization.

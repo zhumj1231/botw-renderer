@@ -17,6 +17,7 @@ mod interact;
 mod lod;
 mod scatter;
 mod scatter_fixture;
+pub(crate) mod turf;
 mod wind;
 
 pub use cards::GrassCards;

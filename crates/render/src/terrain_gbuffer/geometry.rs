@@ -24,6 +24,7 @@ use bevy::render::view::{
 };
 use bevy::shader::ShaderDefVal;
 
+use crate::grass::turf::{self, TurfGeometry};
 use crate::grass::{CROSS_CARD_SHADER, CrossCardGeometry};
 use crate::terrain::TerrainTile;
 use crate::terrain_material;
@@ -39,6 +40,7 @@ pub(super) struct TerrainMeshes(HashMap<MainEntity, (AssetId<Mesh>, Vec3, FieldK
 pub(super) enum FieldKind {
     Terrain,
     CrossCard,
+    Turf,
 }
 
 impl TerrainMeshes {
@@ -50,8 +52,18 @@ impl TerrainMeshes {
 pub(super) fn extract_meshes(
     tiles: Extract<
         Query<
-            (Entity, &Mesh3d, &GlobalTransform, Has<CrossCardGeometry>),
-            Or<(With<TerrainTile>, With<CrossCardGeometry>)>,
+            (
+                Entity,
+                &Mesh3d,
+                &GlobalTransform,
+                Has<CrossCardGeometry>,
+                Has<TurfGeometry>,
+            ),
+            Or<(
+                With<TerrainTile>,
+                With<CrossCardGeometry>,
+                With<TurfGeometry>,
+            )>,
         >,
     >,
     mut meshes: ResMut<TerrainMeshes>,
@@ -59,8 +71,10 @@ pub(super) fn extract_meshes(
     meshes.0.clear();
     meshes
         .0
-        .extend(tiles.iter().map(|(entity, mesh, transform, cross)| {
-            let kind = if cross {
+        .extend(tiles.iter().map(|(entity, mesh, transform, cross, turf)| {
+            let kind = if turf {
+                FieldKind::Turf
+            } else if cross {
                 FieldKind::CrossCard
             } else {
                 FieldKind::Terrain
@@ -109,6 +123,10 @@ impl SpecializedMeshPipeline for FieldGeometry {
                 attributes.push(Mesh::ATTRIBUTE_UV_0.at_shader_location(4));
                 (&CROSS_CARD_SHADER, "BOTW_CROSS_GBUFFER", None)
             }
+            FieldKind::Turf => {
+                attributes.push(Mesh::ATTRIBUTE_UV_0.at_shader_location(4));
+                (&turf::SHADER, "BOTW_TURF_GBUFFER", None)
+            }
         };
         let mesh = layout.0.get_layout(&attributes)?;
         let instance = VertexBufferLayout {
@@ -127,7 +145,11 @@ impl SpecializedMeshPipeline for FieldGeometry {
             ShaderDefVal::UInt("BOTW_FIELD_CLASS".into(), u32::from(FIELD_CLASS)),
         ];
         Ok(RenderPipelineDescriptor {
-            label: Some("field_gbuffer_geometry".into()),
+            label: Some(if kind == FieldKind::Turf {
+                "field_gbuffer_turf".into()
+            } else {
+                "field_gbuffer_geometry".into()
+            }),
             layout: vec![self.view.clone(), material],
             vertex: VertexState {
                 shader: shader.clone(),
@@ -154,7 +176,7 @@ impl SpecializedMeshPipeline for FieldGeometry {
             },
             depth_stencil: Some(DepthStencilState {
                 format: CORE_3D_DEPTH_FORMAT,
-                depth_write_enabled: Some(kind == FieldKind::CrossCard),
+                depth_write_enabled: Some(kind != FieldKind::Terrain),
                 depth_compare: Some(CompareFunction::GreaterEqual),
                 stencil: default(),
                 bias: default(),
@@ -304,10 +326,10 @@ pub(super) fn draw_geometry(
         );
         batch.reported_geometry = true;
     }
-    let writes_depth = draws.iter().any(|draw| draw.kind == FieldKind::CrossCard);
-    // Preserve the terrain classification under any card that fails its alpha test.
+    let writes_depth = draws.iter().any(|draw| draw.kind != FieldKind::Terrain);
+    // Seed the terrain attachments before drawing depth-tested vegetation.
     if writes_depth {
-        draws.sort_by_key(|draw| draw.kind == FieldKind::CrossCard);
+        draws.sort_by_key(|draw| draw.kind != FieldKind::Terrain);
     }
     let mut pass = render.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("field gbuffer geometry"),

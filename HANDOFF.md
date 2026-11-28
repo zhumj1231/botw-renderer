@@ -109,13 +109,14 @@ and motion baselines. The
 [registered snow-day comparison](docs/research/wiiu-fixed-camera-baselines.md#snow-day-cloud-projector-and-wind-driven-fog)
 now reproduces native cloud placement with `--cloud-shadow-offset` and
 uses the wind-driven fog route. Matched field HDR MAE is 0.14270
-(control 0.55268). Next implement the
-[3 m foreground turf path](docs/research/wiiu-fixed-camera-baselines.md#snow-day-foreground-vegetation),
-using the verified packed input, 29-triangle post-VS dimensions, and
-the native 75-draw depth and albedo A/B as successive checks. Geometry
-validation uses the local capture and does not need a running emulator
-or a mounted game dump. Record smaller discrepancies at their module
-checkpoints for later parity work.
+(control 0.55268). The
+[3 m procedural turf fixture](docs/research/wiiu-fixed-camera-baselines.md#independent-live-turf)
+now writes live G-buffer depth and color. Across 2,860 triangles,
+median width matches to 0.002 mm. Blade root placement and heights
+remain visibly different. Continue with the tile density and native
+cluster writer, then the shorter scatter draws. Geometry validation
+uses the local capture without a running emulator or mounted game dump.
+Record smaller discrepancies at their module checkpoints for later parity work.
 
 The first matched visual pair is in
 [the Tarrey Town checkpoint](docs/research/wiiu-paired-tarrey-3830.md).

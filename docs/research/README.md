@@ -81,6 +81,17 @@ positions. Whole-frame savings and hardware traffic require measurement.
 | Materials and PBR | [Material variants](wiiu-material-variants.md), [shader containers](wiiu-shader-containers.md), [live terrain draw](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830) and [character shading](wiiu-character-shading.md) | Resolve the terrain blend weight and original material key. Trace a leaf, skin and equipment from texture channels through shader selection, G-buffer encoding and HDR output. |
 | Translucency and post-processing | [Water variants](wiiu-water-variants.md), [model water and glass](model-water-glass.md) and [post-processing materials](wiiu-postfx-materials.md) | Confirm the second pre-shading layer and readers at a water or glass depth discontinuity. |
 
+For visual prioritization, the strongest current closeout is the
+[field AO kernel replayed with the actual inputs](wiiu-deferred-shading.md#ssao-depth-source-isolation):
+113,307 tested day and night output samples agree to within one
+8-bit code with the four-tap formula using each renderer's own depth.
+Vegetation writes that feed AO remain separate, with the known
+[DrawCross residual](wiiu-deferred-shading.md#independent-drawcross-camera-depth-ab)
+kept as a check. The native-projection near-shadow result after
+masking the absent player and the rain-controlled Expand red
+comparison also have low fixed-camera errors. Those conditions do not
+establish a whole-module visual score.
+
 ## Baseline for repeated comparison
 
 The [fixed-camera baseline set](wiiu-fixed-camera-baselines.md) includes

@@ -263,7 +263,7 @@ impl Wind {
 
 /// A sampled 1 m terrain summary substitute (SI-GRS-11). Each texel is
 /// centered half a metre from the lattice. Heights are stored as UNORM16.
-fn terrain_at(
+pub(super) fn terrain_at(
     sampler: &HeightSampler,
     cache: &mut HashMap<IVec2, Option<f32>>,
     world: Vec2,

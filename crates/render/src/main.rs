@@ -78,6 +78,7 @@ usage: render [options]
   --shadow-cascades <a,b,c>  override the three shadow split distances (metres)
   --shadow-fixture <json>   use measured shadow projection in a fixed-camera screenshot
   --cross-card-fixture <json>   draw generated ground-cover cards for a fixed-camera test
+  --turf-fixture <json>         draw procedural turf on measured tiles with --terrain-deferred
   --cloud-shadow-offset u,v   initial cloud projector offset in texture repeats
   --time <HH:MM>   time of day to start at (default 10:00); screenshots
                    hold it still
@@ -122,6 +123,7 @@ struct Args {
     shadow_cascades: Option<[f32; 3]>,
     shadow_fixture: Option<PathBuf>,
     cross_card_fixture: Option<PathBuf>,
+    turf_fixture: Option<PathBuf>,
     cloud_shadow_offset: Option<Vec2>,
     /// Time of day to start at, in hours.
     time: Option<f32>,
@@ -155,6 +157,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         shadow_cascades: None,
         shadow_fixture: None,
         cross_card_fixture: None,
+        turf_fixture: None,
         cloud_shadow_offset: None,
         time: None,
         weather: None,
@@ -192,6 +195,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--projection" => args.projection = parse_projection(&value()?)?,
             "--shadow-fixture" => args.shadow_fixture = Some(value()?.into()),
             "--cross-card-fixture" => args.cross_card_fixture = Some(value()?.into()),
+            "--turf-fixture" => args.turf_fixture = Some(value()?.into()),
             "--cloud-shadow-offset" => {
                 let text = value()?;
                 let (u, v) = text
@@ -240,6 +244,11 @@ fn parse_args() -> Result<Option<Args>, String> {
     }
     if args.freeze_animation && args.screenshot.is_none() {
         return Err("--freeze-animation requires --screenshot".into());
+    }
+    if args.turf_fixture.is_some()
+        && !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
+    {
+        return Err("--turf-fixture requires --terrain-deferred".into());
     }
     if args.renderdoc && args.screenshot.is_none() {
         return Err("--renderdoc requires --screenshot".into());
@@ -357,6 +366,17 @@ fn main() -> AppExit {
     };
     // The marker's own height is not the ground's; look at the ground.
     let sampler = HeightSampler::new(source.clone());
+    let turf_fixture = if let Some(path) = &args.turf_fixture {
+        match grass::turf::TurfFixture::read(path, &sampler) {
+            Ok(fixture) => Some(fixture),
+            Err(error) => {
+                eprintln!("error: turf fixture {}: {error}", path.display());
+                return AppExit::error();
+            }
+        }
+    } else {
+        None
+    };
     let cross_fixture = if let Some(path) = &args.cross_card_fixture {
         let Some(camera) = args.camera.filter(|_| args.screenshot.is_some()) else {
             eprintln!("error: --cross-card-fixture needs --camera and --screenshot");
@@ -515,6 +535,9 @@ fn main() -> AppExit {
         fixture.install(&mut app);
     }
     if let Some(fixture) = cross_fixture {
+        fixture.install(&mut app);
+    }
+    if let Some(fixture) = turf_fixture {
         fixture.install(&mut app);
     }
     if let Some(path) = args.screenshot.clone() {
