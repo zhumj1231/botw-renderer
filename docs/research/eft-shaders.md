@@ -727,6 +727,29 @@ tests, texture animation, lifetime, blend mode and surface masks.
 Compare exposed slopes with sheltered ground and water to resolve
 which receivers participate. Keep recordings and captures local.
 
+The existing Tarrey rain frame 85917 (Wii U JP v208, Cemu
+1.26.2f Vulkan, no graphics packs) is an offline starting point.
+On the 1280×720 HDR scene target, six late draws E15012–15033 using
+PS `59ef70c38cdd5e3b_00000000000000e1` change 784–5,632 texels
+each and reach the top of the image. They render 230 or 270
+instances per draw with `SrcAlpha / One` RGB blending.
+E14941 and E14954 use PS `ce408aef6e02f519_00000000000000e3`,
+write 37 and 54 texels around screen rows 382–448, and use
+`SrcAlpha / InvSrcAlpha`. Both groups test scene depth without
+writing it. Native GX2 byte matching of the Cemu cache against the
+EFT archives ties the six additive draws to PS 51 of
+`GameResident.sesetlist`, shared by `FieldRain01` and its variants
+for both `rain_near` and `rain_far`. Another particle asset also
+uses the same PS. The shader identity and broad footprint support
+the airborne rain path in this frame. The sparse E14941 and
+E14954 shader matches `Leaf_ptcl`, `Flower`, and dragonfly
+emitters in the scanned archives. The nearby E14961–14999 shader
+matches `Chemical_Wet_Bone / Drip`. These PS matches narrow the
+search. An exact asset assignment still requires the vertex shader
+and resource bind sequence, and the ground-impact writer is open.
+Capture replay is reproducible with
+[`trace_precipitation_draws.py`](../../tools/research/trace_precipitation_draws.py).
+
 ## Live snowfall in frame 123839
 
 Wii U JP v208, Cemu 1.26.2f Vulkan, zero graphics packs. The final
