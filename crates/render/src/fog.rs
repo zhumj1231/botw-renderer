@@ -73,8 +73,16 @@ pub struct FogPlugin {
     pub assets: std::path::PathBuf,
 }
 
+#[derive(Resource)]
+struct HeightFogExperiment(bool);
+
 impl Plugin for FogPlugin {
     fn build(&self, app: &mut App) {
+        let experiment = std::env::var_os("BOTW_EXPERIMENT_HEIGHT_FOG_YFOG").is_some();
+        if experiment {
+            info!("Height fog experiment enabled: Look[12] uses the active YFogColor palette");
+        }
+        app.insert_resource(HeightFogExperiment(experiment));
         let assets = self.assets.clone();
         let task = AsyncComputeTaskPool::get().spawn(async move { load_noise(&assets) });
         app.insert_resource(NoiseLoading(Some(task)))
@@ -555,6 +563,7 @@ fn update_haze(
     mut domes: Query<(&mut Transform, &MeshMaterial3d<SkyHazeMaterial>), With<SkyHazeDome>>,
     mut materials: ResMut<Assets<SkyHazeMaterial>>,
     moisture: Res<Moisture>,
+    height_fog_experiment: Res<HeightFogExperiment>,
     sky_lut: Res<LookSkyLut>,
     mut look: ResMut<Look>,
 ) {
@@ -591,13 +600,20 @@ fn update_haze(
         // The height fog is `fog_scatter` like the ad hoc fog B: with the
         // sky table its colour in the game's units at the table's
         // brightness, like B's; without it the fitted brightness.
-        let height_color = if sky_lut.0.is_some() {
-            dome.fog_color * haze.sky_table
+        let height_record = if height_fog_experiment.0 {
+            // SI-FOG-YFOG-TEST: isolate the palette input to Look[12].
+            let [r, g, b, alpha] = sky.palette.yfog_color;
+            (Vec3::new(r, g, b) * sky.fog_feature).extend(alpha)
         } else {
-            haze.height_color
+            let height_color = if sky_lut.0.is_some() {
+                dome.fog_color * haze.sky_table
+            } else {
+                haze.height_color
+            };
+            height_color.extend(dome.fog.w)
         };
         let height = [
-            height_color.extend(dome.fog.w),
+            height_record,
             Vec4::new(
                 1.0 / (haze.height_end - haze.height_start),
                 haze.height_start,

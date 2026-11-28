@@ -1834,6 +1834,20 @@ Humidity (`mMgrs[4]` = `TempMgr`field +0x28, `TEMPMGR_UpdateMoisture` `0x0365d3c
 
 Total high-altitude fog of the field: `H = sat((min(Y camera, 250) − y′ − FogStart)/(FogEnd − FogStart))·humidity/100`, color `FogColor`, y' = y + 25·(2·noise − 1), noise - channel R texture `cloud_noise` (64×64 BC4, `SystemModel.Tex2.sbfres`, sampler0 material = `uking_tex0`) on the world x/z·0.001. Internal D - `YFog` only inside `inner_mask`.
 
+#### Independent renderer Look[12] experiment
+
+Set `BOTW_EXPERIMENT_HEIGHT_FOG_YFOG=1` before launching the renderer to
+substitute the active palette's `YFogColor` for the global height-fog color
+and strength in Look texel 12 (SI-FOG-YFOG-TEST). RGB uses
+`Sky::fog_feature` as a multiplier, and alpha comes from the palette
+directly. Range and ad hoc fog B follow the normal code path. Compare
+Look[12] in a fixed-camera Vulkan capture with the flag absent and set.
+The snow-night static palette predicts approximately
+`(0.07786, 0.21248, 0.18348, 0.4)` against Wii U e13
+`(0.08329, 0.21816, 0.18806, 0.40510)`. The active palette blend and
+its GPU upload remain to be verified.
+
+
 **Weather palette (matching Wii U)** Weather update `0x036425b8` Copy the static table 57 × 3 u32 s `0x1030024c` (`0x10300248` float 0.46 in front of it; the cycle copies with +4, index `row·3 + col`, line outside 57 → set 0: line - `PaletteSetSelect` climate (previous) `+0x190` current `+0x194`transition `+0x198`The sky is the sky, 1 is clear, 2 is a day. `SKY_UpdateWeatherStateBlend`:current `+0x184`target `+0x188`transition `+0x18c`:: 0 and 11 → (0, 1, 2), 1 → (3, 3, 3), 2 → (4, 4, 2), 3 → (6, 6, 6), 4 → (5, 5, 5), 5 → (8, 8, 8), 6 → (9, 9), 7 → (10, 10, 10), 8 → (11, 12, 11), 9 → (0.2), 10 → (13, 13, 13), 12 → (14, 14, 14, 16, 15 → (17, 2), 16, 16 → 16 (18, 18, 18), 9 (0, 18), 10 → 19, 18, 19, 18 – all `PALETTE_SET_ROWS` into `botw_formats::env`In the v208 dump, all climates except three are line 0; `DarkWoodsClimat` - 7 (set 10), `LostWoodClimate` - 1 (set 3), `KorogForest` - 10 (set 13) Set 10 in all divisions `BgDifIntencity` alpha `SkySunColor` = 0 (dam v208), `env_info --set 10`; set 13 - 4-4.5: what the game shines Forest wilds, not disassembled.
 
 In addition to the climate, the palette set sets the map: `ChangeWeatherTag` with a parameter `PaletteSel` (≥ 0 is the dial number; probably through `EnvMgr::setPaletteSet`, `mPaletteSetOverride` with a timer 4 frames - decompilation Switch; handler `ChangeWeatherTagRoot::calc_` is not disassembled). Census MainField v208 (`actors_near`, 2026-09-29): of ~ 350 tags `PaletteSel`  ⁇  −1 for few - 4, 8, 11, 12, 13, 16, 0, 1, 2, 7, 18 (pall) (Train: 10, 040, 0, 04), from these (115 × 22.
