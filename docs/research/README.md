@@ -142,7 +142,9 @@ composition and exposes a second layer read by water.
   while work continues on the current captures.
 - Item 4 now quantifies the signed global atmosphere delta by distance
   in both village views. The transmittance and Fog biases reverse
-  between day and night. Compare source parameters at fixed depth.
+  between day and night. Native versus viewer bind readback identifies
+  a corresponding sign reversal in the ad hoc fog amplitude. Next
+  validate the humidity-to-ad-hoc writer with a controlled swap.
   [Distance bins](wiiu-fixed-camera-baselines.md#village-global-atmosphere-by-distance)
 - Item 5 has wet and dry endpoints at the same camera. Measuring
   the decay curve also requires intermediate samples and the start

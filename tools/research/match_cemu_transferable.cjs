@@ -1,5 +1,5 @@
 // Read Cemu FileCache v3 transferables and match native shader bytes
-// against Wii U archive .code files. Emits metadata only.
+// against Wii U archive .code files. Emits metadata unless asked to extract a local target.
 // node match_cemu_transferable.cjs CACHE ShaderSerializer.cpp ARCHIVE_DIRECTORY... [--shader-key KEY]
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
@@ -68,6 +68,9 @@ function sha(bytes) {
 }
 
 const [cachePath, serializerPath, ...archives] = process.argv.slice(2);
+const extractIndex = archives.indexOf('--extract-target');
+const extractPath = extractIndex === -1 ? undefined : archives.splice(extractIndex, 2)[1];
+if (extractIndex !== -1) assert(extractPath, 'Expected a local output path for --extract-target');
 const stageIndex = archives.indexOf('--stage');
 const stage = stageIndex === -1 ? 'pixel' : archives.splice(stageIndex, 2)[1];
 assert(['pixel', 'vertex'].includes(stage), 'Expected --stage pixel or --stage vertex');
@@ -82,6 +85,7 @@ if (keyIndex !== -1) {
     targetKey = supplied.toLowerCase().replace(/^shader_/, '').replace('_', '');
     assert(/^[0-9a-f]{32}$/.test(targetKey), 'Expected Cemu base and auxiliary shader hashes');
 }
+assert(!extractPath || targetKey, '--extract-target requires a full --shader-key');
 assert(cachePath && serializerPath && archives.length,
     'Usage: node match_cemu_transferable.cjs CACHE ShaderSerializer.cpp ARCHIVE_DIRECTORY...');
 const dictionary = dictionaryFromSource(fs.readFileSync(serializerPath, 'utf8'));
@@ -100,6 +104,7 @@ assert(candidates.size > 0, 'No extracted shader code files found for the select
 const entryTypes = {};
 const matches = [];
 const targetEntries = [];
+const exactTargetCode = [];
 for (const data of entries(fs.readFileSync(cachePath))) {
     const type = data[0].toString(16);
     entryTypes[type] = (entryTypes[type] || 0) + 1;
@@ -111,6 +116,11 @@ for (const data of entries(fs.readFileSync(cachePath))) {
         archiveCandidates: exact.map(({ archive, name }) => ({ archive, name })) };
     if (exact.length) matches.push(row);
     if (targetKey && cacheShaderHash.startsWith(targetKey.slice(0, 16))) targetEntries.push(row);
+    if (extractPath && cacheShaderHash === targetKey) exactTargetCode.push(binary);
+}
+if (extractPath) {
+    assert.equal(exactTargetCode.length, 1, 'Expected one exact same-stage cache record');
+    fs.writeFileSync(extractPath, exactTargetCode[0], { flag: 'wx' });
 }
 console.log(JSON.stringify({ stage, entryTypes, archiveShaderHashes: candidates.size,
     matches, targetKey, targetEntries }, null, 2));

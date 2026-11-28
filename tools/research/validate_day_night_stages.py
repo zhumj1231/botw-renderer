@@ -16,6 +16,7 @@ stage = rd.ShaderStage.Pixel
 check_ao = os.environ.get("BOTW_COMPARE_EXPAND_INPUTS") == "1"
 match_field = os.environ.get("BOTW_STAGE_MATCH_FIELD") == "1"
 field_lighting = match_field and os.environ.get("BOTW_STAGE_FIELD_LIGHTING") == "1"
+capture_preshading_bindings = os.environ.get("BOTW_STAGE_PRESHADING_BINDINGS") == "1"
 report_name = os.environ.get("BOTW_STAGE_REPORT", "day-night-stage-validation")
 check_overlay = os.environ.get("BOTW_STAGE_SKIP_SKY_OVERLAY") != "1"
 match_corner = tuple(int(value) for value in os.environ.get("BOTW_STAGE_MATCH_CORNER", "1,1").split(","))
@@ -268,6 +269,8 @@ def read_replay(c, frame, native):
                        for index, key in enumerate(("shadow", "fog", "diffuse"))}
         pre_targets["guide"] = p.GetOutputTargets()[4]
     result["pre_event"]=e
+    if capture_preshading_bindings:
+        result["preshading_bindings"] = preshading_bindings(c, p, frame, native)
     e,p=selected(ds,"hdr_compose")
     if native:
         ref=p.GetShaderReflection(stage)
@@ -282,6 +285,36 @@ def read_replay(c, frame, native):
                                                   e, pre_targets, read, native)
     if check_overlay:
         result["sky_overlay"] = sky_overlay(c, actions, textures, e, native)
+    return result
+
+
+def preshading_bindings(replay, pipe, frame, native):
+    reflection = pipe.GetShaderReflection(stage)
+    shader = pipe.GetShader(stage)
+    name = next((item.name for item in replay.GetResources() if item.resourceId == shader), None)
+    side = "native" if native else "viewer"
+    stem = "preshading-{}-{}".format(frame, side)
+    (out / (stem + ".spv")).write_bytes(bytes(reflection.rawBytes))
+    blocks = []
+    for index, block in enumerate(reflection.constantBlocks):
+        binding = pipe.GetConstantBlock(stage, index, 0).descriptor
+        if binding.resource == rd.ResourceId.Null() or block.byteSize == 0:
+            continue
+        length = min(block.byteSize, binding.byteSize)
+        words = bytes(replay.GetBufferData(binding.resource, binding.byteOffset, length))
+        blocks.append({"name": block.name, "bytes": length, "words_le_hex": words.hex()})
+    result = {"shader": name, "constant_blocks": blocks}
+    if not native:
+        textures = {tex.resourceId: tex for tex in replay.GetTextures()}
+        for item in pipe.GetReadOnlyResources(stage):
+            binding = item.descriptor
+            tex = textures.get(binding.resource)
+            if not tex or (tex.width, tex.height, tex.format.Name()) != (512, 705, "R16G16B16A16_FLOAT"):
+                continue
+            data = replay.GetTextureData(
+                tex.resourceId, rd.Subresource(binding.firstMip, binding.firstSlice, 0))
+            result["look_header"] = list(struct.iter_unpack("<4e", bytes(data)[:32 * 8]))
+            break
     return result
 
 
@@ -740,6 +773,9 @@ def compare(a,b):
         report["native_shadow_projection"] = a["shadow_projection"]
     if match_field:
         report["full_resolution_field_material"] = compare_field_material(a, b)
+    if capture_preshading_bindings:
+        report["preshading_bindings"] = {
+            "original": a["preshading_bindings"], "renderer": b["preshading_bindings"]}
     return report
 
 

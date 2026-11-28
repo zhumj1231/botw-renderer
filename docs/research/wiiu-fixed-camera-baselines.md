@@ -974,6 +974,26 @@ The far counts are small. This is evidence for separate
 day/night input comparisons with the same depth, focusing
 on the transmittance and inscattering terms in `haze_terms`.
 
+With `BOTW_STAGE_PRESHADING_BINDINGS=1`, both native draws
+report PS key `bec68ec6f40a864f_00fffff249259249`. The local
+cache provides its 4,432-byte GX2 pixel program. The ordered
+ALU comparison maps 110 component references and recovers
+native fog vectors from bank 6. The same readback reports
+the viewer's half-float `Look` header before composition.
+
+| Input | Native day | Viewer day | Native night | Viewer night |
+| --- | ---: | ---: | ---: | ---: |
+| Scatter fog density (`e27.z` / `Look[4].w`) | 0.8500 | 0.8501 | 0.8500 | 0.8501 |
+| Scatter attenuation exponent (`e27.x` / `Look[5].z`) | 45 | 45 | 60 | 60 |
+| Ad hoc fog amplitude (`e30.w` / `Look[16].w`) | 0.1620 | 0.3362 | 0.2816 | 0.0790 |
+| Ad hoc fog zenith exponent (`e29.z` / `Look[18].x`) | 0.7777 | 1.6133 | 1.3517 | 0.5000 |
+
+The ad hoc amplitude bias is consistent with the sign change
+in measured transmittance. Its magnitude in the final result
+still needs a controlled coefficient swap, since the shader
+also combines height fog and the view mask. Prioritize
+the humidity-to-ad-hoc writer before fitting fog colors.
+
 #### LightPrePass two-layer draw in frame 4188
 
 Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`
