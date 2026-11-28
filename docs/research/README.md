@@ -10,6 +10,8 @@ Start with the [source catalog](sources.md), then check the
 [original Wii U capture checklist](wiiu-deferred-shading.md#original-wii-u-capture-checklist)
 and the module notes below. The repository [handoff](../../HANDOFF.md)
 records the current checkpoint and how to run the renderer.
+For a walkthrough of the outdoor frame and the seven study topics,
+read the [Chinese field guide](reading-an-outdoor-frame.zh-CN.md).
 
 ## Before researching a module
 
@@ -62,7 +64,7 @@ positions. Whole-frame savings and hardware traffic require measurement.
 | --- | --- | --- |
 | Frame pipeline and reconstruction | [Deferred frame chain](wiiu-deferred-shading.md) | Match the four-tap guide and downstream composition across depth breaks and material classes. |
 | Dynamic and baked shadows | [Field shadows](wiiu-field-shading.md#ps-128-shadows-and-ssao--expand) and [foliage and character Expand visibility](wiiu-character-shading.md#expand-visibility-for-foliage-and-opaque-characters) | Trace the orthographic near cascade and the two light-space perspective projections back to the CPU builder. In the fixed night frame, control for [player shadow coverage](wiiu-deferred-shading.md#night-shadow-inputs) before comparing static casters. |
-| SSAO | [Field Expand](wiiu-field-shading.md#ps-128-shadows-and-ssao--expand) and [grass depth A/B](wiiu-deferred-shading.md#deformed-blade-and-tuft-depth-ab) | Same-input AO replay is within one code. Isolate the four-vertex card variant and alpha bias in the measured tile to resolve the outstanding contact blocker. |
+| SSAO | [Field Expand](wiiu-field-shading.md#ps-128-shadows-and-ssao--expand) and [grass alpha A/B](wiiu-deferred-shading.md#native-tuft-alpha-bias-ab) | Native alpha bias is necessary at the blocker. Bypassing the viewer's cut-out leaves the blocker unchanged. Test four-vertex card placement and deformation in the measured tile. |
 | Indirect light and exposure | [Outdoor lighting](wiiu-deferred-shading.md#global-outdoor-lighting) and [LightAnalyzer](wiiu-character-shading.md#the-light-of-the-environment-lightanalyzer--gsys_user4--sem2) | The [live camera trace](wiiu-deferred-shading.md#live-geometry-capture-camera) covers all six directions and compares mirror-parallax and capture centers. Trace long-displacement recentering and smaller mip target initialization next. |
 | Atmosphere and day/night | [Sky resources](wiiu-sky-resources.md) | Align the original clear day/night inputs and read sky, fog and transmission before tone mapping. |
 | Weather and precipitation | [Weather](weather.md), [Effect archives](eft-shaders.md) and [Effect runtime](eft-runtime.md) | Compare clear/rain at matched terrain samples. The [live snow draw](eft-shaders.md#live-snowfall-in-frame-123839) confirms additive HDR flakes with depth testing. Match the draw to its emitter settings. |
