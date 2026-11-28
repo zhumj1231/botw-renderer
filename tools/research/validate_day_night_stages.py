@@ -1,5 +1,10 @@
-"""Compare fixed native and viewer captures across the field and display stages."""
+"""Compare fixed native and viewer captures across the field and display stages.
+
+BOTW_STAGE_MATCH_FIELD=1 adds a full-resolution terrain material cohort.
+BOTW_STAGE_PAIRS can specify a JSON map of frame IDs to viewer capture paths.
+"""
 import json, math, os, struct, sys, traceback
+import statistics
 from pathlib import Path
 import renderdoc as rd
 from collections import Counter
@@ -8,6 +13,7 @@ out = Path(os.environ["BOTW_FOG_OUT"])
 reference = Path(os.environ["BOTW_DAY_NIGHT_DIR"])
 stage = rd.ShaderStage.Pixel
 check_ao = os.environ.get("BOTW_COMPARE_EXPAND_INPUTS") == "1"
+match_field = os.environ.get("BOTW_STAGE_MATCH_FIELD") == "1"
 report_name = os.environ.get("BOTW_STAGE_REPORT", "day-night-stage-validation")
 check_overlay = os.environ.get("BOTW_STAGE_SKIP_SKY_OVERLAY") != "1"
 match_corner = tuple(int(value) for value in os.environ.get("BOTW_STAGE_MATCH_CORNER", "1,1").split(","))
@@ -233,6 +239,8 @@ def read_replay(c, frame, native):
     if not native:
         result["depth"]=read(matching_input(p,lambda t:t.width==1280 and t.height==720 and t.format.Name()=="D32"))
     result["expand_event"]=e
+    if match_field:
+        result["field"] = field_inputs(c, actions, textures, e)
     if check_ao:
         result["ao_inputs"] = ao_input(c, p, native)
         if native:
@@ -264,6 +272,99 @@ def read_replay(c, frame, native):
     if check_overlay:
         result["sky_overlay"] = sky_overlay(c, actions, textures, e, native)
     return result
+
+
+def field_inputs(replay, actions, textures, before):
+    """Identify the full-resolution field MRTs and read them before Expand."""
+    def matches(action):
+        if action.eventId >= before or len(action.outputs) < 4 or not action.flags & rd.ActionFlags.Drawcall:
+            return False
+        t = textures.get(action.outputs[0])
+        return (t and (t.width, t.height, t.format.Name()) == (1280, 720, "R8G8_UNORM")
+                and action.outputs[1] in textures and action.outputs[3] in textures
+                and action.depthOut in textures)
+
+    draw = next(a for a in reversed(actions) if matches(a))
+    replay.SetFrameEvent(before - 1, True)
+    maps = []
+    for resource in [draw.outputs[i] for i in (0, 1, 3)] + [draw.depthOut]:
+        t = textures[resource]
+        data = bytes(replay.GetTextureData(resource, rd.Subresource(0, 0, 0)))
+        maps.append((t.width, t.height, t.format.Name(), data))
+    assert [(m[0], m[1], len(m[3])) for m in maps] == [
+        (1280, 720, 1280 * 720 * stride) for stride in (2, 4, 4, 4)]
+    replay.SetFrameEvent(before, True)
+    return {"event": draw.eventId, "maps": maps}
+
+
+def compare_field_material(a, b):
+    native = [image[3] for image in a["field"]["maps"]]
+    viewer = [image[3] for image in b["field"]["maps"]]
+    cohorts = {"same_depth": [], "same_depth_and_albedo": [], "same_gbuffer": []}
+    material_errors = []
+    for y in range(100, 660, 2):
+        for x in range(120, 1160, 2):
+            index = 1280 * y + x
+            if any(m[0][index * 2] != 4 or not m[2][index * 4 + 3] & 1 for m in (native, viewer)):
+                continue
+            offset = index * 4
+            na, = struct.unpack_from("<f", native[3], offset)
+            nb, = struct.unpack_from("<f", viewer[3], offset)
+            if not (0 < na < 1 and 0 < nb < 1):
+                continue
+            za, zb = 25000.0 / (25000.0 - 24999.0 * na), 1.0 / nb
+            if abs(za - zb) > 0.02:
+                continue
+            entry = (x, y)
+            cohorts["same_depth"].append(entry)
+            if max(abs(u-v) for u, v in zip(native[1][offset:offset+3], viewer[1][offset:offset+3])) > 2:
+                continue
+            cohorts["same_depth_and_albedo"].append(entry)
+            normal = max(abs(u - v) for u, v in zip(native[2][offset:offset+3], viewer[2][offset:offset+3]))
+            gloss = abs((native[2][offset+3] >> 2) - (viewer[2][offset+3] >> 2))
+            metal = abs((native[1][offset+3] >> 2) - (viewer[1][offset+3] >> 2))
+            flags_match = (native[1][offset+3] & 3) == (viewer[1][offset+3] & 3)
+            material_errors.append((normal, gloss, metal, flags_match))
+            if normal <= 3 and gloss <= 1 and metal == 0 and flags_match:
+                cohorts["same_gbuffer"].append(entry)
+
+    def summarize(points):
+        if not points:
+            return {"samples": 0}
+        sa, sb = [[pixel(result["hdr"], x, y)[:3] for x, y in points] for result in (a, b)]
+        delta = [[v-u for u, v in zip(ca, cb)] for ca, cb in zip(sa, sb)]
+        axis_stat = lambda rows: [statistics.median(c) for c in zip(*rows)]
+        # RGB red-blue contrast normalized by maximum channel. This responds
+        # to chromatic changes while a pure exposure change leaves it fixed.
+        def warmth(rgb):
+            return (rgb[0] - rgb[2]) / max(1e-6, max(rgb))
+        return {"samples": len(points),
+                "native_hdr_median": axis_stat(sa),
+                "viewer_hdr_median": axis_stat(sb),
+                "signed_hdr_median": axis_stat(delta),
+                "mae_hdr": [statistics.mean(abs(v) for v in axis) for axis in zip(*delta)],
+                "signed_warmth_median": statistics.median(
+                    warmth(cb) - warmth(ca) for ca, cb in zip(sa, sb))}
+
+    errors = {
+        "normal_max_channel_median_codes": statistics.median(s[0] for s in material_errors),
+        "gloss_median_codes": statistics.median(s[1] for s in material_errors),
+        "metal_median_codes": statistics.median(s[2] for s in material_errors),
+        "normal_within_3": sum(s[0] <= 3 for s in material_errors),
+        "gloss_within_1": sum(s[1] <= 1 for s in material_errors),
+        "metal_exact": sum(s[2] == 0 for s in material_errors),
+        "albedo_flags_exact": sum(s[3] for s in material_errors),
+    } if material_errors else {}
+    return {"events": [a["field"]["event"], b["field"]["event"]],
+            "layouts": [[image[2] for image in result["field"]["maps"]] for result in (a, b)],
+            "normal_gloss_examples": [
+                {"xy": [x, y], "raw_bytes": [
+                    list(m[2][(1280 * y + x) * 4:(1280 * y + x + 1) * 4])
+                    for m in (native, viewer)]}
+                for x, y in cohorts["same_depth_and_albedo"][::max(
+                    1, len(cohorts["same_depth_and_albedo"]) // 8)][:8]],
+            "depth_albedo_cohort_material_errors": errors,
+            **{name: summarize(points) for name, points in cohorts.items()}}
 
 
 def sky_overlay(replay, actions, textures, display_event, native):
@@ -448,6 +549,8 @@ def compare(a,b):
     if check_ao:
         report["ao_depth_replay"] = compare_ao(a, b, matched_points)
         report["native_shadow_projection"] = a["shadow_projection"]
+    if match_field:
+        report["full_resolution_field_material"] = compare_field_material(a, b)
     return report
 
 
@@ -456,11 +559,12 @@ with (out/(report_name+".log")).open("w",encoding="utf-8",buffering=1) as log:
     try:
         report={}
         capture_pattern = os.environ.get("BOTW_RENDERER_CAPTURE_PATTERN", "renderer-paired-%d_capture.rdc")
+        paths = json.loads(os.environ.get("BOTW_STAGE_PAIRS", "{}"))
         frames = tuple(int(value) for value in os.environ.get("BOTW_DAY_NIGHT_FRAMES", "4188,12902").split(","))
         for frame in frames:
             data=[]
             for native,path in ((True,next(reference.glob("*frame%d.rdc"%frame))),
-                                (False,out/(capture_pattern%frame))):
+                                (False,out/paths.get(str(frame), capture_pattern%frame))):
                 cap=rd.OpenCaptureFile()
                 c=None
                 try:

@@ -776,6 +776,41 @@ the grass hue shift. Keep the short-grass case as a regression
 and compare shared full-resolution terms on stable terrain and
 rock in the existing fixed-camera pairs.
 
+#### Full-resolution field comparison across the three pairs
+
+Run `validate_day_night_stages.py` with `BOTW_STAGE_MATCH_FIELD=1`
+and the original directories and viewer captures for each pair.
+`BOTW_STAGE_PAIRS` accepts a JSON map of frame number to viewer
+capture path. This audit uses village `shared-fixed`, weather
+`scaled` and the snow-day `registered` viewer controls. It
+reads the full-resolution field attachments before Expand.
+
+At class-4 pixels with the terrain flag set on both sides,
+select native/viewer depth within 2 cm and RT1 RGB within two
+sRGB8 codes per channel. At these pixels the measured layouts
+agree in all six captures: RG8, sRGB8 RGBA, RGBA8 UNORM and
+D32. Integer gloss is RT3.A shifted right by two.
+
+| Frame | Matched depth and albedo | Median max normal channel error (8-bit codes) | Median gloss error (6-bit codes) | Median signed HDR RGB difference (viewer minus native) |
+| --- | ---: | ---: | ---: | --- |
+| 4188 village day | 3,970 | 45 | 6 | (+0.060, +0.046, +0.019) |
+| 12902 village night | 3,969 | 45 | 6 | (−0.020, −0.027, −0.018) |
+| 78333 hillside clear | 1,010 | 41 | 4 | (−0.047, −0.027, +0.004) |
+| 85916 hillside rain | 1,084 | 40 | 4 | (+0.052, +0.082, +0.017) |
+| 133790 snow night | 97 | 38 | 17 | (−0.049, −0.076, −0.056) |
+| 142924 snow day | 97 | 38 | 17 | (−0.049, −0.068, −0.024) |
+
+No selected pixel matches view-normal components within
+three codes per channel. Metalness and albedo flags are
+nearly identical. At village pixel (358,234), RT3 is
+(145,250,156,33) native and (147,239,187,1) viewer, with
+the same bytes in both lighting conditions. The broad
+cross-scene discrepancy already exists at the material
+inputs to deferred lighting. Keep the HDR deltas as
+end-to-end evidence. Isolate direct and reflected lighting
+after tracing the normal/gloss writer or supplying common
+RT3 inputs in a controlled replay.
+
 In the viewer, bypassing DrawCross increases the count of
 strongly warm display pixels in the foreground ROI from 1,044
 to 1,690 as the surfaces underneath become visible. The effect
