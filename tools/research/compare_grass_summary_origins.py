@@ -334,6 +334,11 @@ def errors_for_scene(scene, decompress):
         if span:
             writer["primary_source_span_m"] = span
             attach_bake_probe(terrain, samples, span)
+        secondary = [probe for probe in samples if len(probe["samples"]) > 1]
+        secondary_span = sample_world_span(secondary, 1)
+        if secondary_span:
+            writer["secondary_source_span_m"] = secondary_span
+            attach_bake_probe(terrain, secondary, secondary_span, 1)
     errors = defaultdict(lambda: defaultdict(list))
     parent_errors = defaultdict(lambda: defaultdict(list))
     boundary = 0
@@ -382,13 +387,28 @@ def summarize(models):
             for name, values in models.items()}
 
 
-def attach_bake_probe(terrain, probes, span):
+def sample_world_span(probes, source_index):
+    spans = []
+    for axis in range(2):
+        ordered = sorted(probes, key=lambda probe: probe["world_texel_center_xz"][axis])
+        if len(ordered) < 2:
+            continue
+        first, last = ordered[0], ordered[-1]
+        distance = last["world_texel_center_xz"][axis] - first["world_texel_center_xz"][axis]
+        uv_distance = (last["samples"][source_index]["uv_layer"][axis]
+                       - first["samples"][source_index]["uv_layer"][axis])
+        if distance and uv_distance:
+            spans.append(abs(distance / uv_distance))
+    return spans
+
+
+def attach_bake_probe(terrain, probes, span, source_index=0):
     lod = round(math.log2(WORLD_SIZE / statistics.mean(span)))
     for probe in probes:
         tile = terrain.covering(*probe["world_texel_center_xz"], max_lod=lod)
         if tile is None or tile[0] != lod:
             continue
-        source = probe["samples"][0]
+        source = probe["samples"][source_index]
         if source["lod"] != 2.0:
             # The compared bake grid is 256², the size of atlas mip 2.
             continue
@@ -396,8 +416,13 @@ def attach_bake_probe(terrain, probes, span):
         if min(*uv, 1 - uv[0], 1 - uv[1]) * SIDE < 2:
             continue
         from_bake = height(tile[2], uv, MODELS["256_texel_centres"])
-        probe["matched_span_bake"] = {"lod": lod, "phase_uv": uv,
-                                      "height_error_m": from_bake - 800 * source["sample_r_unorm"]}
+        key = "matched_span_bake" if source_index == 0 else "matched_secondary_span_bake"
+        size = WORLD_SIZE / (1 << lod)
+        grid = [math.floor((axis + WORLD_SIZE / 2) / size)
+                for axis in probe["world_texel_center_xz"]]
+        probe[key] = {"lod": lod, "tile": "5{}{:08X}".format(lod, morton(*grid)),
+                      "phase_uv": uv, "world_uv": tile[1],
+                      "height_error_m": from_bake - 800 * source["sample_r_unorm"]}
 
 
 with (OUT / "grass-summary-origins.log").open("w", buffering=1) as log:

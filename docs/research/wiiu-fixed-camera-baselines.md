@@ -616,10 +616,22 @@ absolute errors of **0.38 cm** (10 samples, Hateno day),
 **0.48 cm** (10, Hateno night), and **1.45 cm** (8, movement),
 compared with the original shader's primary sample before blending.
 These matches support the coordinate convention at the measured
-points. They leave atlas-layer residency and transition policy open.
+points.
 
-The next check is to link each bound atlas layer to its resident
-terrain tile and follow the choice across recentred updates.
-Both source UVs depend on per-draw metadata. Keep checking against
-the captured writer rather than changing the default runtime
-height sampler based on a single patch.
+At Hateno night E190 and E193, the secondary UV derivative
+is half the primary derivative. Both inputs use GPU mip 2, but
+the matched terrain tiles are **125 m** LOD7 `5700001B5D`
+(layer 7) and **250 m** LOD6 `56000006D7` (layer 6).
+The latter is the spatial parent of the former. Sampling the
+baked parent at the recorded secondary UV gives mean absolute
+errors of **0.10 cm** at E190 and **1.02 cm** at E193
+(two samples each). This supports child-to-parent height blending
+in these draws. In the movement capture, the primary itself is
+layer 6 and matches a different 250 m tile, `56000006CD`.
+Array layer and source world tile should therefore be tracked
+separately across locations.
+
+Next follow per-draw tile selection through additional camera
+updates to recover the residency and transition policy. The
+observed parent pairing does not establish when or where it is
+used elsewhere.
