@@ -3,6 +3,8 @@
 BOTW_STAGE_MATCH_FIELD=1 adds a full-resolution terrain material cohort.
 BOTW_STAGE_FIELD_LIGHTING=1 also audits the terrain composition inputs.
 BOTW_STAGE_PAIRS can specify a JSON map of frame IDs to viewer capture paths.
+BOTW_STAGE_NATIVE_BINDINGS_ONLY=1 exports native Pre-Shading uniforms without
+opening a paired viewer capture.
 """
 import json, math, os, re, struct, subprocess, sys, traceback
 import statistics
@@ -17,6 +19,7 @@ check_ao = os.environ.get("BOTW_COMPARE_EXPAND_INPUTS") == "1"
 match_field = os.environ.get("BOTW_STAGE_MATCH_FIELD") == "1"
 field_lighting = match_field and os.environ.get("BOTW_STAGE_FIELD_LIGHTING") == "1"
 capture_preshading_bindings = os.environ.get("BOTW_STAGE_PRESHADING_BINDINGS") == "1"
+native_bindings_only = os.environ.get("BOTW_STAGE_NATIVE_BINDINGS_ONLY") == "1"
 adhoc_ab = os.environ.get("BOTW_STAGE_ADHOC_AB") == "1"
 height_ab = os.environ.get("BOTW_STAGE_HEIGHT_FOG_AB") == "1"
 report_name = os.environ.get("BOTW_STAGE_REPORT", "day-night-stage-validation")
@@ -349,12 +352,16 @@ def preshading_adhoc_ab(replay, pipe, frame, event, read, stock):
              ("both", amplitude, exponent))
     if height_ab:
         cases = (("round_trip", None, None), ("height_alpha_only", height[3], None),
-                 ("height_rgba", height[3], height))
+                 ("height_rgba", height[3], height), ("height_range_only", None, (20.0, 160.0)))
     for label, amp, exp in cases:
         shader_source = source
-        if amp is not None:
+        if amp is not None or label == "height_range_only":
             def substitute(match):
                 assignment, field, index = match.groups()
+                if label == "height_range_only":
+                    start, end = exp
+                    return assignment + "\n        if ({0} == 1) {1}[1].xy = vec2({2}, {3});".format(
+                        index, field, 1.0 / (end - start), start)
                 changes = "\n        if ({0} == 0) {1}[0].w = {2};".format(index, field, amp)
                 if height_ab and exp is not None:
                     rgb = ", ".join(str(value) for value in exp[:3])
@@ -859,20 +866,26 @@ with (out/(report_name+".log")).open("w",encoding="utf-8",buffering=1) as log:
         frames = tuple(int(value) for value in os.environ.get("BOTW_DAY_NIGHT_FRAMES", "4188,12902").split(","))
         for frame in frames:
             data=[]
-            for native,path in ((True,next(reference.glob("*frame%d.rdc"%frame))),
-                                (False,out/paths.get(str(frame), capture_pattern%frame))):
+            inputs = [(True, next(reference.glob("*frame%d.rdc"%frame)))]
+            if not native_bindings_only:
+                inputs.append((False, out / paths.get(str(frame), capture_pattern % frame)))
+            for native,path in inputs:
                 cap=rd.OpenCaptureFile()
                 c=None
                 try:
                     assert cap.OpenFile(str(path),"",None)==rd.ResultCode.Succeeded
                     status,c=cap.OpenCapture(rd.ReplayOptions(),None)
                     assert status==rd.ResultCode.Succeeded,status
-                    data.append(read_replay(c,frame,native))
+                    if native_bindings_only:
+                        c.SetFrameEvent(original_events[frame][1], True)
+                        data.append(preshading_bindings(c, c.GetPipelineState(), frame, native))
+                    else:
+                        data.append(read_replay(c,frame,native))
                     print(frame,path.name,"exported")
                 finally:
                     if c: c.Shutdown()
                     cap.Shutdown()
-            report[frame]=compare(*data)
+            report[frame] = data[0] if native_bindings_only else compare(*data)
             print(frame,json.dumps(report[frame]))
         (out/(report_name+".json")).write_text(json.dumps(report,indent=2),encoding="utf-8")
     except Exception:

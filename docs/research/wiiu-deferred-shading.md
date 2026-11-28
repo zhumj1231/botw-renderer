@@ -1850,10 +1850,11 @@ and strength in Look texel 12 (SI-FOG-YFOG-TEST). RGB uses
 `Sky::fog_feature` as a multiplier, and alpha comes from the palette
 directly. Range and ad hoc fog B follow the normal code path. Compare
 Look[12] in a fixed-camera Vulkan capture with the flag absent and set.
-The snow-night static palette predicts approximately
-`(0.07786, 0.21248, 0.18348, 0.4)` against Wii U e13
-`(0.08329, 0.21816, 0.18806, 0.40510)`. The active palette blend and
-its GPU upload remain to be verified.
+The snow-night renderer uploads `(0.077881, 0.212524, 0.183472, 0.399902)`
+against Wii U E11964 `(0.083290, 0.218159, 0.188062, 0.405104)`.
+The native shader also uses a 20–160 m interval. Testing that interval
+in the viewer replay lowers transmission error further. See the
+[paired readbacks](wiiu-fixed-camera-baselines.md#snow-night-global-fog-and-height-fog-controls).
 
 
 **Weather palette (matching Wii U)** Weather update `0x036425b8` Copy the static table 57 × 3 u32 s `0x1030024c` (`0x10300248` float 0.46 in front of it; the cycle copies with +4, index `row·3 + col`, line outside 57 → set 0: line - `PaletteSetSelect` climate (previous) `+0x190` current `+0x194`transition `+0x198`The sky is the sky, 1 is clear, 2 is a day. `SKY_UpdateWeatherStateBlend`:current `+0x184`target `+0x188`transition `+0x18c`:: 0 and 11 → (0, 1, 2), 1 → (3, 3, 3), 2 → (4, 4, 2), 3 → (6, 6, 6), 4 → (5, 5, 5), 5 → (8, 8, 8), 6 → (9, 9), 7 → (10, 10, 10), 8 → (11, 12, 11), 9 → (0.2), 10 → (13, 13, 13), 12 → (14, 14, 14, 16, 15 → (17, 2), 16, 16 → 16 (18, 18, 18), 9 (0, 18), 10 → 19, 18, 19, 18 – all `PALETTE_SET_ROWS` into `botw_formats::env`In the v208 dump, all climates except three are line 0; `DarkWoodsClimat` - 7 (set 10), `LostWoodClimate` - 1 (set 3), `KorogForest` - 10 (set 13) Set 10 in all divisions `BgDifIntencity` alpha `SkySunColor` = 0 (dam v208), `env_info --set 10`; set 13 - 4-4.5: what the game shines Forest wilds, not disassembled.

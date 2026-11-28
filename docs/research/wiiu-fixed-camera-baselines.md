@@ -1072,6 +1072,33 @@ object identities and blend input for E11964 still need
 to be read. This explains why sharing the ad hoc moisture
 Alpha with the height-fog record can lose a separate blend.
 
+The native uniform values identify the active field input more
+directly. In the two Tarrey captures the RGBA at remapped
+index 31 matches the corresponding `YFogColor` RGBA from palette
+4 (day) and 7 (night). In 133790 the active snow palette's
+`YFogColor` tinted by the Hebra and snow features predicts
+(0.077857, 0.212476, 0.183480, 0.400000). The viewer's opt-in
+`BOTW_EXPERIMENT_HEIGHT_FOG_YFOG=1` uploads
+(0.077881, 0.212524, 0.183472, 0.399902). Look[16], the ad hoc B
+record, stays unchanged. On the same 82,103 matched samples,
+Fog MAE is 0.002358, transmission MAE is 4.566 UNORM8 codes
+and display-input HDR MAE is 0.02961.
+
+Set `BOTW_STAGE_NATIVE_BINDINGS_ONLY=1` to audit the original
+bindings without a paired renderer capture. The four weather
+frames all bind 250 in index 28.x, 1/140 in 29.x and −20/140
+in 30.w. The native shader forms the height drop using 28.x
+and applies 29.x and 30.w before clamping and multiplying by
+31.w. These values are consistent with `YFogStart=20` m and
+`YFogEnd=160` m. The color/alpha-only experiment still uses
+the viewer's existing range (start −20 m, end 400 m in the
+snow-night capture). On that capture, `BOTW_STAGE_HEIGHT_FOG_AB=1`
+with the range-only replacement further reduces transmission MAE
+to 0.624 UNORM8 codes and Fog MAE to 0.000841. Neither the
+palette terms nor ad hoc B change in this replacement.
+The CPU resource naming and environment-slot order need to
+be reconciled with this direct shader parameter evidence.
+
 #### LightPrePass two-layer draw in frame 4188
 
 Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`
