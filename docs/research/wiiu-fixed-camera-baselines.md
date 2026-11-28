@@ -1218,6 +1218,42 @@ layers match the original E12706 draw bitwise. E12704 and replay
 restoration also match bitwise. This establishes the gating term
 for this variant separately from the remaining lighting lobes.
 
+#### Reconstructed primary and secondary local-light outputs
+
+The primary output multiplies the sphere-light LUT sample by
+the common gate, light RGB, and the radial weight
+`(1 - sat(q * cUkingPointLight[0].y)^2)^2 / pi`.
+Above the U threshold from `UKingContext[11].x`, it also scales
+the sample by `min(r / sqrt(q), 1)^2 * UKingContext[11].y`.
+
+The secondary output uses the light direction toward a closest
+point on the sphere, followed by a GGX distribution and a
+Schlick Fresnel term. It reflects the view vector about the
+receiver normal, removes the component of `D` along that ray,
+then limits the residual length by `r` before offsetting the
+light direction. The shader scales the lobe by the squared
+radius-over-distance ratio, a roughness redistribution factor,
+the screen-space attenuation from `cUkingPointLight[6]`, and an
+interpolation of radial fade and view-space light direction.
+The same gate and RGB apply. Both exports clamp each RGB value
+to 32 before additive blending.
+
+`BOTW_LIGHTPREPASS_SAMPLER_AB=1` replaces both full RGB
+expressions for the selected light at E12706. It retains
+the native geometry, depth/normal inputs and sampled LUT and
+cube textures. At this draw the two active Diffuse layers,
+the E12704 prefix, and the restored shader output all match
+bitwise. The tested shader math is reproducible in
+[`validate_lightprepass_draw.py`](../../tools/research/validate_lightprepass_draw.py).
+The match applies to this variant and draw. The CPU light writer,
+volume raster coverage, and target inputs for other classes need
+independent validation.
+
+Set `BOTW_LIGHTPREPASS_FIXTURE_OUT` to a local directory to
+export the sampled cube, sphere LUT and relevant numeric
+uniforms for an independent shader test. Keep those files
+with the local captures.
+
 The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the
 attachment. Layer 1 can already contain the shaded bottom

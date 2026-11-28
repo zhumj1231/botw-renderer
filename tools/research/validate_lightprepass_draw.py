@@ -42,6 +42,7 @@ def compare(before, after, width, height, material=None):
         result["bounds_xyxy"] = [axis(row[i] for row in changed)
                                   for axis in (min, max) for i in (0, 1)]
         result["peak_xy_and_rgb_delta"] = max(changed, key=lambda row: max(row[2]))
+        result["max_abs_rgb_delta"] = max(abs(value) for row in changed for value in row[2])
     return result
 
 
@@ -95,6 +96,40 @@ def light_uniforms(replay, events, shader):
     return rows
 
 
+def export_fixture(replay, out, inputs, record):
+    """Save the measured inputs locally for the independent shader harness."""
+    slots = {
+        "textureUnitPS2": ("ray_check_cube_r8.bin", (3, 3, 6), "R8_UNORM", 1),
+        "textureUnitPS3": ("sphere_light_r16f.bin", (64, 64, 1), "R16_FLOAT", 2),
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    textures = {}
+    for key, (name, shape, format_name, bytes_per_sample) in slots.items():
+        descriptor, texture = inputs[key]
+        assert (texture.width, texture.height, descriptor.numSlices) == shape
+        assert texture.format.Name() == format_name
+        subresources = [
+            bytes(replay.GetTextureData(texture.resourceId, rd.Subresource(
+                descriptor.firstMip, descriptor.firstSlice + face, 0)))
+            for face in range(shape[2])
+        ]
+        assert all(len(data) == shape[0] * shape[1] * bytes_per_sample
+                   for data in subresources)
+        (out / name).write_bytes(b"".join(subresources))
+        textures[key] = {"file": name, "extent": shape, "format": format_name}
+    vectors = [struct.unpack("<4f", struct.pack("<4I", *row))
+               for row in record["all_remapped_words"]]
+    export = {
+        "native_frame": 4188, "native_draw": 12706,
+        "point_light": {str(native): vectors[remapped]
+                        for native, remapped in ((0, 9), (1, 11), (2, 12), (3, 5), (5, 3), (6, 0))},
+        "context": {str(native): vectors[remapped]
+                    for native, remapped in ((7, 4), (8, 6), (9, 7), (10, 8), (11, 10))},
+        "textures": textures,
+    }
+    (out / "lightprepass-fixture.json").write_text(json.dumps(export, indent=2), encoding="utf-8")
+
+
 def report(replay, out):
     replay.SetFrameEvent(12706, True)
     pipe = replay.GetPipelineState()
@@ -112,11 +147,13 @@ def report(replay, out):
     stage = rd.ShaderStage.Pixel
     ref = pipe.GetShaderReflection(stage)
     bindings = []
+    fixture_inputs = {}
     small_samplers = {}
     for item in pipe.GetReadOnlyResources(stage):
         image = textures.get(item.descriptor.resource)
         if image:
             name = ref.readOnlyResources[item.access.index].name
+            fixture_inputs[name] = item.descriptor, image
             bindings.append([name, image.width, image.height, image.arraysize, image.format.Name()])
             stats = small_sampler_stats(replay, item.descriptor, image)
             if stats is not None:
@@ -143,10 +180,15 @@ def report(replay, out):
               "pixel_shader_inputs": bindings, "layers": stats}
     output["small_samplers"] = small_samplers
     output["same_shader_uniforms"] = light_uniforms(replay, range(12702, 12711, 2), shader)
+    record = next(row for row in output["same_shader_uniforms"] if row["event"] == 12706)
+    fixture_directory = os.environ.get("BOTW_LIGHTPREPASS_FIXTURE_OUT")
+    if fixture_directory:
+        # The replay must be at the only draw whose resources we intend to export.
+        replay.SetFrameEvent(12706, True)
+        export_fixture(replay, Path(fixture_directory), fixture_inputs, record)
     if os.environ.get("BOTW_LIGHTPREPASS_AB") == "1":
         output["shader_variant_ab"] = variant_ab(replay, shader, tex.resourceId, layers)
     if os.environ.get("BOTW_LIGHTPREPASS_SAMPLER_AB") == "1":
-        record = next(row for row in output["same_shader_uniforms"] if row["event"] == 12706)
         output["sampler_ab"] = sampler_ab(
             replay, shader, shader_bytes, tex.resourceId, layers, record)
     return output
@@ -170,6 +212,12 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
          r"R0i\.y = floatBitsToInt\(texture\(textureUnitPS3, intBitsToFloat\(R2i.xy\)\)\.x\);",
          None),
         ("raycheck_aabb_reconstructed", None, None),
+        ("primary_lobe_reconstructed",
+         r"R0i\.y = floatBitsToInt\(texture\(textureUnitPS3, intBitsToFloat\(R2i.xy\)\)\.x\);",
+         None),
+        ("both_lobes_reconstructed",
+         r"R0i\.y = floatBitsToInt\(texture\(textureUnitPS3, intBitsToFloat\(R2i.xy\)\)\.x\);",
+         None),
     ]
     # The translated shader is shared by several draws. Gate these probes on
     # the selected light position and confirm the preceding outputs match.
@@ -188,6 +236,11 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
             patched = reconstruct_sphere_lut_uv(source, assignment, position)
         elif name == "raycheck_aabb_reconstructed":
             patched = reconstruct_raycheck_aabb(source, position)
+        elif name == "primary_lobe_reconstructed":
+            patched = reconstruct_primary_lobe(source, assignment, position)
+        elif name == "both_lobes_reconstructed":
+            patched = reconstruct_secondary_lobe(
+                reconstruct_primary_lobe(source, assignment, position))
         elif assignment is not None:
             patched, count = re.subn(assignment, replacement_text, source)
             assert count == 1, name
@@ -217,7 +270,8 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
         else:
             validated = validated and results["unmodified_glsl"]["validated"]
         if callable(replacement_text) or name in (
-            "sphere_lut_reconstructed_uv", "raycheck_aabb_reconstructed"
+            "sphere_lut_reconstructed_uv", "raycheck_aabb_reconstructed",
+            "primary_lobe_reconstructed", "both_lobes_reconstructed"
         ):
             validated = validated and isolated
         results[name] = {
@@ -242,13 +296,87 @@ def reconstruct_sphere_lut_uv(source, assignment, position):
     float cosine = clamp(dot(receiver_normal, -receiver_delta * inv_distance), -1.0, 1.0);
     float mapped = cosine * lookup_transform.z + lookup_transform.w;
     float v = R125i.x == 0 ? mapped : max(mapped, 0.0) * mapped * mapped;
-    bool probe_light = all(equal(uvec3(BLOCK.uf_remappedPS[3].xyz), uvec3(POSITION)));
-    vec2 lookup_uv = probe_light ? vec2(u, v) : intBitsToFloat(R2i.xy);
+    bool sphere_probe = all(equal(uvec3(BLOCK.uf_remappedPS[3].xyz), uvec3(POSITION)));
+    vec2 lookup_uv = sphere_probe ? vec2(u, v) : intBitsToFloat(R2i.xy);
     R0i.y = floatBitsToInt(texture(textureUnitPS3, lookup_uv).x);
+    float sphere_sample = intBitsToFloat(R0i.y);
+    float surface_roughness = intBitsToFloat(R3i.x);
 """.replace("BLOCK", block).replace("POSITION", position)
     patched, count = re.subn(assignment, equivalent, source)
     assert count == 1
     return patched
+
+
+def reconstruct_primary_lobe(source, assignment, position):
+    source = reconstruct_sphere_lut_uv(source, assignment, position)
+    source = reconstruct_raycheck_aabb(source, position)
+    block = re.search(r"(_\d+)\.uf_remappedPS\[8\]\.x", source)[1]
+    equivalent = """
+    if (sphere_probe) {
+        vec4 lookup_tail = intBitsToFloat(BLOCK.uf_remappedPS[10]);
+        float radius_ratio = min(radius * inv_distance, 1.0);
+        float radial = clamp(max(dot(receiver_delta, receiver_delta), 0.001) *
+                             gate_parameters.y, 0.0, 1.0);
+        float fade = 1.0 - radial * radial;
+        fade *= fade;
+        float lut_weight = sphere_sample;
+        if (lookup_uv.x > lookup_tail.x) {
+            lut_weight *= (radius_ratio * radius_ratio) * lookup_tail.y;
+        }
+        vec3 primary = intBitsToFloat(BLOCK.uf_remappedPS[5].rgb) * lut_weight;
+        primary = gate * (fade * (primary * 0.31830987334251404));
+        R0i.xyz = floatBitsToInt(min(primary, vec3(32.0)));
+    }
+""".replace("BLOCK", block)
+    anchor = "    passPixelColor0 = "
+    assert source.count(anchor) == 1
+    return source.replace(anchor, equivalent + anchor)
+
+
+def reconstruct_secondary_lobe(source):
+    block = re.search(r"(_\d+)\.uf_remappedPS\[8\]\.x", source)[1]
+    equivalent = """
+    if (sphere_probe) {
+        vec3 N = receiver_normal;
+        vec3 eye_ray = passParameterSem0.xyz;
+        vec3 V = eye_ray / sqrt(dot(eye_ray.xy, eye_ray.xy) + 1.0);
+        vec3 reflected_view = 2.0 * dot(N, V) * N - V;
+        vec3 sphere_offset = receiver_delta - dot(receiver_delta, reflected_view) * reflected_view;
+        vec3 L = normalize(min(radius / length(sphere_offset), 1.0) * sphere_offset - receiver_delta);
+        vec3 H = normalize(V + L);
+        float nv = clamp(dot(N, V), 0.0, 1.0);
+        float nl = clamp(dot(N, L), 0.0, 1.0);
+        float nh = clamp(dot(N, H), 0.0, 1.0);
+        float vh = clamp(dot(V, H), 0.0, 1.0);
+        float ratio = min(radius * inv_distance, 1.0);
+        float rough = surface_roughness;
+        float redistributed = rough / clamp(rough + ratio / 3.0, 0.0, 1.0);
+        float k = 0.5 * (0.5 + 0.5 * rough) * (0.5 + 0.5 * rough);
+        float visibility_v = 1.0 / (nv * (1.0 - k) + k);
+        float visibility_l = 1.0 / (nl * (1.0 - k) + k);
+        float alpha = clamp(rough * rough + 0.05, 0.0, 1.0);
+        float alpha2 = alpha * alpha;
+        float denominator = 1.0 + (alpha2 - 1.0) * (nh * nh);
+        float distribution = (alpha2 * 0.31830987334251404) / (denominator * denominator);
+        float fresnel = 0.04 + 0.96 * pow(1.0 - vh, 5.0);
+        vec3 screen_parameters = intBitsToFloat(BLOCK.uf_remappedPS[0].xyz);
+        vec2 delta_on_ray = eye_ray.xy - screen_parameters.xy;
+        float screen_fade = clamp(1.0 - screen_parameters.z * dot(delta_on_ray, delta_on_ray), 0.0, 1.0);
+        float radial = clamp(max(dot(receiver_delta, receiver_delta), 0.001) *
+                             gate_parameters.y, 0.0, 1.0);
+        float fade = 1.0 - radial * radial;
+        fade *= fade;
+        float vertical = fade + clamp(receiver_delta.z * inv_distance, 0.0, 1.0) * (1.0 - fade);
+        float lobe = (redistributed * redistributed) * (ratio * ratio) * nl *
+                     0.25 * (visibility_v * visibility_l) * distribution * fresnel *
+                     screen_fade * vertical * gate;
+        vec3 secondary = intBitsToFloat(BLOCK.uf_remappedPS[5].rgb) * lobe;
+        R1i.xyz = floatBitsToInt(min(secondary, vec3(32.0)));
+    }
+""".replace("BLOCK", block)
+    anchor = "    passPixelColor1 = "
+    assert source.count(anchor) == 1
+    return source.replace(anchor, equivalent + anchor)
 
 
 def reconstruct_raycheck_aabb(source, position):

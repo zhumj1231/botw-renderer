@@ -14,10 +14,22 @@ at the start of each research batch. Use `$multi-model-workers` where
 available and record the workers that actually ran and what was accepted.
 
 Start with [the seven-item progress and remaining work table](docs/research/README.md#seven-item-progress-and-remaining-work).
-The current reduced local-light checkpoint for item 6 is
-[the E12706 two-layer readback and HDR replay A/B](docs/research/wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188).
-Use it to identify the GX2 program and CPU light records before
-porting the two output expressions.
+The three target pairs are Tarrey day/night, hillside clear/rain and snow
+night/day. End-to-end acceptance remains 0/3. The latest snow-night viewer
+readback confirms the wind-based ad hoc fog fix and isolates a separate
+height-fog input gap. Use the
+[snow-night fog controls](docs/research/wiiu-fixed-camera-baselines.md#snow-night-global-fog-and-height-fog-controls)
+to trace that input alongside the remaining local mist and foreground
+grass differences.
+
+Item 6 has a two-attachment Vulkan viewer test and a guarded
+[reconstruction of both RGB lobes](docs/research/wiiu-fixed-camera-baselines.md#reconstructed-primary-and-secondary-local-light-outputs)
+in native E12706. The next integration is a local recorded-input
+fixture using the viewer's scene depth and normal, followed by the
+native light record writer and volume raster coverage. Item 1's
+matrix-upload consumers are traced. Use the six-view
+[projection comparison](docs/research/wiiu-deferred-shading.md#cascade-projections-in-the-two-original-frames)
+when validating an independent builder.
 
 ## Start on a second machine
 
