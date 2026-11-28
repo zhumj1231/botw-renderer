@@ -14,6 +14,7 @@
 //! - `envobj/master_field.baglenv`: the main light `dir_main`, the
 //!   hemisphere light `hemi_inner`, the fogs `fog_scatter`, `fog_world`,
 //!   `fog_inner` and the projectors ([`EnvObjects`]);
+//! - `envobj/pl_*.baglenv`: authored model-local light parameters.
 //! - `postfx/master_field.baglccr`: colour correction ([`ColorCorrection`]);
 //! - `postfx/master_field.baglblm`: bloom ([`Bloom`]);
 //! - `postfx/master_field.bksky`: the sky's scattering and its fogs ([`SkyScatter`]);
@@ -57,6 +58,9 @@ pub const PROJECTION_TEXTURE: &str = "prjshd";
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct EnvSet {
     pub objects: EnvObjects,
+    /// Authored locational light documents, keyed by their SARC entry names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locational_lights: Vec<LocationalLightDocument>,
     pub color: ColorCorrection,
     pub bloom: Bloom,
     pub sky: SkyScatter,
@@ -71,12 +75,39 @@ pub struct EnvSet {
     pub read: Vec<&'static str>,
 }
 
+/// Authored model light rigs from one environment document.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct LocationalLightDocument {
+    /// Full document name in the environment SARC.
+    pub source: String,
+    pub rigs: Vec<LocationalLightRig>,
+}
+
+/// Authored light parameters before model matching or runtime activation.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct LocationalLightRig {
+    pub enable: bool,
+    pub name: String,
+    pub group: String,
+    pub model_name: String,
+    pub bone_prefix: String,
+    pub material_prefix: String,
+    pub light_type: i32,
+    pub color: [f32; 4],
+    pub intensity: f32,
+    pub inner_radius: f32,
+    pub enable_effect_moth: bool,
+    pub flickering_intensity_rate: f32,
+    pub flickering_speed: f32,
+}
+
 impl EnvSet {
     /// Hand-picked values in the same shape, for when there is no dump.
     // SI-FMT-06: no-dump EnvSet fallback values are hand-picked.
     pub fn fallback() -> Self {
         Self {
             objects: EnvObjects::fallback(),
+            locational_lights: Vec::new(),
             color: ColorCorrection::fallback(),
             bloom: Bloom::fallback(),
             sky: SkyScatter::fallback(),
@@ -671,5 +702,20 @@ impl Shadows {
                 mix_rate: 0.8,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EnvSet;
+
+    #[test]
+    fn reads_legacy_environment_without_locational_lights() {
+        let fallback = EnvSet::fallback();
+        let ron = ron::to_string(&fallback).unwrap();
+        assert!(!ron.contains("locational_lights"));
+        let decoded: EnvSet = ron::from_str(&ron).unwrap();
+        assert!(decoded.locational_lights.is_empty());
+        assert_eq!(decoded, fallback);
     }
 }

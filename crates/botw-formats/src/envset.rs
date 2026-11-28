@@ -10,6 +10,7 @@
 //! - `envobj/master_field.baglenv`: the main light `dir_main`, the
 //!   hemisphere light `hemi_inner`, the fogs `fog_scatter`, `fog_world`,
 //!   `fog_inner` and the projectors ([`EnvObjects`]);
+//! - `envobj/pl_*.baglenv`: authored model-local light parameters.
 //! - `postfx/master_field.baglccr`: colour correction ([`ColorCorrection`]);
 //! - `postfx/master_field.baglblm`: bloom ([`Bloom`]);
 //! - `postfx/master_field.bksky`: the sky's scattering and its fogs ([`SkyScatter`]);
@@ -59,6 +60,9 @@ pub const PROJECTION_TEXTURE: &str = "prjshd";
 #[derive(serde::Serialize, Clone, Debug, PartialEq)]
 pub struct EnvSet {
     pub objects: EnvObjects,
+    /// Authored locational light documents, keyed by their SARC entry names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub locational_lights: Vec<LocationalLightDocument>,
     pub color: ColorCorrection,
     pub bloom: Bloom,
     pub sky: SkyScatter,
@@ -73,12 +77,63 @@ pub struct EnvSet {
     pub read: Vec<&'static str>,
 }
 
+/// Authored model light rigs from one environment document.
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct LocationalLightDocument {
+    /// Full document name in the environment SARC.
+    pub source: String,
+    pub rigs: Vec<LocationalLightRig>,
+}
+
+/// Authored light parameters before model matching or runtime activation.
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct LocationalLightRig {
+    pub enable: bool,
+    pub name: String,
+    pub group: String,
+    pub model_name: String,
+    pub bone_prefix: String,
+    pub material_prefix: String,
+    pub light_type: i32,
+    pub color: [f32; 4],
+    pub intensity: f32,
+    pub inner_radius: f32,
+    pub enable_effect_moth: bool,
+    pub flickering_intensity_rate: f32,
+    pub flickering_speed: f32,
+}
+
+impl LocationalLightRig {
+    fn from_object(object: &ParameterObject) -> Self {
+        let string = |name| text(object, name).unwrap_or_default().to_owned();
+        Self {
+            enable: flag(object, "enable", false),
+            name: string("name"),
+            group: string("group"),
+            model_name: string("ModelName"),
+            bone_prefix: string("BonePrefix"),
+            material_prefix: string("MaterialPrefix"),
+            light_type: object
+                .get("LightType")
+                .and_then(|parameter| parameter.as_int::<i32>().ok())
+                .unwrap_or_default(),
+            color: rgba(object, "Color", [0.0; 4]),
+            intensity: float(object, "Intensity", 0.0),
+            inner_radius: float(object, "InnerRadius", 0.0),
+            enable_effect_moth: flag(object, "EnableEffectMoth", false),
+            flickering_intensity_rate: float(object, "FlickeringIntensityRate", 0.0),
+            flickering_speed: float(object, "FlickeringSpeed", 0.0),
+        }
+    }
+}
+
 impl EnvSet {
     /// Hand-picked values in the same shape, for when there is no dump.
     // SI-FMT-06: no-dump EnvSet fallback values are hand-picked.
     pub fn fallback() -> Self {
         Self {
             objects: EnvObjects::fallback(),
+            locational_lights: Vec::new(),
             color: ColorCorrection::fallback(),
             bloom: Bloom::fallback(),
             sky: SkyScatter::fallback(),
@@ -137,6 +192,32 @@ impl EnvSet {
         }
         set.cloud_shadow_texture =
             index.and_then(|io| TextureRef::find(&io.param_root, FIELD_SET, PROJECTION_TEXTURE));
+        for file in sarc.files() {
+            let Some(source) = file.name() else {
+                continue;
+            };
+            let Some(name) = source.strip_prefix("envobj/pl_") else {
+                continue;
+            };
+            if name.contains('/') || !name.ends_with(".baglenv") {
+                continue;
+            }
+            let data = crate::yaz0::decompress_if(file.data())?;
+            let io = ParameterIO::from_binary(&data[..])
+                .map_err(|_| FormatError::Invalid("env.sgenvb: light rig document is not AAMP"))?;
+            let Some(list) = io.param_root.lists.get("LocationalLightRig") else {
+                continue;
+            };
+            set.locational_lights.push(LocationalLightDocument {
+                source: source.to_owned(),
+                rigs: list
+                    .objects
+                    .iter()
+                    .map(|(_, object)| LocationalLightRig::from_object(object))
+                    .collect(),
+            });
+        }
+        set.locational_lights.sort_by(|a, b| a.source.cmp(&b.source));
         Ok(set)
     }
 
@@ -1472,9 +1553,62 @@ mod tests {
     }
 
     #[test]
+    fn reads_authored_locational_light_documents() {
+        let mut list = ParameterList::default();
+        list.objects.insert(
+            "FixtureRig",
+            ParameterObject::new()
+                .with_parameter("enable", Parameter::Bool(true))
+                .with_parameter("name", string("fixture_light"))
+                .with_parameter("group", string("fixture_group"))
+                .with_parameter("ModelName", string("FixtureModel"))
+                .with_parameter("BonePrefix", string("IC_Po_Fixture"))
+                .with_parameter("MaterialPrefix", string("FixtureMaterial"))
+                .with_parameter("LightType", Parameter::I32(-2))
+                .with_parameter("Color", color(0.1, 0.8, 0.4, 1.0))
+                .with_parameter("Intensity", Parameter::F32(4.0))
+                .with_parameter("InnerRadius", Parameter::F32(0.005))
+                .with_parameter("EnableEffectMoth", Parameter::Bool(true))
+                .with_parameter("FlickeringIntensityRate", Parameter::F32(0.12))
+                .with_parameter("FlickeringSpeed", Parameter::F32(0.75)),
+        );
+        let mut root = ParameterList::default();
+        root.lists.insert("LocationalLightRig", list);
+        let mut archive = roead::sarc::SarcWriter::new(roead::Endian::Big);
+        archive.add_file("envobj/pl_fixture.baglenv", document("aglenv", root));
+        archive.add_file(
+            "envobj/pl_no_lights.baglenv",
+            document("aglenv", ParameterList::default()),
+        );
+        let set = EnvSet::parse(&archive.to_binary()).unwrap();
+        assert_eq!(
+            set.locational_lights,
+            vec![LocationalLightDocument {
+                source: "envobj/pl_fixture.baglenv".into(),
+                rigs: vec![LocationalLightRig {
+                    enable: true,
+                    name: "fixture_light".into(),
+                    group: "fixture_group".into(),
+                    model_name: "FixtureModel".into(),
+                    bone_prefix: "IC_Po_Fixture".into(),
+                    material_prefix: "FixtureMaterial".into(),
+                    light_type: -2,
+                    color: [0.1, 0.8, 0.4, 1.0],
+                    intensity: 4.0,
+                    inner_radius: 0.005,
+                    enable_effect_moth: true,
+                    flickering_intensity_rate: 0.12,
+                    flickering_speed: 0.75,
+                }],
+            }]
+        );
+    }
+
+    #[test]
     fn reads_lights_and_fogs() {
         let set = EnvSet::parse(&synthetic_set()).unwrap();
         assert_eq!(set.read.len(), 8);
+        assert!(set.locational_lights.is_empty());
         let o = &set.objects;
         assert_eq!(o.main_light.diffuse, [1.0, 0.9, 0.7]);
         assert_eq!(
