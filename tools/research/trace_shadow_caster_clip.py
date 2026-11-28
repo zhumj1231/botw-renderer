@@ -40,11 +40,13 @@ def inspect(replay, draws, point):
             if w <= 0:
                 behind += 1
                 continue
-            pixel = (viewport.x + (x / w + 1) * viewport.width / 2,
-                     viewport.y + (y / w + 1) * viewport.height / 2, z / w)
+            nx, ny, nz = x / w, y / w, z / w
+            pixel = (viewport.x + (nx + 1) * viewport.width / 2,
+                     viewport.y + (ny + 1) * viewport.height / 2, nz)
             bounds.append(pixel)
-            for axis, limit in enumerate((texture.width, texture.height, 1)):
-                outside[axis] += not -1e-4 <= pixel[axis] <= limit + 1e-4
+            outside[0] += abs(nx) > 1 + 1e-4
+            outside[1] += abs(ny) > 1 + 1e-4
+            outside[2] += not -1e-4 <= nz <= 1 + 1e-4
 
         sub = rd.Subresource(target.firstMip, target.firstSlice, 0)
         after = bytes(replay.GetTextureData(target.resource, sub))
@@ -59,6 +61,7 @@ def inspect(replay, draws, point):
         row = {
             "draw": event, "image": str(target.resource), "layer": target.firstSlice,
             "size": [texture.width, texture.height], "indices": mesh.numIndices,
+            "viewport": [viewport.x, viewport.y, viewport.width, viewport.height],
             "unique_vertices": len(indices), "behind_projection": behind,
             "vertex_bounds_px_px_z": [[min(v), max(v)] for v in zip(*bounds)],
             "vertex_outside_xyz": outside, "changed_depth_texels": len(changed),

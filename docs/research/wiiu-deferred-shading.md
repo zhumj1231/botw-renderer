@@ -902,8 +902,9 @@ occluder threshold there. Neighboring taps and the static/dynamic
 merge are the next inputs to inspect for this cluster.
 
 PostVS and direct depth readback narrow the caster question. On native
-frame 12902, the four draws below all target layer 0 of the 768×720
-D16 staging image. The pixel-center depth codes are forward depth.
+frame 12902, the four draws below target layer 0 of the 768×720
+D16 staging image with a 720×720 viewport. The pixel-center depth
+codes are forward depth.
 
 | Draw | Unique PostVS vertices | Vertices beyond the z clip interval | Changed depth texels | Code at (330,342), before → after |
 | --- | ---: | ---: | ---: | --- |
