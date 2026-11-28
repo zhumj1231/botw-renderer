@@ -468,6 +468,38 @@ one card per regular 24×24 cell in this coordinate frame. Preserve
 the distinction between the draw's origin and the card generator's
 placement rules.
 
+#### JP v208 CPU cross-card templates
+
+[verify_grass_scatter_rpx.py](../../tools/research/verify_grass_scatter_rpx.py)
+checks the local Wii U JP v208 `U-King.rpx`. The constructor binds
+the CPU vertex writer at `0x0390b8f8` and the index writer at
+`0x0390be94` through a relocated virtual table. The vertex writer
+loads the four UVs observed in the capture. The scatter routine
+uses paired-single operations for packing the XZ center. See the
+[PowerPC instruction table](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/Core/PowerPC/PPCTables.cpp)
+for the paired-single opcodes.
+
+The generator fills two 576-card templates over a 10 m tile.
+One scatters around a single center with sigma 1. The other
+chooses between eight seeded centers with sigma 0.2. Each axis
+uses a Box–Muller sample `sqrt(-2 ln U) sin(2 pi V)`. The
+generator resamples occupied footprints, clamps each scatter
+coordinate to [-2, 2], and packs the center as
+`0.5 + 0.1875 * coordinate`. It rotates the card using the next
+random value, adds the corners at the 0.06 packing scale, and
+truncates the result to bytes. The four packed UVs are (51, 0),
+(140, 0), (51, 255), and (140, 255).
+
+[validate_native_ao_grass.py](../../tools/research/validate_native_ao_grass.py)
+rebuilds both templates and compares them with the shared vertex
+buffer at E4588. All 1,152 cards match in order, across 18,432
+bytes. The reordered copies each contain all 576 matching cards.
+The measured E4621 index range addresses the reordered second
+layout and submits only 64 cards. This verifies template geometry.
+Per-tile template and index-range selection, terrain height and
+density inputs, and the independent renderer's final coverage
+remain to be validated.
+
 #### Live blade and tuft coverage
 
 The `BOTW_GRASS_PREPASS=1` run adds the renderer's current tuft cards
@@ -685,18 +717,25 @@ candidate and last depth writers at each hotspot's representative
 receiver. The first candidates E5575, E5582, E5567, E5617 and E5592 are
 skinned draws. Their projected bounds lie on the visible player and
 equipment, from the head through the boots. E5674, E5660 and E5624
-also land on that player region. Counting those draws, E5643 and
-E5599 in a combined mask gives this result:
+also land on that player region. A second pass through the residual
+finds E5562 on the torso. The union includes E5643 and E5599.
 
 | Player candidate exclusion | Samples | Mean absolute R error (8-bit codes) | Renderer brighter by 192+ codes |
 | --- | ---: | ---: | ---: |
 | None | 37,112 | 23.35 | 3,109 |
 | 10 draws, center texel | 34,369 | 6.51 | 664 |
 | 10 draws, radius 3 | 32,748 | 1.50 | 43 |
+| 11 draws, center texel | 34,054 | 4.30 | 371 |
+| 11 draws, radius 3 | 32,602 | 1.21 | 19 |
 
-This measures the retained subset, and the candidate region can
-include neighboring pixels influenced by other passes. It does
-not establish the whole scene as pixel-equivalent.
+These measurements describe the retained subsets. The candidate
+region can include neighboring pixels influenced by other passes.
+All 19 remaining severe samples fall in the half-resolution tile
+beginning at (448, 288). At (455, 304), the gap is 247 codes and
+the near-map center is (330, 342). Native Pixel History shows
+E5951 and then E6288 at that center, neither passing the projected
+occluder threshold there. Neighboring taps and the static/dynamic
+merge are the next inputs to inspect for this cluster.
 
 Run [validate_shadow_caster_contribution.py](../../tools/research/validate_shadow_caster_contribution.py)
 in RenderDoc Python with `BOTW_FOG_OUT` and `BOTW_DAY_NIGHT_DIR`
@@ -705,7 +744,7 @@ The comparison directory supplies `shadow-fixture-12902.json`
 and `shadow-hotspots-native-projection.json`. Set `BOTW_CASTER_EVENT`
 to 5599 or 5643.
 For the combined mask set `BOTW_CASTER_EVENT=5599` and
-`BOTW_ADDITIONAL_CASTERS=5575,5582,5567,5617,5592,5674,5660,5624,5643`.
+`BOTW_ADDITIONAL_CASTERS=5575,5582,5567,5617,5592,5674,5660,5624,5643,5562`.
 The residual writer tool uses the same directories and additionally
 needs `BOTW_RESEARCH_TOOLS` pointing to `tools/research`. Set
 `BOTW_SHADOW_RESIDUAL_MASK=group` to trace the combined result.

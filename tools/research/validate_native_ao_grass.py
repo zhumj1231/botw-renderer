@@ -54,6 +54,79 @@ def texture_match(bc3, ktx):
     return {"texels": len(reference), "alpha_exact": exact, "alpha_within_one": within_one}
 
 
+class ScatterRandom:
+    """sead::Random, used by the native grass buffer builder."""
+
+    def __init__(self, seed):
+        self.state = []
+        for i in range(1, 5):
+            seed = (0x6C078965 * (seed ^ (seed >> 30)) + i) & 0xFFFFFFFF
+            self.state.append(seed)
+
+    def next(self):
+        x, y, z, w = self.state
+        t = (x ^ (x << 11)) & 0xFFFFFFFF
+        result = w ^ (w >> 19) ^ t ^ (t >> 8)
+        self.state = [y, z, w, result]
+        return result
+
+    def unit(self):
+        return (self.next() >> 9) / 8388608
+
+    def normal(self):
+        a, b = self.unit() or 0.5, self.unit() or 0.5
+        return math.sqrt(-2 * math.log(a)) * math.sin(2 * math.pi * b)
+
+
+def generated_cross_cards():
+    """Evaluate the DrawCross layout traced in the JP v208 RPX."""
+    random = ScatterRandom(0x61234567)
+    cluster_random = ScatterRandom(0x98765432)
+    for clustered in (False, True):
+        centers = [(0.8 * cluster_random.normal(), 0.8 * cluster_random.normal())
+                   for _ in range(8)] if clustered else [(0.0, 0.0)]
+        sigma = 0.2 if clustered else 1.0
+        occupied = set()
+        packed = []
+        while len(packed) < 576:
+            cluster = (random.next() * len(centers)) >> 32
+            center = [0.5 + 0.1875 * min(2, max(-2, c + sigma * random.normal()))
+                      for c in centers[cluster]]
+            angle = 2 * math.pi * random.unit()
+            axis = (math.cos(angle), math.sin(angle))
+            card = bytearray()
+            for u, v in ((0.2, 0), (0.55, 0), (0.2, 1), (0.55, 1)):
+                card.extend(int(255 * (c + 0.06 * a * (1 - 2 * u)))
+                            for c, a in zip(center, axis))
+                card.extend((int(255 * u), 255 * v))
+            key = (card[0] % 128, card[1] % 128)
+            if key in occupied:
+                continue
+            occupied.add(key)
+            packed.append(bytes(card))
+        yield packed
+
+
+def verify_templates(replay):
+    replay.SetFrameEvent(4588, True)
+    pipeline = replay.GetPipelineState()
+    attr, = (attribute for attribute in pipeline.GetVertexInputs() if attribute.used)
+    buffer = pipeline.GetVBuffers()[attr.vertexBuffer]
+    assert buffer.byteStride == 4 and attr.byteOffset == 0
+    raw = bytes(replay.GetBufferData(buffer.resourceId, buffer.byteOffset, 576 * 16 * 4))
+    exact, reordered = [], []
+    for i, cards in enumerate(generated_cross_cards()):
+        start = i * 576 * 16
+        native = (raw[offset:offset + 16] for offset in range(start, start + 576 * 16, 16))
+        exact.append(sum(a == b for a, b in zip(cards, native)))
+        start += 2 * 576 * 16
+        native_set = {raw[offset:offset + 16] for offset in range(start, start + 576 * 16, 16)}
+        reordered.append(sum(card in native_set for card in cards))
+    assert exact == reordered == [576, 576], (exact, reordered)
+    return {"in_order_matches": exact, "reordered_template_matches": reordered,
+            "bytes_compared_in_order": 576 * 16 * 2}
+
+
 def report(replay, event, baked):
     draw = find_draw(replay.GetRootActions(), event)
     replay.SetFrameEvent(event, True)
@@ -108,6 +181,9 @@ def report(replay, event, baked):
         }
     return {"event": event, "pipeline": str(pipeline.GetGraphicsPipelineObject()),
             "index_count": len(indices), "vertices": len(set(indices)),
+            "base_vertex": draw.baseVertex,
+            "index_range": [first, last],
+            "buffer_vertex_range": [draw.baseVertex + first, draw.baseVertex + last],
             "four_vertex_quads": quads, "tile_scale_xz_origin_xz": tile, "alpha_ref": alpha,
             "first_quad_packed_xz_uv": list(struct.iter_unpack("4B", bytes(packed[:16]))),
             "texture_alpha_comparison": texture_match(native, baked), "card_stats": card_stats}
@@ -125,7 +201,8 @@ with (OUT / "ao-native-grass-input.log").open("w", buffering=1) as log:
         blocker = report(replay, 4621, baked)
         neighbor = report(replay, 4588, baked)
         assert blocker["pipeline"] == neighbor["pipeline"]
-        result = {"blocker_draw": blocker, "neighbor_single_draw": neighbor}
+        result = {"blocker_draw": blocker, "neighbor_single_draw": neighbor,
+                  "cpu_layout": verify_templates(replay)}
         (OUT / "ao-native-grass-input.json").write_text(json.dumps(result, indent=2))
         print(result)
     except Exception:

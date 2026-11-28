@@ -146,9 +146,9 @@ The opt-in `--shadow-fixture` diagnostic already supplies recorded
 matrices to both Vulkan caster and receiver views. In frame 12902
 the near-shadow discrepancy persists after the projection A/B.
 Native caster E5599 projects over the player, omitted in the renderer
-baseline. Considering ten confirmed skinned draws at the player
+baseline. Considering eleven confirmed skinned draws at the player
 location and excluding their three-texel receiver candidates reduces
-near-cascade Expand red mean absolute error from 23.35 to 1.50 codes
+near-cascade Expand red mean absolute error from 23.35 to 1.21 codes
 on the audited subset. Use residual candidates for subsequent caster
 and filter comparisons. The grass depth experiment
 (`BOTW_GRASS_PREPASS=1`) puts deformed blades and alpha-cut tuft
@@ -158,9 +158,11 @@ quads using the same `GrassCrossAlb` alpha with a +0.2 bias and
 a measured 10 m tile transform. A native shader A/B verifies that
 this bias allows E4621 to write 19.443 m at the blocker and affects
 Expand AO. For the live renderer cards, bias and a full cut-out
-bypass both leave the blocker at 20.928 m. Test the four-vertex
-geometry and its placement next. A post-VS audit finds six native
-triangles at the blocker pixel and no viewer card triangle there.
+bypass both leave the blocker at 20.928 m. A post-VS audit finds
+six native triangles at the blocker pixel and no viewer card
+triangle there. Both JP v208 CPU cross-card templates match the
+captured vertex buffer byte for byte. Trace per-tile template and
+index-range selection before replacing the viewer's placement.
 Native captures are 4188 and 12902.
 
 1. **Close the outdoor clear-day baseline.** Use frame 3830 for the

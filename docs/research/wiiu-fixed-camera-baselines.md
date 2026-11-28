@@ -134,6 +134,27 @@ still differ. Treat surface snow, active particles, shadow weather
 ratio and palette transition as separate state checks in this scene.
 Rain wetness has an unchanged mean error of 29.92 codes.
 
+In 142924 the native pre-shading pass binds ad hoc surface fog
+RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse
+range 0.00333333 m⁻¹. The viewer clear control binds RGB
+(0.39575, 0.80664, 0.87988), strength 0.02499 and inverse
+range 0.00333398 m⁻¹. The native env block and the viewer's
+look texture give these values before composition. The viewer
+`fog_strength` consumes palette strength and per-climate moisture.
+
+For a one-variable Vulkan A/B, temporarily replace the alpha
+in `SkyDome::surface_texels` with 0.6 and repeat the clear control
+with the same camera and 09:05 clock. On 81,916 matched field
+samples, fog RGB MAE falls from 0.08489 to 0.00550 in linear
+units and transmission MAE from 25.10 to 1.53 UNORM8 codes.
+Expand R stays at 1.78 codes, pre-shading shadow R stays at
+156.32 codes, and display-input HDR RGB MAE falls from
+0.55268 to 0.49959 in linear units. The alpha override is an
+experiment. The production source uses its normal palette and
+moisture inputs. Trace the native writer and the remaining
+pre-shading and HDR differences independently.
+
 Use pattern `renderer-weather-scaled-%d_capture.rdc` to compare
 the weather-scaled runs and `renderer-weather-scaled-%d-clear_capture.rdc`
 with `BOTW_DAY_NIGHT_FRAMES=142924` for the additional clear control.
+The isolated fog experiment uses `renderer-weather-adhoc-%d_capture.rdc`.
