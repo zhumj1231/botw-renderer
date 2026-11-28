@@ -136,10 +136,17 @@ composition and exposes a second layer read by water.
   coverage from 1,103 to 304 pixels. Baked terrain normals at recorded
   heights retain 1,110 shared pixels. Prioritize the runtime B (height)
   source in this snow view.
+- Item 3 existing motion triplets measure the partial face updates
+  and a stable capture center over centimetre-scale motion. Longer
+  displacement recording is needed to check recentering and can wait
+  while work continues on the current captures.
 - Item 4 now quantifies the signed global atmosphere delta by distance
   in both village views. The transmittance and Fog biases reverse
   between day and night. Compare source parameters at fixed depth.
   [Distance bins](wiiu-fixed-camera-baselines.md#village-global-atmosphere-by-distance)
+- Item 5 has wet and dry endpoints at the same camera. Measuring
+  the decay curve also requires intermediate samples and the start
+  of drying. Existing endpoint reads remain usable for validation.
   [Snow DrawCross control](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
 - Item 6 now identifies E12706 as KSys `lightprepass_point` variant 102
   through paired VS/PS bytecode matches. Both lookup sources have a

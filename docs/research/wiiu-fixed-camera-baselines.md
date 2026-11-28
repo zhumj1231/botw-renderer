@@ -1043,6 +1043,19 @@ multiplier is therefore native `cUkingPointLight[3].rgb`.
 This identifies the record field used by the shader.
 Its CPU writer and physical scaling are still open.
 
+PS 219 reconstructs its view-space receiver from the
+interpolated camera ray and linear depth, then subtracts
+`cUkingPointLight[5].xyz` before evaluating distance and
+direction. Apply `cContext_VMtxInv` to that vector to
+obtain the light position in world space. At E12706 it is
+(3950.996, 233.563, −1596.791) m. The shader compares the
+world receiver with `cUkingPointLight[1].xyz` and
+`[2].xyz`, the lower and upper AABB bounds in this path.
+All five sampled draws place the transformed light
+position inside their respective AABBs. This gives the
+position, bounds, and RGB inputs for an independent
+replay of the recovered local-light variant.
+
 The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the
 attachment. Layer 1 can already contain the shaded bottom

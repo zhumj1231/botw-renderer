@@ -79,8 +79,17 @@ def light_uniforms(replay, events, shader):
         assert binding.byteSize >= 13 * 16
         data = bytes(replay.GetBufferData(binding.resource, binding.byteOffset, 13 * 16))
         vectors = list(struct.iter_unpack("<4f", data))
+        position_view = vectors[3][:3]
+        # Native bank 1 entries 7–9 are cContext_VMtxInv's affine rows.
+        position_world = [sum(x * y for x, y in zip(vectors[i], (*position_view, 1.0)))
+                          for i in (4, 6, 7)]
+        lower, upper = vectors[11][:3], vectors[12][:3]
         rows.append({
             "event": event, "remapped_rgb_5": vectors[5][:3],
+            "light_position_view": position_view,
+            "light_position_world": position_world,
+            "aabb_world": [lower, upper],
+            "position_inside_aabb": all(lo <= p <= hi for lo, p, hi in zip(lower, position_world, upper)),
             "all_remapped_words": [list(v) for v in struct.iter_unpack("<4I", data)],
         })
     return rows
