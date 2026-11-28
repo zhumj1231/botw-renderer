@@ -950,6 +950,25 @@ constant fallback on this draw. Their interpretation
 requires connecting the shader's sample coordinates to
 the native shader and CPU light input.
 
+The optional `BOTW_LIGHTPREPASS_SAMPLER_AB=1` test sets the
+selected sample result to 1.0 in the translated pixel shader.
+Set `BOTW_SPIRV_CROSS` to the executable if it is not on PATH.
+The substitution affects uses of the shader resource through
+E12706. Both the unmodified GLSL recompilation and restoration
+of the original shader are required to match both active
+layers exactly before a comparison is reported.
+
+| Overridden sample | Changed layer 0 texels | Changed layer 1 texels |
+| --- | ---: | ---: |
+| PS2 cube | 8,646 | 18,922 |
+| PS3 2D lookup | 106,992 | 0 |
+
+The PS2 sample affects both accumulated outputs in this test.
+The PS3 sample has a layer-0 effect under the tested
+conditions. These deltas include earlier draws that reuse
+the shader resource. The counts are not the footprint of
+the single E12706 draw.
+
 The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the
 attachment. Layer 1 can already contain the shaded bottom

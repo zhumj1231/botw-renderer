@@ -141,3 +141,32 @@ uniform values, sampler bindings or the final rendered result. The user
 controls game launch and shader dumping. Two synthetic tests cover shared
 code, partial/padded/empty data and missing inputs. Initial live matches and
 the cache-replay procedure are recorded in [Cemu sessions](wiiu-cemu-sessions.md).
+
+### Offline matching from FileCache v3
+
+`tools/research/match_cemu_transferable.cjs` can read a local transferable
+shader cache without starting Cemu. Use Node 24 with zstd support, the
+matching Cemu build's `ShaderSerializer.cpp`, and the local archive
+directories produced by the extraction example above.
+
+```sh
+node tools/research/match_cemu_transferable.cjs \
+  "$CEMU_TRANSFERABLE_SHADER_CACHE" "$CEMU_SHADER_SERIALIZER_SOURCE" \
+  "$RESEARCH_OUT/agl-lght-lpp" "$RESEARCH_OUT/agl-lght" \
+  "$RESEARCH_OUT/uking-pass" "$RESEARCH_OUT/agl-technique"
+```
+
+The FileCache table uses little-endian entries. For a v1 separable pixel
+shader, the tool skips the length-prefixed register snapshot, decodes the
+zstd program using the matching Cemu dictionary, and verifies the GX2
+bytes against SHA-256 candidates. The JSON contains metadata and match
+aliases. It does not dump game program bytes.
+
+The tested JP cache contains 1,516 vertex and 942 pixel shader records.
+Across these four archives, 71 cache records match 65 distinct GX2 pixel
+program byte sequences. In `agl_technique_lght_lpp`, the only exact hit in
+this cache is binary 181, `light_pre_pass_dev`, under three cache keys.
+This cache has no proven identity link to capture 4188 E12706. It can
+narrow comparisons but cannot establish the original program for that
+draw. A build-matched translator comparison or an event-linked native
+shader dump remains necessary.

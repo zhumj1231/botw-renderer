@@ -2,7 +2,9 @@
 import json
 import math
 import os
+import re
 import struct
+import subprocess
 import traceback
 from pathlib import Path
 
@@ -107,7 +109,50 @@ def report(replay, out):
     output["small_samplers"] = small_samplers
     if os.environ.get("BOTW_LIGHTPREPASS_AB") == "1":
         output["shader_variant_ab"] = variant_ab(replay, shader, tex.resourceId, layers)
+    if os.environ.get("BOTW_LIGHTPREPASS_SAMPLER_AB") == "1":
+        output["sampler_ab"] = sampler_ab(replay, shader, shader_bytes, tex.resourceId, layers)
     return output
+
+
+def sampler_ab(replay, original, shader_bytes, diffuse, layers):
+    source = subprocess.check_output(
+        [os.environ.get("BOTW_SPIRV_CROSS", "spirv-cross"), "-", "--vulkan-semantics"],
+        input=shader_bytes).decode("utf-8")
+    stock = snapshot(replay, 12706, diffuse, layers)
+    results = {}
+    for name, assignment in (
+        ("unmodified_glsl", None),
+        ("textureUnitPS2", r"R0i\.w = floatBitsToInt\(texture\(textureUnitPS2, [^;]+;"),
+        ("textureUnitPS3", r"R0i\.y = floatBitsToInt\(texture\(textureUnitPS3, [^;]+;"),
+    ):
+        patched = source
+        if assignment is not None:
+            patched, count = re.subn(assignment, lambda m: m[0].split(" = ")[0]
+                                     + " = floatBitsToInt(1.0);", source)
+            assert count == 1, name
+        replacement, errors = replay.BuildTargetShader(
+            "main", rd.ShaderEncoding.GLSL, patched.encode("utf-8"), rd.ShaderCompileFlags(),
+            rd.ShaderStage.Pixel)
+        assert replacement != rd.ResourceId.Null(), errors
+        replay.ReplaceResource(original, replacement)
+        try:
+            overridden = snapshot(replay, 12706, diffuse, layers)
+        finally:
+            replay.RemoveReplacement(original)
+            replay.FreeTargetResource(replacement)
+        restored = snapshot(replay, 12706, diffuse, layers)
+        control = [compare(a, b, 640, 360) for a, b in zip(stock, restored)]
+        validated = all(item["changed_active_texels"] == 0 for item in control)
+        delta = [compare(a, b, 640, 360) for a, b in zip(stock, overridden)]
+        if assignment is None:
+            validated = validated and all(item["changed_active_texels"] == 0 for item in delta)
+        else:
+            validated = validated and results["unmodified_glsl"]["validated"]
+        results[name] = {
+            "validated": validated, "restoration": control,
+            "overridden_minus_stock": delta if validated else None,
+        }
+    return results
 
 
 def variant_ab(replay, original, diffuse, layers):

@@ -125,6 +125,17 @@ The current `LightPrePass` work belongs to item 6. It changes shared field
 composition and exposes a second layer read by water.
 [Current LightPrePass checkpoint](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)
 
+- Item 1 next compares middle/far frustum crop candidates against the
+  measured projective denominator on held-out camera/light conditions.
+  [Cascade projection data](wiiu-deferred-shading.md#cascade-projections-in-the-two-original-frames)
+- Item 2 next compares the live `HeightSampler` summary against the
+  recorded 160×160 input with the same DrawCross parameters.
+  [Snow DrawCross control](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
+- Item 6 now has an offline GX2 cache matcher and a validated A/B for
+  the two E12706 lookup sources. Next establish the event-to-native
+  program identity and trace per-light uniforms.
+  [Cache matching](wiiu-shader-containers.md#offline-matching-from-filecache-v3)
+
 Prioritize shared field lighting in item 6 and the live inputs affecting
 shadows and AO in items 1 and 2. Follow with the visible night-fog, rain,
 and snow differences in items 4 and 5. Schedule the item 3 lifecycle work
