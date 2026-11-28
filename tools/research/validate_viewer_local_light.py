@@ -1,0 +1,120 @@
+"""Verify the independent renderer's opt-in local-light attachment test.
+
+Run with qrenderdoc --python. BOTW_VIEWER_LIGHT_CAPTURE is a local RDC,
+BOTW_VIEWER_LIGHT_EVENTS is before:additive:compose, and
+BOTW_VIEWER_LIGHT_REPORT is the JSON report path.
+"""
+
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+import traceback
+
+import renderdoc as rd
+
+
+def inspect(replay, before_event, additive_event, compose_event):
+    pixel = rd.ShaderStage.Pixel
+    textures = {texture.resourceId: texture for texture in replay.GetTextures()}
+    replay.SetFrameEvent(additive_event, True)
+    pipe = replay.GetPipelineState()
+    shader = pipe.GetShader(pixel)
+    outputs = pipe.GetOutputTargets()[:2]
+    assert all(textures[out.resource].format.Name() == "R16G16B16A16_FLOAT" for out in outputs)
+    assert outputs[0].resource != outputs[1].resource
+    for blend in pipe.GetColorBlends()[:2]:
+        assert blend.enabled
+        assert blend.colorBlend.source == blend.colorBlend.destination == rd.BlendMultiplier.One
+        assert blend.colorBlend.operation == rd.BlendOperation.Add
+
+    def read(target):
+        sub = rd.Subresource(target.firstMip, target.firstSlice, 0)
+        return bytes(replay.GetTextureData(target.resource, sub))
+
+    after = [read(out) for out in outputs]
+    replay.SetFrameEvent(before_event, True)
+    assert replay.GetPipelineState().GetOutputTargets()[2].resource == outputs[0].resource
+    before = read(outputs[0])
+    expected_1 = (0.0, 0.125, 0.25)
+    increment_0 = (0.125, 0.0625, 0.03125)
+    assert len(before) == len(after[0]) == len(after[1]) and len(before) > 0
+    hits, wrong0, wrong1, outside_modified = 0, 0, 0, 0
+    for old, primary, secondary in zip(*[
+        struct.iter_unpack("<4e", data) for data in (before, after[0], after[1])
+    ]):
+        if secondary[:3] == (0.0, 0.0, 0.0):
+            outside_modified += old != primary
+            continue
+        hits += 1
+        wrong1 += secondary[:3] != expected_1
+        expected_0 = tuple(struct.unpack("<e", struct.pack("<e", x + y))[0]
+                           for x, y in zip(old, increment_0))
+        wrong0 += primary[:3] != expected_0
+
+    replay.SetFrameEvent(compose_event, True)
+    pipe = replay.GetPipelineState()
+    hdr = pipe.GetOutputTargets()[0]
+    reads_primary = any(binding.descriptor.resource == outputs[0].resource
+                        for binding in pipe.GetReadOnlyResources(pixel))
+    composed = read(hdr)
+    zero_source = b"""#version 450
+layout(location=0) out vec4 first_layer;
+layout(location=1) out vec4 second_layer;
+void main() { first_layer = vec4(0.0); second_layer = vec4(0.0); }
+"""
+    replacement, messages = replay.BuildTargetShader(
+        "main", rd.ShaderEncoding.GLSL, zero_source, rd.ShaderCompileFlags(), pixel
+    )
+    assert replacement != rd.ResourceId.Null(), messages
+    replay.ReplaceResource(shader, replacement)
+    try:
+        replay.SetFrameEvent(additive_event, True)
+        zero_restores_diffuse = read(outputs[0]) == before
+        zero_clears_secondary = not any(read(outputs[1]))
+        replay.SetFrameEvent(compose_event, True)
+        zero_hdr = read(hdr)
+    finally:
+        replay.RemoveReplacement(shader)
+        replay.FreeTargetResource(replacement)
+    replay.SetFrameEvent(compose_event, True)
+    restore_hdr = read(hdr) == composed
+    hdr_format = textures[hdr.resource].format.Name()
+    pixel_format = {"R16G16B16A16_FLOAT": "<Q", "R11G11B10_FLOAT": "<I"}[hdr_format]
+    pixels = sum(a != b for a, b in zip(struct.iter_unpack(pixel_format, composed),
+                                       struct.iter_unpack(pixel_format, zero_hdr)))
+    return {
+        "events": [before_event, additive_event, compose_event],
+        "primary_and_secondary_pixels_expected_to_change": hits,
+        "primary_rounding_mismatches": wrong0, "secondary_mismatches": wrong1,
+        "outside_draw_mask_modified": outside_modified,
+        "compose_reads_primary": reads_primary, "hdr_changed_by_addition": pixels,
+        "zero_restores_diffuse": zero_restores_diffuse,
+        "zero_clears_secondary": zero_clears_secondary, "stock_hdr_restored": restore_hdr,
+        "passed": (hits > 0 and wrong0 == wrong1 == outside_modified == 0
+                   and reads_primary and pixels > 0 and restore_hdr
+                   and zero_restores_diffuse and zero_clears_secondary),
+    }
+
+
+report = Path(os.environ["BOTW_VIEWER_LIGHT_REPORT"])
+capture = rd.OpenCaptureFile()
+replay = None
+try:
+    assert capture.OpenFile(os.environ["BOTW_VIEWER_LIGHT_CAPTURE"], "", None) == rd.ResultCode.Succeeded
+    result, replay = capture.OpenCapture(rd.ReplayOptions(), None)
+    assert result == rd.ResultCode.Succeeded, result
+    events = list(map(int, os.environ["BOTW_VIEWER_LIGHT_EVENTS"].split(":")))
+    results = inspect(replay, *events)
+    report.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    if not results["passed"]:
+        sys.exit(1)
+except Exception:
+    report.with_suffix(".error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+    sys.exit(1)
+finally:
+    if replay:
+        replay.Shutdown()
+    capture.Shutdown()
+sys.exit(0)
