@@ -111,8 +111,11 @@ now reproduces native cloud placement with `--cloud-shadow-offset` and
 uses the wind-driven fog route. Matched field HDR MAE is 0.14270
 (control 0.55268). Next implement the
 [3 m foreground turf path](docs/research/wiiu-fixed-camera-baselines.md#snow-day-foreground-vegetation),
-using the native 75-draw A/B as its first validation. Record smaller
-discrepancies at their module checkpoints for later parity work.
+using the verified packed input, 29-triangle post-VS dimensions, and
+the native 75-draw depth and albedo A/B as successive checks. Geometry
+validation uses the local capture and does not need a running emulator
+or a mounted game dump. Record smaller discrepancies at their module
+checkpoints for later parity work.
 
 The first matched visual pair is in
 [the Tarrey Town checkpoint](docs/research/wiiu-paired-tarrey-3830.md).

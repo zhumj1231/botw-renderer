@@ -5,7 +5,9 @@ frame 142924 and BOTW_FOG_OUT holds the local readback and optional image.
 """
 
 import json
+import math
 import os
+import statistics
 import struct
 import sys
 import traceback
@@ -21,7 +23,10 @@ SUB = rd.Subresource(0, 0, 0)
 FIRST, LAST, CHECKPOINT = 5107, 5329, 5158
 ROI = (140, 470, 545, 685)
 TRIANGLES_PER_TEMPLATE = 6400
-TRIANGLE_BYTES = 3 * 8
+VERTEX_BYTES = 8
+TRIANGLE_BYTES = 3 * VERTEX_BYTES
+SHARED_BYTES = 6
+SIGNED_CORNERS = ((-127, 0), (127, 0), (0, 127))
 
 
 def actions(items):
@@ -35,14 +40,37 @@ def morton_bin(triangle):
     return (x & 1) | ((z & 1) << 1) | ((x & 2) << 1) | ((z & 2) << 2)
 
 
+def audit_template(triangles):
+    """Check the shared payload and signed corner on every unsorted triangle."""
+    assert len(triangles) == TRIANGLES_PER_TEMPLATE
+    shared_max_lean_sq = 0
+    length_codes = Counter()
+    for triangle in triangles:
+        vertices = [triangle[i:i + VERTEX_BYTES]
+                    for i in range(0, TRIANGLE_BYTES, VERTEX_BYTES)]
+        shared = vertices[0][:SHARED_BYTES]
+        assert all(vertex[:SHARED_BYTES] == shared for vertex in vertices)
+        assert tuple(struct.unpack_from("bb", vertex, SHARED_BYTES)
+                     for vertex in vertices) == SIGNED_CORNERS
+        length_codes[shared[3]] += 1
+        lean_x, lean_z = struct.unpack_from("bb", shared, 4)
+        shared_max_lean_sq = max(shared_max_lean_sq, lean_x ** 2 + lean_z ** 2)
+    return {"triangles": len(triangles), "shared_bytes_per_triangle": SHARED_BYTES,
+            "signed_corners": SIGNED_CORNERS,
+            "byte_3_range": [min(length_codes), max(length_codes)],
+            "byte_3_distinct": len(length_codes),
+            "max_quantized_lean_xz_length": shared_max_lean_sq ** 0.5 / 127}
+
+
 def verify_bins(replay, vertex, rows):
     """Verify the two Morton-sorted regions up to the last submitted triangle."""
     size = TRIANGLES_PER_TEMPLATE * TRIANGLE_BYTES
     last = max(base + first + count for _, base, first, count in rows)
-    raw = bytes(replay.GetBufferData(vertex.resourceId, vertex.byteOffset, last * 8))
-    catalogs = []
+    raw = bytes(replay.GetBufferData(vertex.resourceId, vertex.byteOffset, last * VERTEX_BYTES))
+    catalogs, templates = [], []
     for start in (0, size):
         original = [raw[i:i + TRIANGLE_BYTES] for i in range(start, start + size, TRIANGLE_BYTES)]
+        templates.append(audit_template(original))
         sorted_triangles = sorted(original, key=morton_bin)
         offset = start + 2 * size
         # RenderDoc copies the GPU-referenced extent. The final bucket
@@ -73,7 +101,62 @@ def verify_bins(replay, vertex, rows):
     assert all(lo < hi for lo, hi in intervals.values())
     assert checkpoint is not None
     checkpoint["ratio_interval"] = intervals[checkpoint["tile_xz"]]
-    return checkpoint
+    return checkpoint, templates
+
+
+def inspect_vertex_stage(replay, pipe):
+    reflection = pipe.GetShaderReflection(VS)
+    textures = {texture.resourceId: texture for texture in replay.GetTextures()}
+    inputs = {}
+    for binding in pipe.GetReadOnlyResources(VS):
+        name = reflection.readOnlyResources[binding.access.index].name
+        texture = textures[binding.descriptor.resource]
+        inputs[name] = [texture.width, texture.height, texture.format.Name()]
+    assert {name: values[:2] for name, values in inputs.items()} == {
+        "textureUnitVS0": [256, 256], "textureUnitVS1": [512, 512],
+        "textureUnitVS2": [128, 128], "textureUnitVS3": [320, 64],
+    }
+
+    block, = (b.descriptor for b in pipe.GetConstantBlocks(VS)
+              if reflection.constantBlocks[b.access.index].name == "ufBlock_var")
+    projection = struct.unpack("<16f", bytes(replay.GetBufferData(
+        block.resource, block.byteOffset + 15 * 16, 64)))
+    assert projection[:8] == (projection[0], 0, 0, 0, 0, projection[5], 0, 0)
+    assert projection[12:] == (0, 0, -1, 0)
+    scale_x, scale_y = projection[0], projection[5]
+    assert scale_x > 0 and scale_y > 0
+
+    mesh = replay.GetPostVSData(0, 0, rd.MeshDataStage.VSOut)
+    index_format = {2: "<H", 4: "<I"}[mesh.indexByteStride]
+    index_bytes = replay.GetBufferData(mesh.indexResourceId, mesh.indexByteOffset,
+                                      mesh.numIndices * mesh.indexByteStride)
+    indices = [index for index, in struct.iter_unpack(index_format, index_bytes)]
+    assert len(indices) == 87
+    vertices = replay.GetBufferData(mesh.vertexResourceId, mesh.vertexByteOffset,
+                                    (max(indices) + 1) * mesh.vertexByteStride)
+
+    def view_position(index):
+        x, y, _, w = struct.unpack_from("<4f", vertices, index * mesh.vertexByteStride)
+        # Clip w is -view.z. An image-space Y flip leaves distances unchanged.
+        return x / scale_x, y / scale_y, -w
+
+    def distance(a, b):
+        return math.sqrt(sum((u - v) ** 2 for u, v in zip(a, b)))
+
+    widths, tip_distances = [], []
+    for i in range(0, len(indices), 3):
+        left, right, tip = map(view_position, indices[i:i + 3])
+        middle = [(a + b) * 0.5 for a, b in zip(left, right)]
+        widths.append(distance(left, right))
+        tip_distances.append(distance(middle, tip))
+
+    def bounds(values):
+        assert all(math.isfinite(value) for value in values)
+        return [min(values), statistics.median(values), max(values)]
+
+    return {"textures": inputs, "post_vs_triangles": len(widths),
+            "base_width_m_min_median_max": bounds(widths),
+            "midpoint_to_tip_m_min_median_max": bounds(tip_distances)}
 
 
 def inspect(replay):
@@ -84,7 +167,8 @@ def inspect(replay):
     pipeline, fragment = pipe.GetGraphicsPipelineObject(), pipe.GetShader(PS)
     assert not pipe.GetReadOnlyResources(PS)
     vertex = pipe.GetVBuffers()[0]
-    assert vertex.byteStride == 8
+    assert vertex.byteStride == VERTEX_BYTES
+    checkpoint_vs = inspect_vertex_stage(replay, pipe)
     albedo = pipe.GetOutputTargets()[1].resource
     depth = pipe.GetDepthTarget().resource
 
@@ -113,7 +197,7 @@ def inspect(replay):
         assert values == tuple(range(first, first + a.numIndices))
         rows.append((tile[2:], a.baseVertex, first, a.numIndices))
         triangles += a.numIndices // 3
-    checkpoint = verify_bins(replay, vertex, rows)
+    checkpoint, templates = verify_bins(replay, vertex, rows)
 
     def read(event, resource):
         replay.SetFrameEvent(event, True)
@@ -157,7 +241,8 @@ def inspect(replay):
 
     return {"first_event": FIRST, "last_event": LAST, "draws": len(rows),
             "tiles": len(tiles), "triangles": triangles, "foreground_rect": ROI,
-            "checkpoint_bin": checkpoint,
+            "checkpoint_bin": checkpoint, "packed_vertex_templates": templates,
+            "checkpoint_vertex_stage": checkpoint_vs,
             "depth_pixels_changed": changed(last_depth, no_turf_depth, (0, 0, 1280, 720)),
             "foreground_depth_pixels_changed": changed(last_depth, no_turf_depth, ROI),
             "foreground_albedo_rgb_pixels_changed": changed(last_albedo, no_turf_albedo, ROI, True),

@@ -272,6 +272,28 @@ The float constants used by the packing block at `0x0390b4f0`–
 and quantization against the unsorted template before comparing
 the binned index lists.
 
-The next implementation needs the original template generator,
-the per-tile selection and density writer, and the terrain and wind
-inputs. The independent viewer's turf path remains pending.
+The replay audit checks all 12,800 triangles in the two unsorted
+templates. The first six bytes are shared by all three vertices of a
+triangle. The final two bytes form the signed corner pairs
+`(-127, 0)`, `(127, 0)`, and `(0, 127)`. The translated vertex
+shader reads the first attribute as UNORM8 and the second as SNORM8,
+despite the Vulkan vertex declarations using UINT. It starts the
+world-space root with `tile_xz + tile_size * (2 * packed_xz / 255 - 0.5)`.
+The vertex stage samples four textures at LOD 0, with two lookups
+into the wind texture and one into each other texture.
+
+The same audit reads the 29 E5158 post-VS triangles in remapped
+index order and recovers view-space distances from the captured
+projection. Their base widths have min/median/max
+**0.03344 / 0.03397 / 0.03448 m**. Base-midpoint to tip distances
+are **0.10057 / 0.29096 / 0.44077 m**. Use these measured dimensions
+before comparing depth and albedo. The 24-byte native triangle input
+could be reduced to one six-byte payload with implicit corner IDs in
+an independent renderer. That byte count describes the input
+representation. GPU bandwidth and time would need separate profiling.
+
+The independent viewer's turf path remains pending. An isolated
+prototype can use generated triangle inputs and compare root placement,
+post-VS dimensions and foreground G-buffer coverage in that order.
+The full terrain-summary and wind evaluation, plus per-tile selection
+and density, still need validation.
