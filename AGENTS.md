@@ -33,6 +33,13 @@ and keep the critical path moving while the worker runs.
   stronger reasoning. Use a narrow brief with only the required context
   and an explicit acceptance check. Obtain approval before sharing
   private material with an external provider.
+- Before starting a shareable task locally or assigning it to a native
+  subagent, record the first-choice external provider and its fallback.
+  If Grok fails its login, model, or dispatch check, try Kimi Code via KAP
+  when it fits the brief. If Kimi fails, try Grok when it fits. Keep the
+  main path moving during those checks. An external route is dispatched
+  only when the provider accepts the brief. If both routes are unsuitable
+  or blocked, record the specific reason for each and proceed locally.
 - Include actual dispatches, accepted results, and any measured time or
   quota use in the batch update. If the batch runs solo, state why at
   the start, such as a serial replay dependency, unavailable worker, or
