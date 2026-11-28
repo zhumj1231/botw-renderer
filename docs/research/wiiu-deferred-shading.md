@@ -1637,6 +1637,32 @@ in 100803. The same ordering is visible across frames 97432 and
 filter batch distinct. Selection or exchange of the raw cubemap
 roles across full cycles still needs a longer trace.
 
+### Temporal cubemap publication in the independent renderer
+
+`--temporal-cubemap` enables an experimental GPU publisher after the
+Bevy environment filter and before CubeMean. The pass loads the
+history attachment for each selected face and mip, reads a separate
+filtered source, then blends at a constant 20% source weight.
+Consumers retain a stable cubemap handle. The existing one-face
+geometry capture and Bevy six-face GGX filter supply the source.
+The experimental texture is 256² RGBA16F with nine mips, so its
+dimensions, mip generation and warmup differ from the measured Wii U
+terrain cubemap. History starts at zero and accumulates after the first
+usable filter result.
+
+In a Tarrey Town fixed-camera GPU capture with terrain deferred
+shading, the publisher issues 18 draws for faces 4 and 5. All 36
+unselected subresources remain byte-identical. CubeMean reads the
+published image at E8673. The settled stock output changes no stored
+components in this frame, so the replay replaces the producer shader
+with constant RGBA `(4, 2, 1, 1)`. It changes 524,257 out of 699,048
+checked components. Every checked component agrees with the 20/80
+blend within FP16 tolerance, and removing the replacement restores
+all six faces bitwise. See
+[`validate_temporal_cubemap.py`](../../tools/research/validate_temporal_cubemap.py).
+This validates steady-state publication in one renderer capture.
+Motion, native coarse mips, and cross-scene color still need tests.
+
 ## Pre-shading fog (PS 140, read in Cemu GLSL)
 
 Cemu `59cba7eb9a9c1df6` (programs 140/142/143). Blocks: `uf_blockPS1` - context, `uf_blockPS6` - environment, `uf_blockPS10` - 4 vec4 (scene material or material; not matched). The same constants (2/π, −0.85, 25, 0.001, 0.005, 2.5) are in the PS sheets 108 (`fb2e18ae56397ca7`) and characters 104, so this is the **general fog of the** scene, not just water. Native-check was not done.
