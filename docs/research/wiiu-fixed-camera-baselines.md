@@ -652,3 +652,16 @@ from multiple world tiles. Resolve residency per UV region
 and subresource, and use captures with larger camera displacement
 to observe summary recentering independently from the child/parent
 blend.
+
+Across movement captures 77229, 97432 and 100801, the eye
+moves about 205 m in XZ and the first DrawCross consumer uses
+three different local tile origins. The apparent offset changes
+disappear when converted to world UV. For each axis,
+`phase = frac(offset - origin * scale / span)` is 0.5 within
+0.000009 (under 1.5 mm at 160 m). The B-channel contents differ
+between all three captures. The consumer therefore keeps a fixed
+world-to-summary phase even when the sampled height content changes.
+Frame 97432 has no writer event prior to the consumer in this
+capture. The evidence supports a fixed world-aligned ring
+addressing scheme. The update window extent and scheduling remain
+open.

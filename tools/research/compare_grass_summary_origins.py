@@ -384,7 +384,13 @@ def errors_for_scene(scene, decompress):
                         parent_errors[lod, parent_lod]["parent_" + name].append(
                             height(parent_values, parent_uv, model) - original)
     assert errors, scene["name"]
+    world_phase = [(offset - origin * scale / span) % 1.0
+                   for offset, origin, scale, span in
+                   ((ox, origin_x, sx, scale_x), (oz, origin_z, sz, scale_z))]
     return {"event": event, "summary_transform": mapping,
+            "consumer_tile_xz": tile, "summary_world_uv_phase": world_phase,
+            "summary_height_sha256": hashlib.sha256(surface[4::8] + surface[5::8]).hexdigest(),
+            "camera_eye": eye[:3],
             "patch_metres": PATCH_METRES, "excluded_near_bake_boundaries": boundary,
             "non_shader_read_events": updates, "writers": writers,
             "writer_pixel_probes": probes,
