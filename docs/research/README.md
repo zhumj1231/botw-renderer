@@ -116,13 +116,14 @@ view-dependent modules. Native hardware performance needs separate measurements.
 | 1. Shadows | The projection form and matrix conversion are traced. Six stock Wii U frames support disjoint camera depth intervals. Captured projections drive a viewer control. | Recover native caster margins and the full live warp. Verify coverage and stability during camera motion. | Runtime integration |
 | 2. AO | The field SSAO kernel agrees within one 8-bit code on audited day/night samples using each side's own depth. Reciprocal A/B tests isolate the DrawCross height summary B channel as a leading source of missing foreground depth. | Match the baked height to the native summary lattice. Verify contact edges and Expand.B with live terrain and ground-cover depth. | Input parity |
 | 3. Indirect light | Three stock Wii U frames confirm per-mip history blending. The viewer's opt-in two-face publisher passes an offscreen Vulkan readback and feeds CubeMean. | Resolve native cold initialization, recentering and mip filtering. Compare ambient and reflection color after motion and across scenes. | Lifecycle and color parity |
-| 4. Atmosphere and day/night | The atmosphere LUT, transmission, and display chain are traced. A controlled day/night A/B validates the ad hoc fog amplitude mismatch. The viewer now chases runtime moisture from zero. | Trace the native ad hoc amplitude writer and the projected haze trigger. Validate near and distant fog across the three pairs and through transitions. | Runtime input parity |
+| 4. Atmosphere and day/night | The atmosphere LUT and display chain are traced. The viewer uses the wind-driven moisture path in snow. Native uniforms and a snow-night A/B verify a separate height-fog color, alpha and 20–160 m interval. | Cross-check the height-fog path across all six frames, then verify nearby projected haze and the remaining palette transitions. | Runtime input parity |
 | 5. Weather | The wet/dry endpoints and separate snowfall draw are observed. | Measure a controlled rain-to-dry sequence to validate drying, then match rain and snow emitter timing, density, and coverage. | Transition and emitter parity |
 | 6. Materials and PBR | Terrain MRT layout and authored `MaterialCmb` mips are verified. Both sphere-light lobes match selected native draw E12706 bitwise. The opt-in Vulkan fixture evaluates both from live depth and normal and HDR A/B confirms both terms affect composition. | Trace CPU light records, volume coverage, and the displaced sample in the original HDR consumer. Compare terrain, rock and foliage across the three pairs. Link remains paused. | Active shared-pipeline investigation |
 | 7. Specific effects | Projected haze runs with live particles. Six late HDR draws in a Wii U rain capture match a shared `FieldRain` particle shader. | Identify the ground-impact writer, wind-blown ground haze and airborne vegetation. Check each emitter's trigger and coverage. | Writer identification |
 
 The current `LightPrePass` work belongs to item 6. It changes shared field
-composition and exposes a second layer read by water.
+composition. The original field HDR and water paths both use the second
+layer, through distinct shader variants.
 [Current LightPrePass checkpoint](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)
 
 - Item 1 now has complete projection rows and a corner-coverage check.
@@ -140,24 +141,22 @@ composition and exposes a second layer read by water.
   and a stable capture center over centimetre-scale motion. Longer
   displacement recording is needed to check recentering and can wait
   while work continues on the current captures.
-- Item 4 now quantifies the signed global atmosphere delta by distance
-  in both village views. The transmittance and Fog biases reverse
-  between day and night. Native versus viewer bind readback identifies
-  a corresponding sign reversal in the ad hoc fog amplitude.
-  Swapping the native amplitude drops transmittance MAE from 10.61 to
-  6.50 codes in daylight and from 3.88 to 1.74 at night. Next align the
-  runtime humidity-to-ad-hoc writer.
-  [Distance bins](wiiu-fixed-camera-baselines.md#village-global-atmosphere-by-distance)
+- Item 4 has separate controls for the ad hoc fog and height fog.
+  Matching the snow-night height-fog RGBA and interval reduces Fog RGB
+  MAE from 0.006248 to 0.000841 on the matched terrain cohort, with
+  ad hoc fog held fixed. The remaining scene-scale differences include
+  localized haze and precipitation.
+  [Snow-night fog readbacks](wiiu-fixed-camera-baselines.md#snow-night-global-fog-and-height-fog-controls)
 - Item 5 has wet and dry endpoints at the same camera. Measuring
   the decay curve also requires intermediate samples and the start
   of drying. Existing endpoint reads remain usable for validation.
   [Snow DrawCross control](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
-- Item 6 now identifies E12706 as KSys `lightprepass_point` variant 102
-  through paired VS/PS bytecode matches. Both lookup sources have a
-  validated A/B. An ALU operand trace maps the translated block to
-  `UKingPointLight` and `UKingContext`. Next trace the CPU writer and
-  implement the output equations.
-  [Cache matching](wiiu-shader-containers.md#offline-matching-from-filecache-v3)
+- Item 6 reproduces both output equations for E12706, KSys
+  `lightprepass_point` variant 102. A secondary-only replay A/B changes
+  class-4 HDR in the original. The independent fixture confirms the
+  same dependency with its own geometry and normal inputs. The remaining
+  work is native light records, other draw variants and volume coverage.
+  [Paired LightPrePass readbacks](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)
 
 Prioritize shared field lighting in item 6 and the live inputs affecting
 shadows and AO in items 1 and 2. Follow with the visible night-fog, rain,

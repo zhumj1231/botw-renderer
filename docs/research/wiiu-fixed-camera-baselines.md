@@ -1099,6 +1099,42 @@ palette terms nor ad hoc B change in this replacement.
 The CPU resource naming and environment-slot order need to
 be reconciled with this direct shader parameter evidence.
 
+| Wii U frame | PS vector 31 RGBA | Independent palette evidence |
+| --- | --- | --- |
+| 78333 hillside clear | (0.50908, 1.08954, 0.66330, 0.46044) | Between the first two clear palettes, near a 0.8 blend |
+| 85916 hillside rain | (0.29414, 0.38984, 0.20500, 0.50639) | The adjacent clear palettes do not match this rainy input |
+| 133790 snow night | (0.08329, 0.21816, 0.18806, 0.40510) | Within 0.0057 of the tinted snow palette per channel |
+| 142924 snow day | (0.94409, 1.68929, 1.26894, 0.48989) | Within 0.0013 of the two clear palettes blended by 0.1 and tinted for Hebra |
+
+The daylight weather choice for 142924 also agrees with its
+native depth-shadow scale of 1. Use clear palettes while
+retaining the authored snow surface. Separately, the
+85916 wetness multiplier at remapped 27.w is 0.725.
+
+The paired Vulkan runs ask whether the baked RGBA and range
+improve the full pre-shading output across all six poses. Run
+with `BOTW_EXPERIMENT_HEIGHT_FOG_YFOG=rgba-range` for the candidate
+and with the variable absent for stock. Use the registered
+poses, the same time/weather on both sides, and clear weather
+for 142924. Match the same class-4 depth cohort as above.
+
+| Frame | Matched pixels | Transmission MAE, stock → candidate (UNORM8 codes) | Fog MAE, stock → candidate (linear RGB) | Display-input HDR MAE, stock → candidate (linear RGB) |
+| --- | ---: | ---: | ---: | ---: |
+| 4188 | 56,822 | 10.608 → 9.317 | 0.024511 → 0.029012 | 0.041299 → 0.045394 |
+| 12902 | 57,228 | 3.884 → 2.689 | 0.002372 → 0.001757 | 0.021101 → 0.020625 |
+| 78333 | 46,407 | 2.885 → 2.885 | 0.005027 → 0.005027 | 0.044318 → 0.044318 |
+| 85916 | 54,557 | 0.380 → 0.380 | 0.000589 → 0.000589 | 0.038828 → 0.038828 |
+| 133790 | 82,103 | 8.975 → 0.624 | 0.006248 → 0.000841 | 0.030534 → 0.029555 |
+| 142924 | 81,916 | 2.841 → 1.189 | 0.005807 → 0.003853 | 0.448292 → 0.448912 |
+
+Tarrey day Fog and HDR residuals increase even though the
+measured range improves transmission. Replacing the ad hoc B
+amplitude and exponent on that same candidate lowers Fog MAE
+to 0.018128, versus 0.013520 on stock with the same replacement.
+The default stays on stock while the height-fog contribution
+and residual source are isolated. All three pairs still have
+visible scene differences.
+
 #### LightPrePass two-layer draw in frame 4188
 
 Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`
@@ -1318,7 +1354,16 @@ two-slice array. The class-4 E12911 HDR shader binds that array
 at PS10. The live E12911 variant issues one PS10 lookup with
 array index 1 after displacement computed from the PS6/PS7
 gathers. This is distinct from explicitly summing four
-independently depth-weighted values. With
+independently depth-weighted values. Its depth/normal costs have
+the same opposite-corner difference structure as the viewer's
+four-valid-tap path. In GLSL gather order (BL, BR, TR, TL),
+let `a = cost.w - cost.y`, `b = cost.x - cost.z`, and
+`f = fract(Sem4.xy)`. The resulting UV is
+`Sem0.xy + Sem4.zw * (saturate(f + (a+b, a-b)) - f)`.
+The native PS6/PS7 guides use a +0.0001 offset in the gather UV;
+the viewer also has a separate fallback for missing guide
+texels. Validate the guide quantization and sampling at
+material boundaries before equating the footprints. With
 `BOTW_LIGHTPREPASS_SECONDARY_AB=1`, guarded
 replacement clears only E12706's secondary output. The
 preceding two slices and E12706 primary remain bitwise equal,

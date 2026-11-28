@@ -766,6 +766,22 @@ and `0x03ac0e9c` to `0x030c2fdc`, which loads matrix rows
 at `0x030c30b8–0x030c3168`. These static consumer traces rule
 out the identified callsites as the origin of the warp.
 
+The array constructor at `0x03b0a644` allocates
+`count × 0x574` bytes and calls `0x03b0c878` for each record.
+Its writes to `+0x284…+0x2c0` copy a static matrix from
+`0x10263910`. The live loop at `0x03b0ad78` instead calls
+`0x03b0f8d8` per cascade. It derives its two integer size
+arguments from the shadow fields `+0x2b0` and `+0x2c0`
+divided by `+0x228`. It passes the `+0x208` float for
+the first cascade and `+0x218` for the last, using
+`0x103704b0` as the other argument on each call.
+The routine evaluates up to three valid AABBs and an aggregate.
+It writes all eight pairs in the matrix field with
+`psq_st` in `0x03b0fec0…0x03b0ff40` and calls
+`0x03c6fa90` with the same field as input and destination.
+The pre-write projection calculation and the final matrix
+operation still need to be decoded before testing a live builder.
+
 Pass a candidate report with the same matrix schema as the final
 argument to `compare_cascade_crop.cjs` to compare values instead
 of containment alone. The comparison uses each native split's eight
