@@ -140,7 +140,6 @@ fn half_bits(value: f32) -> u16 {
     }
 }
 
-#[cfg(test)]
 fn half_value(bits: u16) -> f32 {
     let exponent = ((bits >> 10) & 0x1f) as i32;
     let mantissa = (bits & 0x3ff) as f32;
@@ -189,9 +188,24 @@ impl SwellTexture {
     }
 
     /// A texel's value as a float.
-    #[cfg(test)]
-    pub fn value(&self, i: usize, j: usize) -> f32 {
+    fn value(&self, i: usize, j: usize) -> f32 {
         half_value(self.texels[j * SWELL_WIDTH + i])
+    }
+
+    /// The mirrored linear sampler used by the ground-cover vertex shader.
+    pub(super) fn sample_mirrored(&self, uv: Vec2) -> f32 {
+        let position = uv * Vec2::new(SWELL_WIDTH as f32, SWELL_HEIGHT as f32) - 0.5;
+        let floor = position.floor();
+        let [x, z] = floor.as_ivec2().to_array();
+        let f = position - floor;
+        let mirror = |index: i32, size: usize| {
+            let index = index.rem_euclid(2 * size as i32) as usize;
+            index.min(2 * size - 1 - index)
+        };
+        let at = |x, z| self.value(mirror(x, SWELL_WIDTH), mirror(z, SWELL_HEIGHT));
+        at(x, z)
+            .lerp(at(x + 1, z), f.x)
+            .lerp(at(x, z + 1).lerp(at(x + 1, z + 1), f.x), f.y)
     }
 
     /// The row the strength picks, as the game looks it up (`s·63`).

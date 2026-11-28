@@ -15,7 +15,9 @@ use botw_formats::bfres::bc;
 use botw_formats::bfres::model::Material;
 use botw_formats::content::ContentRoots;
 use botw_formats::stats::{self, StatGrid};
-use botw_formats::terrain::textures::{GRASS_MODEL, load_terrain_model_materials, load_textures};
+use botw_formats::terrain::textures::{
+    GRASS_MODEL, load_terrain_model_materials, load_texture_with_mips, load_textures,
+};
 
 /// The grids a grass cell ORs into its 9-bit mask (`FUN_035af354` handles
 /// `grass+0x33f1c…0x33f24`), the original renderer's `hidden::MASKS`.
@@ -46,6 +48,11 @@ pub fn bake(roots: &ContentRoots, out: &Path) -> Result<(), String> {
         .to_ktx2()
         .map_err(|e| e.to_string())?;
     asset_format::write(&out.join(paths::GRASS_TUFT), &bytes).map_err(|e| e.to_string())?;
+    if let Some(cross) = load_texture_with_mips(roots, "FlowerCrossAlb")
+        .map_err(|e| format!("FlowerCrossAlb: {e}"))?
+    {
+        crate::sky::write_texture(&cross, &out.join(paths::GRASS_CROSS))?;
+    }
 
     let materials = load_terrain_model_materials(roots, GRASS_MODEL)
         .map_err(|e| format!("{GRASS_MODEL}: {e}"))?

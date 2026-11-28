@@ -77,6 +77,7 @@ usage: render [options]
   --projection fov,near,far  set vertical FOV (degrees) and clip planes (metres)
   --shadow-cascades <a,b,c>  override the three shadow split distances (metres)
   --shadow-fixture <json>   use measured shadow projection in a fixed-camera screenshot
+  --cross-card-fixture <json>   draw generated ground-cover cards for a fixed-camera test
   --time <HH:MM>   time of day to start at (default 10:00); screenshots
                    hold it still
   --weather <name> keep one weather everywhere: bluesky, cloudy, rain,
@@ -119,6 +120,7 @@ struct Args {
     projection: PerspectiveProjection,
     shadow_cascades: Option<[f32; 3]>,
     shadow_fixture: Option<PathBuf>,
+    cross_card_fixture: Option<PathBuf>,
     /// Time of day to start at, in hours.
     time: Option<f32>,
     /// Weather to keep everywhere (index into `env::WEATHERS`).
@@ -150,6 +152,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         },
         shadow_cascades: None,
         shadow_fixture: None,
+        cross_card_fixture: None,
         time: None,
         weather: None,
         resolution: None,
@@ -185,6 +188,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             }
             "--projection" => args.projection = parse_projection(&value()?)?,
             "--shadow-fixture" => args.shadow_fixture = Some(value()?.into()),
+            "--cross-card-fixture" => args.cross_card_fixture = Some(value()?.into()),
             "--shadow-cascades" => {
                 let text = value()?;
                 let distances: Vec<f32> = text.split(',').map(parse_number).collect::<Result<_, _>>()?;
@@ -339,6 +343,21 @@ fn main() -> AppExit {
     };
     // The marker's own height is not the ground's; look at the ground.
     let sampler = HeightSampler::new(source.clone());
+    let cross_fixture = if let Some(path) = &args.cross_card_fixture {
+        let Some(camera) = args.camera.filter(|_| args.screenshot.is_some()) else {
+            eprintln!("error: --cross-card-fixture needs --camera and --screenshot");
+            return AppExit::error();
+        };
+        match grass::CrossCardFixture::read(path, &args.assets, &sampler, camera) {
+            Ok(fixture) => Some(fixture),
+            Err(error) => {
+                eprintln!("error: cross-card fixture {}: {error}", path.display());
+                return AppExit::error();
+            }
+        }
+    } else {
+        None
+    };
     let [x, _, z] = place.position;
     let ground = sampler.height_at(x, z).unwrap_or(place.position[1]);
     let start = match args.camera {
@@ -477,6 +496,9 @@ fn main() -> AppExit {
         });
     app.add_plugins(plugins);
     if let Some(fixture) = shadow_fixture {
+        fixture.install(&mut app);
+    }
+    if let Some(fixture) = cross_fixture {
         fixture.install(&mut app);
     }
     if let Some(path) = args.screenshot.clone() {

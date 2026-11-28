@@ -15,11 +15,15 @@ mod color_map;
 mod hidden;
 mod interact;
 mod lod;
+mod scatter;
+mod scatter_fixture;
 mod wind;
 
 pub use cards::GrassCards;
 pub use color_map::GrassColorMap;
 pub use interact::{InteractMaps, MowGrass, PressGrass};
+pub use scatter_fixture::CrossCardFixture;
+pub(crate) use scatter_fixture::{CROSS_CARD_SHADER, CrossCardGeometry};
 pub use wind::GrassWind;
 
 use std::collections::HashMap;

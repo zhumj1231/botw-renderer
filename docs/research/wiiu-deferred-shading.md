@@ -493,12 +493,124 @@ truncates the result to bytes. The four packed UVs are (51, 0),
 [validate_native_ao_grass.py](../../tools/research/validate_native_ao_grass.py)
 rebuilds both templates and compares them with the shared vertex
 buffer at E4588. All 1,152 cards match in order, across 18,432
-bytes. The reordered copies each contain all 576 matching cards.
-The measured E4621 index range addresses the reordered second
-layout and submits only 64 cards. This verifies template geometry.
-Per-tile template and index-range selection, terrain height and
-density inputs, and the independent renderer's final coverage
-remain to be validated.
+bytes. Stable sorting by the 4×4 Morton bin of the first packed
+vertex also exactly reproduces both reordered copies. Each axis
+uses `clamp((byte - 64) >> 5, 0, 3)`; the bits interleave X then Z.
+The index writer emits (0, 1, 2, 1, 2, 3) per card.
+
+In the inspected main-field pass, 22 tile transforms share this
+pipeline. E4588 draws one whole clustered template. All 188
+other draws submit contiguous prefixes of nonempty bins, with
+`floor(bin_count * VS[7].z)` cards. The JP RPX multiplies the
+bin size by the draw ratio and truncates at `0x03909668..6c`.
+E4621 submits bin 15 of the clustered template at (3950, −1610).
+It uses the first 64 of 72 cards at a ratio of 0.89488262 and
+addresses shared vertex-buffer entries 8928–9183.
+
+The 10 m density path at `0x039232e0` reads a distance
+halfword at tile record offset `+0x10`. With halfword `q`,
+`d = 1000q/65535` metres and `s = 0.46631 * abs(projection[1][1])`,
+the draw ratio is `clamp((46 - d/s)/35, 0, 1)`.
+The 19 partially drawn tiles in frame 4188 reconstruct integer
+distance codes to within 0.0002 code. E4621 reconstructs 962.
+The same branch reads a selector byte at `+0x15` from the record
+address held at tile `+0x08`, then compares the normalized
+byte to 0.5. The writers of the eligibility data and selector
+are still open, as is the exact world-space origin used for
+distance relative to the baked terrain bounds.
+
+#### Ground-cover material and replay inputs
+
+The JP v208 terrain BFRES maps `TeraFlower/DrawCross__Cross`
+to its `Cross` material in `uking_flower_cross`. This is a
+separate layer from `TeraGrass/Cross1` and `Cross2`. The
+material declares `FlowerCrossAlb`; its entire 256×128 BC3
+base level matches the captured E4621 binding and both
+`GrassCrossAlb` base-level layers (32,768 bytes each). Baking
+`grass/cross-card.ktx2` copies all nine authored BC3 mips from
+`FlowerCrossAlb`, each matching the E4621 capture byte for byte.
+The older `grass/tuft.ktx2` uses the same base level with rebuilt
+lower mips. The ordinary terrain grass-amount channel and the baked grass
+sample both read zero at the ground under the blocker.
+
+The draw samples three vertex textures at LOD 0. The 160×160
+RGBA16 UNORM terrain summary provides the two horizontal
+normal components and height divided by 800 m. Comparing a
+46×46 area with the baked terrain puts the summary's texel
+centers at half-metre offsets on a 1 m lattice. This gives
+7.36 mm mean absolute height difference over the sampled
+area. A 512×512 RGBA8 UNORM map affects color, and a 320×64
+R16_FLOAT swell map bends the normal direction. The first
+two samplers use linear repeat, and the swell uses linear
+mirrored repeat. The fragment atlas uses linear repeat and
+point mip selection.
+
+In the translated vertex program, the card root samples
+terrain height at its own XZ. The height factor takes the
+minimum of two terms. One interpolates tile-center and
+bilinear corner strengths with the Chebyshev distance from
+the normalized tile center, then clamps to [0, 1]. The other
+multiplies the uniform tile draw ratio by a near-distance
+fade. The vertex extends along the normalized terrain
+normal plus two wind swells. The ground sink is
+`1 - sat(10 * normal.y - 7)` metres. The UV height uses the
+same factor, with an additional density and view-angle term.
+The fragment keeps `(atlas_alpha + 0.2) * slope >= 0.5`,
+where `slope = min(1000 * normal.y - 600, 1)`.
+
+#### Independent DrawCross camera-depth A/B
+
+Use `cargo bake --game <local-game-root> --out <assets> --only grass` to
+populate the authored-mip texture. Run
+[validate_native_ao_grass.py](../../tools/research/validate_native_ao_grass.py)
+with the same local capture and baked assets. Set
+`BOTW_CROSS_CARD_FIXTURE` to an output JSON path. This exports
+only the measured tile draw parameters and wind constants.
+Pass that file to the viewer as `--cross-card-fixture <json>`
+alongside the 4188 pose, `--terrain-deferred`, `--freeze-animation`
+and `BOTW_RENDERER_AO_CORNER=0,0`. The viewer builds positions
+and indices from the seeds and samples its baked terrain.
+One Vulkan geometry draw submits the 4,768 generated cards
+and writes depth and RT0/1/3 together. The pass then updates
+the sampled depth texture that feeds Expand.
+
+Replay the control and experiment with
+[validate_cross_card_ao.py](../../tools/research/validate_cross_card_ao.py).
+
+| Readback | Original 4188 | Viewer control | Depth only, rebuilt mips | Depth only, authored mips | Combined depth and MRT, authored mips |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full depth at (492, 442), m | 19.443400 | 20.927554 | 19.442284 | 20.927554 | 20.927554 |
+| Expand class at receiver (239, 222) | 4 | 4 | — | 0 | 4 |
+| Expand B at receiver (239, 222), 8-bit code | 0 | 255 | 0 | 0 | 255 |
+| Expand B at (246, 221), 8-bit code | 255 | 255 | 0 | 0 | 255 |
+| Pixels nearer than 20 m in the 13×13 full-depth patch | 86 | 55 | 101 | 89 | 89 |
+| Full-depth patch MAE, m | 0 | 0.7174 | 0.2790 | 0.1515 | 0.1515 |
+| Half-resolution receiver patch class-zero samples | 0 | 0 | — | 112 | 0 |
+| Half-resolution receiver patch Expand B MAE, 8-bit codes | 0 | 3.178 | — | — | 2.071 |
+
+The rebuilt-mip experiment hits the central blocker within 1.12 mm.
+Using the authored mip chain improves the depth patch but misses
+that exact pixel. In the authored-mip depth-only run, the priority
+change invalidates the terrain material at 112 of 169 half-resolution
+pixels around the receiver. Expand emits blue zero for these
+class-zero pixels. An AO comparison has to verify classification
+alongside the packed AO channel.
+
+The intermediate two-draw implementation submitted MRTs against
+read-only prepass depth. It left 70 class-zero samples despite
+bit-identical post-VS clip positions for all 28,608 indexed vertices.
+In inspected holes, the fragment depth reconstructed during the
+material pass was slightly farther than the stored D32 value.
+Writing depth and classification in one draw removed all 169-sample
+patch holes. E19585 writes D32 and the three material attachments,
+and E19619 reads the updated copy. The depth is nearer at 41,306
+pixels after this draw. All 169 half-resolution receiver patch
+samples are now valid class 4. The exact receiver still differs
+by 255 blue codes, alongside the remaining central depth miss.
+The fixture supplies measured tile parameters and approximates the
+terrain summary, wind and color inputs (SI-GRS-11). Prioritize the
+blocking card's terrain-summary channels and authored-mip selection
+before enabling arbitrary-camera placement.
 
 #### Live blade and tuft coverage
 
@@ -868,7 +980,7 @@ path while a row is open.
 | Topic | Capture | Question the capture can answer | Complete without a new capture? Evidence and blocker |
 | --- | --- | --- | --- |
 | Real-time shadows | Hateno clear daylight | Read the drawn cascade count and depth map dimensions, the first two splits in `gsys_context[58].xy` and the current range from `gsys_environment[53].z + 20`. Cross-check against `[53].w + 40`. Read `gsys_environment[42].rgb` and compare it to the clock-derived weights, then inspect Expand red on the distant slope. | **Complete for the JP v208 Main terrain algorithm and the clear-day capture inputs.** EID 9949 confirms splits of 7.79 and 24.62 m with a 120 m outer range, both fade starts and the baked RGB weights. [Clear-day Expand](#clear-day-terrain-expand-at-eid-9949) The traced main-view state leaves the history-based range guard off, while the scene preset and runtime offsets still determine the splits and fade starts. The field shader's cascade sampling and baked far-shadow blend are traced. Three live cascades are confirmed across the capture matrix: the near projection is orthographic and the two outer projections have a light-space perspective warp. Recorded transforms drive both Vulkan caster and receiver paths under `--shadow-fixture`; the native matrix builder and default integration remain open. Near night E5599 is a player caster and accounts for 942 newly occluded center samples in the matched severe-error set. Control player coverage before judging static casters. [Fixed-camera shadow validation](#fixed-camera-projection-and-caster-check) · [Field shadows](wiiu-field-shading.md#ps-128-shadows-and-ssao--expand) |
-| SSAO | Hateno clear, with a rock or trunk in contact with the ground and nearby open ground | Verify the live depth, noise and final lighting sampler bindings. Compare Expand blue and the reconstructed ambient light at the contact, across the silhouette and on open ground. | **Complete for stock JP v208 MainField SSAO and the scene-profile selection in the audited transitions.** Expand AO is traced from field depth and material selection through reconstruction. EID 9949 confirms 5,241 class-4 cells below neutral blue in the clear-day game frame. On representative fixed-camera comparisons, the AO replay agrees within one code given each capture's own depth. Deformed blades and tuft cards add nearer scene depth at 1,157 pixels, but (492, 442) remains at 20.93 m rather than the original 19.44 m. The native writer E4621 submits four-vertex tuft cards with a +0.2 alpha bias; isolate those two variables in the measured tile. [Grass depth A/B](#deformed-blade-and-tuft-depth-ab) The shipped Main and UI profiles both disable creation of the separate AGL SSAO object. The graphics initialization loads these profiles. The audited indoor, shrine and event paths supply no replacement profile. [SSAO scene configuration](#ssao-scene-configuration) |
+| SSAO | Hateno clear, with a rock or trunk in contact with the ground and nearby open ground | Verify the live depth, noise and final lighting sampler bindings. Compare Expand blue and the reconstructed ambient light at the contact, across the silhouette and on open ground. | **Complete for stock JP v208 MainField SSAO and the scene-profile selection in the audited transitions.** Expand AO is traced from field depth and material selection through reconstruction. EID 9949 confirms 5,241 class-4 cells below neutral blue in the clear-day game frame. On representative fixed-camera comparisons, the AO replay agrees within one code given each capture's own depth. Deformed blades and tuft cards add nearer scene depth at 1,157 pixels, but (492, 442) remains at 20.93 m rather than the original 19.44 m. The native writer E4621 is the separate DrawCross scatter layer. Generated cards with authored mips and simultaneous depth and MRT writes reduce the receiver patch AO error; compare the native summary and alpha mip at the remaining central miss. [DrawCross A/B](#independent-drawcross-camera-depth-ab) The shipped Main and UI profiles both disable creation of the separate AGL SSAO object. The graphics initialization loads these profiles. The audited indoor, shrine and event paths supply no replacement profile. [SSAO scene configuration](#ssao-scene-configuration) |
 | Indirect light | Hateno clear, cloudy, and clear at night, with nearby foliage and an opaque character visible | Read the bound comparison sampler and Expand red for terrain, foliage and the character. Check the first reduction's input and output sizes, then read the final exposure and analyzer texels. | **Complete for the static JP v208 `DeferredMain` Expand red and LightAnalyzer paths.** The clear-day game replay confirms the six reduction sizes, the final analyzer exposure and the 12×1 table read by pre-shading. [Live analyzer readback](wiiu-character-shading.md#clear-day-lightanalyzer-readback-in-frame-3830) The four writer paths, foliage and opaque character comparison filters, character baked blend, reduction and weather and light inputs are traced. The independent renderer has separate foliage and opaque-character receiver offsets and filters, a time-weighted baked blend for characters, and a shared GPU reduction. Offscreen GPU readback verifies foliage and opaque-character red, the far blend, and the reduction. In the stock Wii U sequences, terrain composition reads a 64×64 environment cube that refreshes two of its six faces per frame; a separate geometry capture updates one face per frame in the observed samples. The live geometry camera and the partial update schedule are measured. Long-displacement recentering and filter/mip initialization remain open, as does the outdoor ambient match across views. [Live face updates](#live-face-refresh-across-consecutive-wii-u-frames) [Expand visibility](wiiu-character-shading.md#expand-visibility-for-foliage-and-opaque-characters) |
 | Atmosphere and day/night | The same Hateno clear day and clear night views | Read the pre-shading fog and transmission at near and distant terrain, the main light direction and color, and the sky color before tone mapping. This gives per-view daylight and night reference values for the independent renderer. | **Complete for the JP v208 main view with the shipped atmosphere table.** The stock table load, scattering kernels and per-view palette-driven bake are traced. The independent bake passed the reference check on the decoded table. Frame 3830 supplies a clear-day sky, fog and transmission reference and identifies the HDR-to-10-bit display pass. The fixed-camera day/night pair confirms that the tested display shader and constants stay fixed while the HDR input changes. The independent renderer runs live haze through the reduced target and HDR composition with no frame inputs; visual parity remains open until the native haze activation/concentration writer is traced and validated across weather. [Day/night pair](#fixed-camera-clear-day-and-night-in-tarrey-town) · [Live haze](#live-haze-intensity-and-mask-after-the-daynight-comparison) [Clear-day atmosphere](#clear-day-atmosphere-in-frame-3830) [Sky LUT passes](wiiu-sky-resources.md#wii-u-v208-shipped-table-and-the-precompute-passes) |
 | Weather and seasons | Hateno rain and clear daylight, with exposed terrain or stone visible in both. Hebra with falling snow. | Read `rain_ratio`, the wetness value in the green channel of PreShading(Shadow), and the opaque HDR result at the same Hateno surfaces. In the Hebra frame, identify the precipitation draws and read the ground's actual material, wetness and lighting. | **Complete for stock JP v208 MainField terrain and outdoor weather, as static research.** A matched rain and post-rain pair validates the wetness channel, the dry/wet field programs and their HDR consumer. [Live rain pair](weather.md#live-rain-and-post-rain-comparison) The tile data already contains the snow material mix. Snowfall uses a separate effect path, while the deferred rain inputs decay toward dry. The traced terrain, forecast and palette paths have no independent seasonal selector. Live snow E10370 confirms depth-tested additive HDR flakes, separately from the tile's snow material. Intermediate drying, a wetness-only HDR comparison, snowfall emitter mapping and the independent cold transition remain open. [Live snowfall](eft-shaders.md#live-snowfall-in-frame-123839) [Snow-covered terrain](weather.md#12-snow-covered-mainfield-terrain-in-jp-v208) |

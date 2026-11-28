@@ -57,6 +57,12 @@ attachment formats need a capture or a code and resource trace.
   for recovering names, tracing CPU state and finding matching concepts to
   test. Re-establish control flow and constants in Wii U v208 before using
   them as Wii U evidence. [Project repository](https://github.com/zeldaret/botw)
+- **BotWRecomp native renderer notes** (Wii U recompilation). The
+  shader-archive map lists the separate `uking_grass` and `uking_flower`
+  families and explains why pipeline state must accompany a shader
+  match. Frame 4188 and the JP v208 BFRES independently identify
+  `TeraFlower/DrawCross`; the note supplies no exact scatter rule.
+  [Project notes](https://github.com/IshaanKalra2103/BotWRecomp/blob/main/docs/native-renderer.md)
 - **oead** (format implementation). Use alongside the local parsers to
   cross-check SARC, Yaz0, BYML and supported AAMP versions. Record archive
   layering and decoded field offsets for a claim about a rendering

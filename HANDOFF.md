@@ -160,9 +160,19 @@ this bias allows E4621 to write 19.443 m at the blocker and affects
 Expand AO. For the live renderer cards, bias and a full cut-out
 bypass both leave the blocker at 20.928 m. A post-VS audit finds
 six native triangles at the blocker pixel and no viewer card
-triangle there. Both JP v208 CPU cross-card templates match the
-captured vertex buffer byte for byte. Trace per-tile template and
-index-range selection before replacing the viewer's placement.
+triangle there. The writer is the separate `TeraFlower/DrawCross`
+layer. Both CPU templates and their stable Morton-bin copies
+match byte for byte. All 188 sliced draws match density-scaled
+bin prefixes. With `--cross-card-fixture`, the viewer generates
+4,768 cards from seeds and its own baked terrain. The authored
+BC3 mips reduce the 13×13 depth MAE from 0.717 m to 0.151 m,
+with a remaining central miss. Drawing depth and RT0/1/3 together
+restores class 4 across the 169-sample AO receiver patch. Its
+Expand B MAE is 2.071 codes (control 3.178). The exact receiver
+remains blue 255 (native 0). The fixture still supplies tile
+selection and density. Trace the live writer and compare the per-vertex
+summary normals and alpha at the blocking card.
+[DrawCross depth A/B](docs/research/wiiu-deferred-shading.md#independent-drawcross-camera-depth-ab)
 Native captures are 4188 and 12902.
 
 1. **Close the outdoor clear-day baseline.** Use frame 3830 for the

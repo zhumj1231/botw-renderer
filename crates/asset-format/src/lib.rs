@@ -100,6 +100,7 @@ pub mod paths {
     pub const MODELS: &str = "models";
     pub const GRASS_BLADE: &str = "grass/blade.ktx2";
     pub const GRASS_TUFT: &str = "grass/tuft.ktx2";
+    pub const GRASS_CROSS: &str = "grass/cross-card.ktx2";
     pub const GRASS_MATERIAL: &str = "grass/tera_grass.ron";
     pub const GRASS_HIDDEN: &str = "grass/hidden";
     pub const TREES: &str = "trees";

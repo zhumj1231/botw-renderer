@@ -53,11 +53,7 @@ pub struct TerrainTextures {
 /// Named textures from `Terrain.Tex1`, in the order asked (`None` where the
 /// file has no such texture). The file is read once.
 pub fn load_textures(roots: &ContentRoots, names: &[&str]) -> Result<Vec<Option<TextureImage>>> {
-    let path = roots
-        .find(TERRAIN_TEX1)
-        .ok_or(FormatError::Invalid("Model/Terrain.Tex1.sbfres not found"))?;
-    let bytes = std::fs::read(&path).map_err(|source| FormatError::Io { path, source })?;
-    let bytes = crate::yaz0::decompress_if(&bytes)?;
+    let bytes = terrain_tex1(roots)?;
     let bfres = Bfres::parse(&bytes)?;
     names
         .iter()
@@ -66,6 +62,30 @@ pub fn load_textures(roots: &ContentRoots, names: &[&str]) -> Result<Vec<Option<
             None => Ok(None),
         })
         .collect()
+}
+
+/// Read the named surface with its authored levels from Terrain.Tex2.
+pub fn load_texture_with_mips(roots: &ContentRoots, name: &str) -> Result<Option<TextureImage>> {
+    let base_bytes = terrain_tex1(roots)?;
+    let base = Bfres::parse(&base_bytes)?;
+    let Some(texture) = base.texture(name)? else {
+        return Ok(None);
+    };
+    let mip_bytes = title_bg_file(roots, TERRAIN_TEX2)?;
+    let mips = mip_bytes.as_deref().map(Bfres::parse).transpose()?;
+    let mip_texture = match mips {
+        Some(bfres) => bfres.texture(name)?,
+        None => None,
+    };
+    assemble_texture(&texture, mip_texture.as_ref()).map(Some)
+}
+
+fn terrain_tex1(roots: &ContentRoots) -> Result<Vec<u8>> {
+    let path = roots
+        .find(TERRAIN_TEX1)
+        .ok_or(FormatError::Invalid("Model/Terrain.Tex1.sbfres not found"))?;
+    let bytes = std::fs::read(&path).map_err(|source| FormatError::Io { path, source })?;
+    Ok(crate::yaz0::decompress_if(&bytes)?.into_owned())
 }
 
 impl TerrainTextures {

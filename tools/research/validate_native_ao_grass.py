@@ -2,6 +2,7 @@
 
 Run in RenderDoc Python with BOTW_DAY_NIGHT_DIR and BOTW_FOG_OUT.
 The comparison directory must contain active-flags-assets/grass/tuft.ktx2.
+If cross-card.ktx2 is present alongside it, compare every authored BC3 mip.
 """
 
 import json
@@ -107,6 +108,11 @@ def generated_cross_cards():
         yield packed
 
 
+def morton_bin(card):
+    x, z = (min(3, max(0, (byte - 64) // 32)) for byte in card[:2])
+    return (x & 1) | ((z & 1) << 1) | ((x & 2) << 1) | ((z & 2) << 2)
+
+
 def verify_templates(replay):
     replay.SetFrameEvent(4588, True)
     pipeline = replay.GetPipelineState()
@@ -114,17 +120,100 @@ def verify_templates(replay):
     buffer = pipeline.GetVBuffers()[attr.vertexBuffer]
     assert buffer.byteStride == 4 and attr.byteOffset == 0
     raw = bytes(replay.GetBufferData(buffer.resourceId, buffer.byteOffset, 576 * 16 * 4))
-    exact, reordered = [], []
+    exact, reordered, bin_counts = [], [], []
     for i, cards in enumerate(generated_cross_cards()):
         start = i * 576 * 16
         native = (raw[offset:offset + 16] for offset in range(start, start + 576 * 16, 16))
         exact.append(sum(a == b for a, b in zip(cards, native)))
         start += 2 * 576 * 16
-        native_set = {raw[offset:offset + 16] for offset in range(start, start + 576 * 16, 16)}
-        reordered.append(sum(card in native_set for card in cards))
+        native = (raw[offset:offset + 16] for offset in range(start, start + 576 * 16, 16))
+        ordered = sorted(cards, key=morton_bin)
+        reordered.append(sum(a == b for a, b in zip(ordered, native)))
+        counts = Counter(map(morton_bin, ordered))
+        bin_counts.append([counts[i] for i in range(16)])
     assert exact == reordered == [576, 576], (exact, reordered)
     return {"in_order_matches": exact, "reordered_template_matches": reordered,
-            "bytes_compared_in_order": 576 * 16 * 2}
+            "morton_bin_counts": bin_counts, "bytes_compared_in_order": 576 * 16 * 2}
+
+
+def draws_in_range(actions, first, last):
+    for action in actions:
+        if first <= action.eventId <= last and action.numIndices:
+            yield action
+        yield from draws_in_range(action.children, first, last)
+
+
+def verify_index_prefixes(replay, bin_counts):
+    """Check the sorted and full-template paths in the blocker pass of 4188."""
+    replay.SetFrameEvent(4621, True)
+    key = replay.GetPipelineState().GetGraphicsPipelineObject()
+    matched, full, tiles = 0, 0, {}
+    wind, near_fade, distance_codes = None, None, {}
+    for draw in draws_in_range(replay.GetRootActions(), 4241, 6048):
+        replay.SetFrameEvent(draw.eventId, False)
+        if replay.GetPipelineState().GetGraphicsPipelineObject() != key:
+            continue
+        replay.SetFrameEvent(draw.eventId, True)
+        pipeline = replay.GetPipelineState()
+        vertex_uniform = pipeline.GetConstantBlocks(rd.ShaderStage.Vertex)[0].descriptor
+        block = bytes(replay.GetBufferData(vertex_uniform.resource, vertex_uniform.byteOffset, 25 * 16))
+        u = list(struct.iter_unpack("<4f", block))
+        tile, density = u[1], u[7][2]
+        current_wind = {"power": u[0][0], "phase": u[0][3],
+                        "directions": [u[0][1:3], u[3][1:3]],
+                        "weighted_directions": [u[17][:2], u[17][2:4]]}
+        if wind is None:
+            wind, near_fade = current_wind, u[9][3:1:-1]
+        assert wind == current_wind and near_fade == u[9][3:1:-1]
+        index = pipeline.GetIBuffer()
+        raw = replay.GetBufferData(index.resourceId, index.byteOffset + draw.indexOffset * 2,
+                                   draw.numIndices * 2)
+        indices = tuple(value for value, in struct.iter_unpack("<H", bytes(raw)))
+        assert len(indices) % 6 == 0 and indices[0] % 4 == 0, draw.eventId
+        first = (draw.baseVertex + indices[0]) // 4
+        kind, start = divmod(first, 576)
+        cards = len(indices) // 6
+        assert indices == tuple(indices[0] + 4 * i + j for i in range(cards)
+                                for j in (0, 1, 2, 1, 2, 3)), draw.eventId
+        state = tiles.setdefault(tile, {"origin": tile[2:4], "clustered": bool(kind & 1),
+                                        "bin_mask": None if kind < 2 else 0, "density": density,
+                                        "size": u[7][:2], "corner_heights": u[4],
+                                        "center_height": u[7][3],
+                                        "top_colors": [u[i][:3] for i in (8, 10, 11, 13)],
+                                        "bottom_colors": [u[i][:3] for i in (12, 14, 15, 16)]})
+        assert state["clustered"] == bool(kind & 1) and state["density"] == density
+        assert tile[:2] == (10.0, 10.0)
+        if 0.0 < density < 1.0:
+            # RPX distance is quantized before the FOV-scaled density ramp.
+            scale = 0.46631 * abs(u[22][1])
+            distance_code = (46.0 - 35.0 * density) * scale * 65535.0 / 1000.0
+            integer = round(distance_code)
+            assert abs(distance_code - integer) < 0.001, (draw.eventId, distance_code)
+            distance_codes[tile] = integer
+        if kind < 2:
+            assert start == 0 and cards == 576 and density == 1.0, draw.eventId
+            full += 1
+            continue
+        bin_start = 0
+        for bucket, count in enumerate(bin_counts[kind - 2]):
+            if count and bin_start == start:
+                assert cards == int(count * density), (draw.eventId, cards, count, density)
+                assert state["bin_mask"] & (1 << bucket) == 0
+                state["bin_mask"] |= 1 << bucket
+                break
+            bin_start += count
+        else:
+            raise AssertionError((draw.eventId, start, bin_start))
+        matched += 1
+    assert (full, matched, len(tiles), len(distance_codes)) == (1, 188, 22, 19)
+    fixture = os.environ.get("BOTW_CROSS_CARD_FIXTURE")
+    if fixture:
+        Path(fixture).write_text(json.dumps(
+            {"wind": wind, "near_fade": near_fade, "tiles": list(tiles.values())}, indent=2))
+    return {"full_template_draws": full, "density_scaled_bin_draws": matched, "tiles": len(tiles),
+            "partial_density_distance_codes": [
+                {"origin": tile[2:4], "distance_code": value}
+                for tile, value in distance_codes.items()]}
 
 
 def report(replay, event, baked):
@@ -189,6 +278,23 @@ def report(replay, event, baked):
             "texture_alpha_comparison": texture_match(native, baked), "card_stats": card_stats}
 
 
+def verify_authored_atlas(replay, baked):
+    replay.SetFrameEvent(4621, True)
+    surface, = replay.GetPipelineState().GetReadOnlyResources(rd.ShaderStage.Pixel)
+    resource = surface.descriptor.resource
+    texture = next(t for t in replay.GetTextures() if t.resourceId == resource)
+    width, height = struct.unpack_from("<II", baked, 20)
+    count, compression = struct.unpack_from("<II", baked, 40)
+    assert (width, height, count, compression) == (256, 128, texture.mips, 0)
+    sizes = []
+    for level in range(count):
+        offset, length, _ = struct.unpack_from("<QQQ", baked, 80 + 24 * level)
+        native = bytes(replay.GetTextureData(resource, rd.Subresource(level, 0, 0)))
+        assert native == baked[offset:offset + length], (level, len(native), length)
+        sizes.append(length)
+    return {"identical_mips": count, "bytes_per_mip": sizes}
+
+
 with (OUT / "ao-native-grass-input.log").open("w", buffering=1) as log:
     sys.stdout = sys.stderr = log
     capture = rd.OpenCaptureFile()
@@ -201,8 +307,12 @@ with (OUT / "ao-native-grass-input.log").open("w", buffering=1) as log:
         blocker = report(replay, 4621, baked)
         neighbor = report(replay, 4588, baked)
         assert blocker["pipeline"] == neighbor["pipeline"]
-        result = {"blocker_draw": blocker, "neighbor_single_draw": neighbor,
-                  "cpu_layout": verify_templates(replay)}
+        layout = verify_templates(replay)
+        result = {"blocker_draw": blocker, "neighbor_single_draw": neighbor, "cpu_layout": layout,
+                  "index_prefixes": verify_index_prefixes(replay, layout["morton_bin_counts"])}
+        atlas = OUT / "active-flags-assets/grass/cross-card.ktx2"
+        if atlas.exists():
+            result["authored_atlas"] = verify_authored_atlas(replay, atlas.read_bytes())
         (OUT / "ao-native-grass-input.json").write_text(json.dumps(result, indent=2))
         print(result)
     except Exception:

@@ -52,6 +52,13 @@ def audit(sections):
     # Paired-single center scale, followed by addition of (0.5, 0.5).
     assert at(">I", 0x0390BBEC)[0] == 0x11200298
     assert at(">I", 0x0390BC2C)[0] == 0x10E9402A
+    # Draw count is truncated after multiplying by the tile ratio.
+    assert at(">2I", 0x03909668) == (0xEC0B07F2, 0xFD00001E)
+    # The 10 m tile path reads the distance halfword and template-selector byte.
+    assert at(">I", 0x03923394)[0] == 0xA1450010
+    assert at(">I", 0x03923444)[0] == 0x896B0015
+    assert at(">f", 0x103394A4)[0] == 65535.0
+    assert at(">4f", 0x1047D044) == (1.5, 12.0, 46.0, 35.0)
 
     functions = {}
     for header, data in sections:
@@ -71,6 +78,7 @@ def audit(sections):
             "gaussian_scale_and_angle": gaussian,
             "center_packing_scale": center_scale,
             "card_packing_half_width": half_width,
+            "distance_ramp": {"far_at_reference_fov_m": 46.0, "span_m": 35.0},
             "predicted_width_m_at_10m_tile": 10 * 4 * half_width * (u[1] - u[0]),
             "virtual_methods": {hex(slot): hex(target) for slot, target in functions.items()}}
 

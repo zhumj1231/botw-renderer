@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
+use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::ecs::system::SystemParam;
 use bevy::mesh::{MeshVertexBufferLayoutRef, VertexBufferLayout};
 use bevy::pbr::{MaterialBindGroupAllocators, PreparedMaterial, RenderMaterialInstances};
@@ -23,6 +24,7 @@ use bevy::render::view::{
 };
 use bevy::shader::ShaderDefVal;
 
+use crate::grass::{CROSS_CARD_SHADER, CrossCardGeometry};
 use crate::terrain::TerrainTile;
 use crate::terrain_material;
 
@@ -31,7 +33,13 @@ use super::{
 };
 
 #[derive(Resource, Default)]
-pub(super) struct TerrainMeshes(HashMap<MainEntity, (AssetId<Mesh>, Vec3)>);
+pub(super) struct TerrainMeshes(HashMap<MainEntity, (AssetId<Mesh>, Vec3, FieldKind)>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum FieldKind {
+    Terrain,
+    CrossCard,
+}
 
 impl TerrainMeshes {
     pub(super) fn contains(&self, entity: MainEntity) -> bool {
@@ -40,15 +48,24 @@ impl TerrainMeshes {
 }
 
 pub(super) fn extract_meshes(
-    tiles: Extract<Query<(Entity, &Mesh3d, &GlobalTransform), With<TerrainTile>>>,
+    tiles: Extract<
+        Query<
+            (Entity, &Mesh3d, &GlobalTransform, Has<CrossCardGeometry>),
+            Or<(With<TerrainTile>, With<CrossCardGeometry>)>,
+        >,
+    >,
     mut meshes: ResMut<TerrainMeshes>,
 ) {
     meshes.0.clear();
     meshes
         .0
-        .extend(tiles.iter().map(|(entity, mesh, transform)| {
-            // Terrain quadrants only translate their baked positions.
-            (entity.into(), (mesh.id(), transform.translation()))
+        .extend(tiles.iter().map(|(entity, mesh, transform, cross)| {
+            let kind = if cross {
+                FieldKind::CrossCard
+            } else {
+                FieldKind::Terrain
+            };
+            (entity.into(), (mesh.id(), transform.translation(), kind))
         }));
 }
 
@@ -70,18 +87,30 @@ pub(super) fn init_geometry(mut commands: Commands) {
 }
 
 impl SpecializedMeshPipeline for FieldGeometry {
-    type Key = BindGroupLayoutDescriptor;
+    type Key = (BindGroupLayoutDescriptor, FieldKind);
 
     fn specialize(
         &self,
-        material: Self::Key,
+        (material, kind): Self::Key,
         layout: &MeshVertexBufferLayoutRef,
     ) -> Result<RenderPipelineDescriptor, SpecializedMeshPipelineError> {
-        let mesh = layout.0.get_layout(&[
+        let mut attributes = vec![
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
             Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
             Mesh::ATTRIBUTE_COLOR.at_shader_location(2),
-        ])?;
+        ];
+        let (shader, mode, cull) = match kind {
+            FieldKind::Terrain => (
+                &terrain_material::SHADER,
+                "BOTW_TERRAIN_GBUFFER",
+                Some(Face::Back),
+            ),
+            FieldKind::CrossCard => {
+                attributes.push(Mesh::ATTRIBUTE_UV_0.at_shader_location(4));
+                (&CROSS_CARD_SHADER, "BOTW_CROSS_GBUFFER", None)
+            }
+        };
+        let mesh = layout.0.get_layout(&attributes)?;
         let instance = VertexBufferLayout {
             array_stride: size_of::<[f32; 3]>() as u64,
             step_mode: VertexStepMode::Instance,
@@ -92,7 +121,7 @@ impl SpecializedMeshPipeline for FieldGeometry {
             }],
         };
         let defs = vec![
-            "BOTW_TERRAIN_GBUFFER".into(),
+            mode.into(),
             "VERTEX_COLORS".into(),
             ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 1),
             ShaderDefVal::UInt("BOTW_FIELD_CLASS".into(), u32::from(FIELD_CLASS)),
@@ -101,14 +130,14 @@ impl SpecializedMeshPipeline for FieldGeometry {
             label: Some("field_gbuffer_geometry".into()),
             layout: vec![self.view.clone(), material],
             vertex: VertexState {
-                shader: terrain_material::SHADER,
+                shader: shader.clone(),
                 entry_point: Some("gbuffer_vertex".into()),
                 shader_defs: defs.clone(),
                 buffers: vec![mesh, instance],
                 ..default()
             },
             fragment: Some(FragmentState {
-                shader: terrain_material::SHADER,
+                shader: shader.clone(),
                 entry_point: Some("gbuffer_fragment".into()),
                 shader_defs: defs,
                 targets: vec![
@@ -120,12 +149,12 @@ impl SpecializedMeshPipeline for FieldGeometry {
                 ..default()
             }),
             primitive: PrimitiveState {
-                cull_mode: Some(Face::Back),
+                cull_mode: cull,
                 ..default()
             },
             depth_stencil: Some(DepthStencilState {
                 format: CORE_3D_DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
+                depth_write_enabled: Some(kind == FieldKind::CrossCard),
                 depth_compare: Some(CompareFunction::GreaterEqual),
                 stencil: default(),
                 bias: default(),
@@ -146,6 +175,7 @@ pub(super) struct SceneGeometry<'w> {
 }
 
 struct TileDraw<'a> {
+    kind: FieldKind,
     pipeline: &'a RenderPipeline,
     material: &'a BindGroup,
     vertices: MeshBufferSlice<'a>,
@@ -175,6 +205,7 @@ pub(super) fn draw_geometry(
         (
             &mut Targets,
             &ViewDepthTexture,
+            &ViewPrepassTextures,
             &ViewUniformOffset,
             &RenderVisibleEntities,
         ),
@@ -189,7 +220,7 @@ pub(super) fn draw_geometry(
     mut render: RenderContext,
     mut batch: Local<Batch>,
 ) {
-    let (mut out, depth, offset, visible) = view.into_inner();
+    let (mut out, depth, prepass, offset, visible) = view.into_inner();
     let (Some(view_binding), Some(visible)) = (views.uniforms.binding(), visible.get::<Mesh3d>())
     else {
         return;
@@ -203,7 +234,7 @@ pub(super) fn draw_geometry(
         .filter(|&&entity| geometry.terrain.contains(entity))
         .count();
     for &(_, entity) in &visible.entities_cpu_culling {
-        let Some(&(mesh_id, translation)) = geometry.terrain.0.get(&entity) else {
+        let Some(&(mesh_id, translation, kind)) = geometry.terrain.0.get(&entity) else {
             continue;
         };
         visible_tiles += 1;
@@ -227,9 +258,10 @@ pub(super) fn draw_geometry(
         ) else {
             continue;
         };
-        let Ok(pipeline) = batch
-            .pipelines
-            .specialize(&cache, &field, layout.clone(), &mesh.layout)
+        let Ok(pipeline) =
+            batch
+                .pipelines
+                .specialize(&cache, &field, (layout.clone(), kind), &mesh.layout)
         else {
             continue;
         };
@@ -249,6 +281,7 @@ pub(super) fn draw_geometry(
             RenderMeshBufferInfo::NonIndexed => None,
         };
         draws.push(TileDraw {
+            kind,
             pipeline,
             material: material_group,
             vertices,
@@ -271,6 +304,11 @@ pub(super) fn draw_geometry(
         );
         batch.reported_geometry = true;
     }
+    let writes_depth = draws.iter().any(|draw| draw.kind == FieldKind::CrossCard);
+    // Preserve the terrain classification under any card that fails its alpha test.
+    if writes_depth {
+        draws.sort_by_key(|draw| draw.kind == FieldKind::CrossCard);
+    }
     let mut pass = render.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("field gbuffer geometry"),
         color_attachments: &[
@@ -280,9 +318,11 @@ pub(super) fn draw_geometry(
             color(&out.normal.default_view),
         ],
         depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-            // SI-GBUF-02: use the scene prepass depth for this field-only diagnostic.
             view: depth.view(),
-            depth_ops: None,
+            depth_ops: writes_depth.then_some(Operations {
+                load: LoadOp::Load,
+                store: StoreOp::Store,
+            }),
             stencil_ops: None,
         }),
         ..default()
@@ -313,5 +353,14 @@ pub(super) fn draw_geometry(
         }
     }
     drop(pass);
+    if writes_depth && let Some(sampled) = &prepass.depth {
+        // Bevy copied depth before the field pass. Publish the updated depth
+        // for Expand and subsequent shaders that read the prepass texture.
+        render.command_encoder().copy_texture_to_texture(
+            depth.texture.as_image_copy(),
+            sampled.texture.texture.as_image_copy(),
+            prepass.size,
+        );
+    }
     out.geometry_ready = geometry_ready;
 }
