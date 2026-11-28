@@ -722,6 +722,30 @@ Warm glints and dark bands remain visible in the final image, and
 the taller turf remains a separate coverage gap. Use this run as
 the matched-input control when testing runtime summary reconstruction.
 
+#### Snow DrawCross summary normal-channel A/B
+
+For a renderer-only control, copy the recorded summary and set its R
+and G to raw UNORM16 code 32768 in all 25,600 texels. Preserve B
+and A byte-for-byte and point the same fixture's `summary_rgba16`
+at the copy. This keeps root heights fixed and supplies an approximately
+upward decoded normal. Use the same camera, frozen animation, lighting,
+tile parameters, and 4,446 submitted cards. Compare the two captures
+against native 142924 with `BOTW_SNOW_SHORT_SCATTER=1`.
+
+| Foreground metric | Recorded R/G/B/A | Flat R/G, recorded B/A |
+| --- | ---: | ---: |
+| Viewer DrawCross depth footprint (pixels) | 1,694 | 606 |
+| Depth coverage shared with native (pixels) | 1,103 | 304 |
+| Depth MAE on the respective overlap (cm) | 0.21 | 0.55 |
+| RT1 RGB MAE on the respective overlap (sRGB8 codes) | 2.73 | 4.01 |
+
+The renderer uses the decoded normal for card sink, bend direction,
+and the view-dependent atlas V term. The A/B measures their combined
+effect and uses different overlap masks in the two runs. It shows
+that matching the summary's B (height) alone leaves a large coverage
+gap. The next runtime comparison should retain native height while
+replacing R/G with normals from the live summary producer.
+
 #### Short-grass warmth before display mapping
 
 Run `validate_snow_turf.py` with `BOTW_SNOW_SHORT_SCATTER=1`

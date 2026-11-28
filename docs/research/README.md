@@ -131,8 +131,10 @@ composition and exposes a second layer read by water.
   Next compare the warp parameters for disjoint splits and limited overlap
   across additional camera/light conditions.
   [Cascade projection data](wiiu-deferred-shading.md#cascade-projections-in-the-two-original-frames)
-- Item 2 next compares the live `HeightSampler` summary against the
-  recorded 160×160 input with the same DrawCross parameters.
+- Item 2 now has a channel A/B on the recorded 160×160 summary.
+  Flattening R/G with B/A unchanged reduces shared DrawCross depth
+  coverage from 1,103 to 304 pixels. Next compare the runtime normals
+  with the recorded R/G while holding native B and the fixture fixed.
   [Snow DrawCross control](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
 - Item 6 now has an offline GX2 cache matcher and a validated A/B for
   the two E12706 lookup sources. Next establish the event-to-native
