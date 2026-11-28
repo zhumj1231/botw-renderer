@@ -117,6 +117,22 @@ def export_fixture(replay, out, inputs, record):
                    for data in subresources)
         (out / name).write_bytes(b"".join(subresources))
         textures[key] = {"file": name, "extent": shape, "format": format_name}
+    samplers = []
+    for item in replay.GetDescriptorAccess():
+        if (item.stage != rd.ShaderStage.Pixel or item.type != rd.DescriptorType.ImageSampler
+                or item.index not in (2, 3)):
+            continue
+        desc_range = rd.DescriptorRange()
+        desc_range.offset = item.byteOffset
+        desc_range.descriptorSize = item.byteSize
+        desc_range.count = 1
+        state, = replay.GetSamplerDescriptors(item.descriptorStore, [desc_range])
+        samplers.append({
+            "index": item.index,
+            "filter": [str(state.filter.minify), str(state.filter.magnify), str(state.filter.mip)],
+            "address": [str(state.addressU), str(state.addressV), str(state.addressW)],
+        })
+    assert {sampler["index"] for sampler in samplers} == {2, 3}
     vectors = [struct.unpack("<4f", struct.pack("<4I", *row))
                for row in record["all_remapped_words"]]
     export = {
@@ -126,6 +142,7 @@ def export_fixture(replay, out, inputs, record):
         "context": {str(native): vectors[remapped]
                     for native, remapped in ((7, 4), (8, 6), (9, 7), (10, 8), (11, 10))},
         "textures": textures,
+        "samplers": samplers,
     }
     (out / "lightprepass-fixture.json").write_text(json.dumps(export, indent=2), encoding="utf-8")
 
@@ -212,6 +229,7 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
          r"R0i\.y = floatBitsToInt\(texture\(textureUnitPS3, intBitsToFloat\(R2i.xy\)\)\.x\);",
          None),
         ("raycheck_aabb_reconstructed", None, None),
+        ("cube_direction_reconstructed", None, None),
         ("primary_lobe_reconstructed",
          r"R0i\.y = floatBitsToInt\(texture\(textureUnitPS3, intBitsToFloat\(R2i.xy\)\)\.x\);",
          None),
@@ -236,6 +254,8 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
             patched = reconstruct_sphere_lut_uv(source, assignment, position)
         elif name == "raycheck_aabb_reconstructed":
             patched = reconstruct_raycheck_aabb(source, position)
+        elif name == "cube_direction_reconstructed":
+            patched = reconstruct_cube_direction(source, position)
         elif name == "primary_lobe_reconstructed":
             patched = reconstruct_primary_lobe(source, assignment, position)
         elif name == "both_lobes_reconstructed":
@@ -270,7 +290,7 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
         else:
             validated = validated and results["unmodified_glsl"]["validated"]
         if callable(replacement_text) or name in (
-            "sphere_lut_reconstructed_uv", "raycheck_aabb_reconstructed",
+            "sphere_lut_reconstructed_uv", "raycheck_aabb_reconstructed", "cube_direction_reconstructed",
             "primary_lobe_reconstructed", "both_lobes_reconstructed"
         ):
             validated = validated and isolated
@@ -406,6 +426,23 @@ def reconstruct_raycheck_aabb(source, position):
     assert source.count(register_anchor) == source.count(final_anchor) == 1
     source = source.replace(register_anchor, register_anchor + recovered_inputs)
     return source.replace(final_anchor, final_anchor + "\n    if (probe_light) R126i.w = floatBitsToInt(gate);")
+
+
+def reconstruct_cube_direction(source, position):
+    block = re.search(r"(_\d+)\.uf_remappedPS\[8\]\.x", source)[1]
+    equivalent = """
+    vec3 delta = intBitsToFloat(ivec3(R5i.x, R3i.y, R2i.z));
+    vec3 cube_dir = vec3(
+        dot(delta, intBitsToFloat(BLOCK.uf_remappedPS[4].xyz)),
+        dot(delta, intBitsToFloat(BLOCK.uf_remappedPS[6].xyz)),
+        dot(delta, intBitsToFloat(BLOCK.uf_remappedPS[7].xyz)));
+    bool cube_probe = all(equal(uvec3(BLOCK.uf_remappedPS[3].xyz), uvec3(POSITION)));
+    vec3 raycheck_dir = cube_probe ? cube_dir : _1369;
+    R0i.w = floatBitsToInt(texture(textureUnitPS2, vec4(raycheck_dir, cubeMapArrayIndex2)).x);
+""".replace("BLOCK", block).replace("POSITION", position)
+    anchor = "    R0i.w = floatBitsToInt(texture(textureUnitPS2, vec4(_1369, cubeMapArrayIndex2)).x);"
+    assert source.count(anchor) == 1
+    return source.replace(anchor, equivalent)
 
 
 def variant_ab(replay, original, diffuse, layers):

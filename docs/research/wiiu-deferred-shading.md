@@ -1116,17 +1116,31 @@ consumer. The local-light records and shader reconstruction are tracked
 in the [frame 4188 checkpoint](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188).
 
 
-`--terrain-deferred --local-light-fixture <lightprepass-fixture.json>` selects
-the frame 4188 draw 12706 sphere-light primary expression on renderer
-class-4 receivers. Supply the locally exported PS2 R8 cube and PS3 R16F LUT
-beside the JSON. The draw shares the attachment path above and reads the
-renderer field depth and normal, including packed alpha bit 1 for the cubic
-LUT branch. The current class-4 writer leaves bit 1 clear. The fixture transforms
-the captured light center to world space with the
-captured context and uses the live camera for the receiver. Layer 1 stays
-black. The matched-capture GPU readback and the secondary expression are
-follow-up checks. Use `--local-light-test` separately for constant RGB.
+`--terrain-deferred --local-light-fixture <lightprepass-fixture.json>` runs both sphere-light expressions from frame 4188 draw E12706 on
+class-4 receivers. Supply the locally exported PS2 R8 cube and PS3 R16F
+LUT beside the JSON. The draw reads the viewer's live field depth and
+normal. The class-4 writer leaves packed alpha bit 1 clear, so this run
+covers the non-cubic PS3 LUT branch. The fixture transforms the captured
+light center to world space and uses the live viewer camera.
 
+At the 1280×720 Tarrey baseline pose, before/additive/compose events
+E19572/E19586/E19611 verify 2,112 changed primary texels and 8,226
+nonzero secondary texels. The maxima are 24.2053 added to primary RGB
+and 4.515625 in the secondary output. The primary HDR consumer changes
+5,355 full-resolution pixels. A two-zero-output control restores primary
+to its pre-addition contents and clears secondary. Removing the control
+restores HDR bitwise. The secondary output is retained for readback;
+its HDR consumer is still absent from this viewer path.
+[GPU validator](../../tools/research/validate_viewer_local_light.py)
+
+In the native E12706 replay, transforming receiver-minus-light by the
+inverse view reproduces the PS2 cube direction and preserves both
+attachments bitwise, including the prefix and restoration controls.
+The capture uses linear min/mag and point mip on PS2 and PS3. PS2 uses
+ClampBorder and PS3 uses ClampEdge. The viewer currently shares a
+linear ClampEdge sampler and does not establish PS2 seam parity.
+The draw footprint, native CPU light inputs, other receiver classes,
+and the packed target still need separate comparisons.
 ## Experimental terrain lighting
 
 Capture both independent renderer modes with the same Hateno preset,

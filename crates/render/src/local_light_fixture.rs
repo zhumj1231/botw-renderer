@@ -32,6 +32,7 @@ pub(crate) struct LocalLightParams {
     color_radius: Vec4,
     lookup_transform: Vec4,
     lookup_tail: Vec4,
+    screen_attenuation: Vec4,
 }
 
 #[derive(Resource, Clone, ExtractResource)]
@@ -70,6 +71,7 @@ impl LocalLightCapture {
             color_radius: point(3)?,
             lookup_transform: context(10)?,
             lookup_tail: context(11)?,
+            screen_attenuation: point(6)?,
         };
         if params.color_radius.w <= 0.0 || params.gate_params.y <= 0.0 {
             return Err("expected a positive sphere radius and radial falloff".into());

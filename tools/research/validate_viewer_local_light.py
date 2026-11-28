@@ -3,9 +3,11 @@
 Run with qrenderdoc --python. BOTW_VIEWER_LIGHT_CAPTURE is a local RDC,
 BOTW_VIEWER_LIGHT_EVENTS is before:additive:compose, and
 BOTW_VIEWER_LIGHT_REPORT is the JSON report path.
+Set BOTW_VIEWER_LIGHT_MODE=primary or both for a recorded-input fixture.
 """
 
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -15,7 +17,7 @@ import traceback
 import renderdoc as rd
 
 
-def inspect(replay, before_event, additive_event, compose_event):
+def inspect(replay, before_event, additive_event, compose_event, mode):
     pixel = rd.ShaderStage.Pixel
     textures = {texture.resourceId: texture for texture in replay.GetTextures()}
     replay.SetFrameEvent(additive_event, True)
@@ -41,9 +43,24 @@ def inspect(replay, before_event, additive_event, compose_event):
     increment_0 = (0.125, 0.0625, 0.03125)
     assert len(before) == len(after[0]) == len(after[1]) and len(before) > 0
     hits, wrong0, wrong1, outside_modified = 0, 0, 0, 0
+    changed = 0
+    secondary_nonzero = 0
+    max_delta = 0.0
+    secondary_max = 0.0
     for old, primary, secondary in zip(*[
         struct.iter_unpack("<4e", data) for data in (before, after[0], after[1])
     ]):
+        delta = [new - previous for new, previous in zip(primary[:3], old[:3])]
+        changed += any(delta)
+        max_delta = max(max_delta, *delta)
+        if mode != "constant":
+            wrong0 += (min(delta) < 0.0 or old[3] != primary[3] or
+                       not all(map(math.isfinite, primary)))
+            secondary_nonzero += any(secondary[:3])
+            secondary_max = max(secondary_max, *secondary[:3])
+            wrong1 += (secondary[3] != 0.0 or min(secondary) < 0.0 or
+                       not all(map(math.isfinite, secondary)))
+            continue
         if secondary[:3] == (0.0, 0.0, 0.0):
             outside_modified += old != primary
             continue
@@ -86,13 +103,19 @@ void main() { first_layer = vec4(0.0); second_layer = vec4(0.0); }
                                        struct.iter_unpack(pixel_format, zero_hdr)))
     return {
         "events": [before_event, additive_event, compose_event],
-        "primary_and_secondary_pixels_expected_to_change": hits,
-        "primary_rounding_mismatches": wrong0, "secondary_mismatches": wrong1,
+        "mode": mode,
+        "primary_and_secondary_pixels_expected_to_change": hits if mode == "constant" else None,
+        "primary_changed_pixels": changed, "primary_max_delta": max_delta,
+        "secondary_nonzero_pixels": secondary_nonzero, "secondary_max": secondary_max,
+        "primary_mismatches": wrong0, "secondary_mismatches": wrong1,
         "outside_draw_mask_modified": outside_modified,
         "compose_reads_primary": reads_primary, "hdr_changed_by_addition": pixels,
         "zero_restores_diffuse": zero_restores_diffuse,
         "zero_clears_secondary": zero_clears_secondary, "stock_hdr_restored": restore_hdr,
-        "passed": (hits > 0 and wrong0 == wrong1 == outside_modified == 0
+        "passed": ((changed > 0 if mode != "constant" else hits > 0)
+                   and (mode != "primary" or secondary_nonzero == 0)
+                   and (mode != "both" or secondary_nonzero > 0)
+                   and wrong0 == wrong1 == outside_modified == 0
                    and reads_primary and pixels > 0 and restore_hdr
                    and zero_restores_diffuse and zero_clears_secondary),
     }
@@ -106,7 +129,9 @@ try:
     result, replay = capture.OpenCapture(rd.ReplayOptions(), None)
     assert result == rd.ResultCode.Succeeded, result
     events = list(map(int, os.environ["BOTW_VIEWER_LIGHT_EVENTS"].split(":")))
-    results = inspect(replay, *events)
+    mode = os.environ.get("BOTW_VIEWER_LIGHT_MODE", "constant")
+    assert mode in ("constant", "primary", "both")
+    results = inspect(replay, *events, mode=mode)
     report.write_text(json.dumps(results, indent=2), encoding="utf-8")
     if not results["passed"]:
         sys.exit(1)

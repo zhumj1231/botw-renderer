@@ -124,12 +124,42 @@ struct LocalLightParams {
     color_radius: vec4<f32>,
     lookup_transform: vec4<f32>,
     lookup_tail: vec4<f32>,
+    screen_attenuation: vec4<f32>,
 }
 
 @group(2) @binding(17) var<uniform> local_light: LocalLightParams;
 @group(2) @binding(18) var ray_cube: texture_cube<f32>;
 @group(2) @binding(19) var sphere_lut: texture_2d<f32>;
 @group(2) @binding(20) var local_light_sampler: sampler;
+
+fn sphere_specular(view_position: vec3<f32>, N: vec3<f32>, delta: vec3<f32>,
+                  inv_distance: f32, ratio: f32, rough: f32, falloff: f32) -> f32 {
+    let V = normalize(-view_position);
+    let reflected = reflect(-V, N);
+    let offset = delta - dot(delta, reflected) * reflected;
+    let radius = local_light.color_radius.w;
+    let L = normalize(offset * (radius / max(radius, length(offset))) - delta);
+    let H = normalize(V + L);
+    let nv = saturate(dot(N, V));
+    let nl = saturate(dot(N, L));
+    let nh = saturate(dot(N, H));
+    let vh = saturate(dot(V, H));
+    let redistributed = rough / saturate(rough + ratio / 3.0);
+    let visibility_roughness = 0.5 + 0.5 * rough;
+    let k = 0.5 * visibility_roughness * visibility_roughness;
+    let visibility = 1.0 / ((nv * (1.0 - k) + k) * (nl * (1.0 - k) + k));
+    let alpha = saturate(rough * rough + 0.05);
+    let alpha2 = alpha * alpha;
+    let denom = 1.0 + (alpha2 - 1.0) * nh * nh;
+    let distribution = (alpha2 * 0.31830987334251404) / (denom * denom);
+    let fresnel = 0.04 + 0.96 * pow(1.0 - vh, 5.0);
+    let ray = view_position.xy / view_position.z;
+    let screen_delta = ray - local_light.screen_attenuation.xy;
+    let screen_fade = saturate(1.0 - local_light.screen_attenuation.z * dot(screen_delta, screen_delta));
+    let vertical = mix(falloff, 1.0, saturate(delta.z * inv_distance));
+    return redistributed * redistributed * ratio * ratio * nl * 0.25 *
+           visibility * distribution * fresnel * screen_fade * vertical;
+}
 
 @fragment
 fn local_light_fixture(in: FieldVertexOutput) -> LocalLightTest {
@@ -145,7 +175,8 @@ fn local_light_fixture(in: FieldVertexOutput) -> LocalLightTest {
 
     let size = vec2<i32>(textureDimensions(normals));
     let texel = clamp(vec2<i32>(uv * vec2<f32>(size)), vec2(0), size - vec2(1));
-    let flags = u32(round(textureLoad(normals, texel, 0).a * 255.0));
+    let encoded_normal = textureLoad(normals, texel, 0);
+    let flags = u32(round(encoded_normal.a * 255.0));
     let lookup = local_light.lookup_transform;
     let cosine = clamp(dot(N, -delta * inv_distance), -1.0, 1.0);
     let mapped = cosine * lookup.z + lookup.w;
@@ -169,10 +200,15 @@ fn local_light_fixture(in: FieldVertexOutput) -> LocalLightTest {
     let ray_gate = clamp((parameters.z * raycheck + 4.0) * 0.5 - sqrt(dsq) * 0.5, 0.0, 1.0);
     let gate = 1.0 + parameters.w * (((ray_gate * bounds.x) * bounds.y) * bounds.z - 1.0);
     let radial = clamp(dsq * parameters.y, 0.0, 1.0);
-    let falloff = 1.0 - radial * radial;
+    let fade = 1.0 - radial * radial;
+    let falloff = fade * fade;
     let primary = local_light.color_radius.rgb * weight;
-    let rgb = gate * ((falloff * falloff) * (primary * 0.31830987334251404));
-    return LocalLightTest(vec4(min(rgb, vec3(32.0)), 0.0), vec4(0.0));
+    let rgb = gate * (falloff * (primary * 0.31830987334251404));
+    let specular = sphere_specular(pixel.frame.p, N, delta, inv_distance, ratio,
+                                   1.0 - encoded_normal.a, falloff);
+    let secondary = local_light.color_radius.rgb * (gate * specular);
+    return LocalLightTest(vec4(min(rgb, vec3(32.0)), 0.0),
+                          vec4(min(secondary, vec3(32.0)), 0.0));
 }
 
 fn weather_scaled_visibility(visibility: f32) -> f32 {

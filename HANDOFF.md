@@ -24,9 +24,10 @@ grass differences.
 
 Item 6 has a two-attachment Vulkan viewer test and a guarded
 [reconstruction of both RGB lobes](docs/research/wiiu-fixed-camera-baselines.md#reconstructed-primary-and-secondary-local-light-outputs)
-in native E12706. The next integration is a local recorded-input
-fixture using the viewer's scene depth and normal, followed by the
-native light record writer and volume raster coverage. Item 1's
+in native E12706. The independent Vulkan fixture now writes both
+lobes from the viewer's depth and normal. Only primary reaches HDR.
+Continue with the native light record writer, volume raster coverage,
+and secondary HDR consumer. Item 1's
 matrix-upload consumers are traced. Use the six-view
 [projection comparison](docs/research/wiiu-deferred-shading.md#cascade-projections-in-the-two-original-frames)
 when validating an independent builder.

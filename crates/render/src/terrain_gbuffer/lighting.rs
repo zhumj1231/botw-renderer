@@ -662,7 +662,7 @@ fn draw_lighting(
         draw(
             &mut render,
             if fixture_inputs.is_some() {
-                "field half local-light fixture (primary)"
+                "field half local-light fixture (two lobes)"
             } else {
                 "field half local-light test (two additive layers)"
             },
