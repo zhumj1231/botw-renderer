@@ -74,6 +74,7 @@ def native_cascade_projection(replay, state):
             max_error = max(max_error, *(abs(a - b) for a, b in zip(uvz, recovered)))
         assert max_error < 1e-12, (index, max_error)
         cascades.append({
+            "gx2_uv_forward_depth_rows": rows,
             "reverse_z_clip_from_view_rows": clip,
             "max_uv_forward_depth_round_trip_error": max_error,
             "w_row": w,
@@ -81,7 +82,8 @@ def native_cascade_projection(replay, state):
             "uv_derivative_along_light_before_divide": [dot(row[:3], light) for row in rows[:2]],
             "w_derivative_along_light": dot(w[:3], light),
         })
-    return {"projection": cascades, "split_m": vectors(0, 58, 1)[0][:3]}
+    return {"projection": cascades, "split_m": vectors(0, 58, 1)[0][:3],
+            "light_direction_view": light, "camera_forward_view": forward}
 
 
 def ao_input(replay, state, native):

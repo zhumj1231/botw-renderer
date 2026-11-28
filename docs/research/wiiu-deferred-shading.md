@@ -731,6 +731,25 @@ directional-light path uses three square orthographic projections,
 and its validation rounds 720 up to 1024. Matching only camera
 splits will leave those structural differences.
 
+The stage validator exports all four GX2 rows per cascade and
+the view-space light direction with `BOTW_COMPARE_EXPAND_INPUTS=1`.
+To test corner coverage for the village camera, run
+`node tools/research/compare_cascade_crop.cjs STAGES_JSON 50 1.7777777777777777 1`.
+The tool compares the eight corners of each disjoint split
+with the eight corners of its cumulative camera-near range.
+It uses a UV boundary tolerance of 1e-5.
+
+All eight corners of both disjoint middle and far splits are
+within the native UV bounds in captures 4188 and 12902.
+The day capture also covers the cumulative corners. In the
+night capture, four cumulative corners per outer cascade
+fall outside the bounds. Their minimum v is −0.31359 for
+the middle cascade and −0.27942 for the far cascade.
+This rejects a crop that covers the entire cumulative range
+in both conditions. The next CPU comparison can focus on
+disjoint splits and limited overlap when explaining the
+projective denominator and edge margins.
+
 #### Fixed-camera projection and caster check
 
 The shadow reader supplies homogeneous UV and forward depth as rows

@@ -65,6 +65,27 @@ def small_sampler_stats(replay, descriptor, texture):
     return slices
 
 
+def light_uniforms(replay, events, shader):
+    rows = []
+    stage = rd.ShaderStage.Pixel
+    for event in events:
+        replay.SetFrameEvent(event, True)
+        pipe = replay.GetPipelineState()
+        if pipe.GetShader(stage) != shader:
+            continue
+        ref = pipe.GetShaderReflection(stage)
+        index = next(i for i, block in enumerate(ref.constantBlocks) if block.byteSize >= 13 * 16)
+        binding = pipe.GetConstantBlock(stage, index, 0).descriptor
+        assert binding.byteSize >= 13 * 16
+        data = bytes(replay.GetBufferData(binding.resource, binding.byteOffset, 13 * 16))
+        vectors = list(struct.iter_unpack("<4f", data))
+        rows.append({
+            "event": event, "remapped_rgb_5": vectors[5][:3],
+            "all_remapped_words": [list(v) for v in struct.iter_unpack("<4I", data)],
+        })
+    return rows
+
+
 def report(replay, out):
     replay.SetFrameEvent(12706, True)
     pipe = replay.GetPipelineState()
@@ -107,6 +128,7 @@ def report(replay, out):
     output = {"frame": 4188, "events": [12704, 12706], "blend_rgb": blend_rgb,
               "pixel_shader": str(shader), "pixel_shader_inputs": bindings, "layers": stats}
     output["small_samplers"] = small_samplers
+    output["same_shader_uniforms"] = light_uniforms(replay, range(12702, 12711, 2), shader)
     if os.environ.get("BOTW_LIGHTPREPASS_AB") == "1":
         output["shader_variant_ab"] = variant_ab(replay, shader, tex.resourceId, layers)
     if os.environ.get("BOTW_LIGHTPREPASS_SAMPLER_AB") == "1":

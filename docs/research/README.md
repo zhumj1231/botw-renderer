@@ -125,8 +125,11 @@ The current `LightPrePass` work belongs to item 6. It changes shared field
 composition and exposes a second layer read by water.
 [Current LightPrePass checkpoint](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)
 
-- Item 1 next compares middle/far frustum crop candidates against the
-  measured projective denominator on held-out camera/light conditions.
+- Item 1 now has complete projection rows and a corner-coverage check.
+  Both village views cover disjoint split corners, and the night view
+  rejects cumulative-frustum coverage in the two outer cascades.
+  Next compare the warp parameters for disjoint splits and limited overlap
+  across additional camera/light conditions.
   [Cascade projection data](wiiu-deferred-shading.md#cascade-projections-in-the-two-original-frames)
 - Item 2 next compares the live `HeightSampler` summary against the
   recorded 160×160 input with the same DrawCross parameters.

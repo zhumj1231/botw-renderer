@@ -969,6 +969,15 @@ conditions. These deltas include earlier draws that reuse
 the shader resource. The counts are not the footprint of
 the single E12706 draw.
 
+The five consecutive examined 864-index draws E12702–E12710
+use the same pixel shader. Readback confirms that the shared
+RGB uniform at `uf_remappedPS[5]` varies per draw. Its red
+component ranges from 46,924 to 188,894 and its RGB ratios
+stay at approximately 1:0.8:0.4. Values are in the Cemu
+translated constant block's units. This establishes a
+per-draw color multiplier independently of the lookup A/B.
+Its native CPU field and scale remain to be identified.
+
 The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the
 attachment. Layer 1 can already contain the shaded bottom
