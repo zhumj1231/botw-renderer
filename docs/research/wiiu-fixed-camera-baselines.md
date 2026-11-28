@@ -811,6 +811,37 @@ end-to-end evidence. Isolate direct and reflected lighting
 after tracing the normal/gloss writer or supplying common
 RT3 inputs in a controlled replay.
 
+#### Terrain normal/gloss input color space
+
+`MaterialCmb` stores normal slopes and gloss in BC1. In the
+Wii U v208 packs-off reference (frame 3830, E5681, PS10), the
+bound array is `BC1_UNORM`. The bake also writes a linear KTX2,
+but the previous viewer uploaded it as `BC1_SRGB` and sampled
+its data channels through sRGB decode. The terrain loader now
+requests linear decode. RenderDoc verifies the fixed viewer
+binding is `BC1_UNORM` (village day control, E20862).
+
+Using the same depth/albedo cohort criteria as above:
+
+| Replayed frame | Samples | Median max normal error (8-bit codes) | Median gloss error (6-bit codes) | Pixels passing the full G-buffer match |
+| --- | ---: | ---: | ---: | ---: |
+| 4188 village day | 3,970 | 45 → 11 | 6 → 0 | 0 → 457 |
+| 142924 snow day | 97 | 38 → 6 | 17 → 1 | 0 → 19 |
+
+The errors compare against the unchanged Cemu references.
+The snow cohort is small. This experiment covers two of the
+six fixed-camera frames. 457 village pixels now also supply
+a control for investigating downstream HDR lighting with
+matched material inputs.
+
+`validate_terrain_cmb_upload.py` compares BC1 hashes for layers
+0, 8, 34, 49 and 82 across all ten mips. Both viewer captures
+match the same KTX2 in all 50 samples. The Wii U comparison
+matches all five mip-0 slices and differs in all 45 lower-mip
+slices. `TerrainTextures::load` currently rebuilds the lower mips
+from mip 0. The next controlled input is the authored lower
+mips from `Terrain.Tex2`, checked against PS10 before use.
+
 In the viewer, bypassing DrawCross increases the count of
 strongly warm display pixels in the foreground ROI from 1,044
 to 1,690 as the surfaces underneath become visible. The effect

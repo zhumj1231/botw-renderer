@@ -204,7 +204,11 @@ fn load(
         normals: (baked.normals_size > 0).then(|| {
             server
                 .load_builder()
-                .with_settings(repeat)
+                .with_settings(move |settings: &mut ImageLoaderSettings| {
+                    repeat(settings);
+                    // MaterialCmb stores normal slopes and gloss, in linear UNORM.
+                    settings.is_srgb = false;
+                })
                 .load(paths::TERRAIN_NORMALS)
         }),
         table: Box::new(MaterialTable { entries }),
