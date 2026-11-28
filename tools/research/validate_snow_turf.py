@@ -4,8 +4,10 @@ Run with qrenderdoc --python. BOTW_WEATHER_ROOT points to the native
 frame 142924 and BOTW_FOG_OUT holds the local readback and optional image.
 Set BOTW_SNOW_TURF_EXPORT_FIXTURE=1 to export tiles and triangle counts.
 Set BOTW_SNOW_TURF_VIEWER to the filename of the matching viewer capture.
+Set BOTW_SNOW_SHORT_SCATTER=1 to isolate the two earlier scatter groups.
 """
 
+import hashlib
 import json
 import math
 import os
@@ -91,11 +93,13 @@ def verify_bins(replay, vertex, rows):
         catalogs.append(bins)
 
     intervals = defaultdict(lambda: (0.0, 1.0))
+    submitted = defaultdict(lambda: [0] * 16)
     checkpoint = None
     for tile, base, first, count in rows:
         template = base // (6 * TRIANGLES_PER_TEMPLATE)
         bucket, total = catalogs[template][first // 3]
         size = count // 3
+        submitted[tile][bucket] += size
         lo, hi = intervals[tile]
         intervals[tile] = (max(lo, size / total), min(hi, (size + 1) / total))
         if tile == (-3675.0, -2805.0) and bucket == 3:
@@ -104,7 +108,7 @@ def verify_bins(replay, vertex, rows):
     assert all(lo < hi for lo, hi in intervals.values())
     assert checkpoint is not None
     checkpoint["ratio_interval"] = intervals[checkpoint["tile_xz"]]
-    return checkpoint, templates
+    return checkpoint, templates, submitted
 
 
 def inspect_vertex_stage(replay, pipe):
@@ -211,6 +215,61 @@ def turf_surface(depth_after, depth_before, albedo):
     }
 
 
+def inspect_short_scatter(replay, depth, albedo, backbuffer, present):
+    groups = (4467, 4967)
+    figures, main_surface = [], None
+    full_roi = (0, 0, WIDTH, HEIGHT)
+    before = 4466
+    before_depth = read(replay, before, depth)
+    final_depth = read(replay, LAST, depth)
+    final_albedo = read(replay, LAST, albedo)
+    display = read(replay, present, backbuffer)
+    textures = {texture.resourceId: texture for texture in replay.GetTextures()}
+    suppress, error = replay.BuildTargetShader(
+        "main", rd.ShaderEncoding.GLSL, b"#version 450\nvoid main() { discard; }\n",
+        rd.ShaderCompileFlags(), PS)
+    assert suppress != rd.ResourceId.Null(), error
+    try:
+        for event in groups:
+            replay.SetFrameEvent(event, True)
+            pipe = replay.GetPipelineState()
+            assert pipe.GetDepthTarget().resource == depth
+            assert pipe.GetOutputTargets()[1].resource == albedo
+            binding, = pipe.GetReadOnlyResources(PS)
+            texture = textures[binding.descriptor.resource]
+            mip0 = bytes(replay.GetTextureData(texture.resourceId, SUB))
+            shader = pipe.GetShader(PS)
+            replay.ReplaceResource(shader, suppress)
+            try:
+                assert read(replay, before, depth) == before_depth
+                without_depth = read(replay, LAST, depth)
+                without_albedo = read(replay, LAST, albedo)
+                without_display = read(replay, present, backbuffer)
+                if event == groups[0]:
+                    main_surface = turf_surface(final_depth, without_depth, final_albedo)
+                figures.append({
+                    "draw": event,
+                    "atlas": [texture.width, texture.height, texture.format.Name()],
+                    "atlas_mip0_sha256": hashlib.sha256(mip0).hexdigest(),
+                    "depth_pixels": changed(final_depth, without_depth, full_roi),
+                    "foreground_depth_pixels": changed(final_depth, without_depth, ROI),
+                    "foreground_albedo_pixels": changed(final_albedo, without_albedo, ROI, True),
+                    "foreground_display_pixels": changed(display, without_display, ROI, True),
+                })
+            finally:
+                replay.RemoveReplacement(shader)
+    finally:
+        replay.FreeTargetResource(suppress)
+    return figures, main_surface
+
+
+def changed(before, after, region, rgb_only=False):
+    x0, y0, x1, y1 = region
+    width = 3 if rgb_only else 4
+    offsets = (4 * (y * WIDTH + x) for y in range(y0, y1) for x in range(x0, x1))
+    return sum(before[i:i + width] != after[i:i + width] for i in offsets)
+
+
 def inspect(replay):
     draws = list(actions(replay.GetRootActions()))
     present = next(a for a in reversed(draws) if a.flags & rd.ActionFlags.Present)
@@ -257,12 +316,13 @@ def inspect(replay):
             widths.extend(width)
             tips.extend(tip)
             angles.extend(angle)
-    checkpoint, templates = verify_bins(replay, vertex, rows)
+    checkpoint, templates, submitted = verify_bins(replay, vertex, rows)
 
     if os.environ.get("BOTW_SNOW_TURF_EXPORT_FIXTURE") == "1":
         fixture = {
             "lean_xz": checkpoint_vs["median_world_xz_over_y"],
-            "tiles": [{"origin": tile, "triangles": count} for tile, count in tiles.items()],
+            "tiles": [{"origin": tile, "triangles": count, "bins": submitted[tile]}
+                      for tile, count in tiles.items()],
         }
         (OUT / "snow-turf-fixture.json").write_text(json.dumps(fixture, indent=2))
 
@@ -296,12 +356,6 @@ def inspect(replay):
         replay.RemoveReplacement(fragment)
         replay.FreeTargetResource(suppress)
 
-    def changed(before, after, region, rgb_only=False):
-        x0, y0, x1, y1 = region
-        width = 3 if rgb_only else 4
-        offsets = (4 * (y * 1280 + x) for y in range(y0, y1) for x in range(x0, x1))
-        return sum(before[i:i + width] != after[i:i + width] for i in offsets)
-
     result = {"first_event": FIRST, "last_event": LAST, "draws": len(rows),
             "tiles": len(tiles), "triangles": triangles, "foreground_rect": ROI,
             "checkpoint_bin": checkpoint, "packed_vertex_templates": templates,
@@ -313,12 +367,16 @@ def inspect(replay):
     if measure_all:
         assert len(widths) == triangles
         result["native_turf_vertex_stage"] = vertex_summary(widths, tips, angles)
-    return result, turf_surface(last_depth, no_turf_depth, last_albedo)
+    cross_surface = None
+    if os.environ.get("BOTW_SNOW_SHORT_SCATTER") == "1":
+        result["short_scatter"], cross_surface = inspect_short_scatter(
+            replay, depth, albedo, backbuffer, present.eventId)
+    return result, turf_surface(last_depth, no_turf_depth, last_albedo), cross_surface
 
 
-def compare_viewer(replay, native, expected_triangles):
+def compare_viewer(replay, native, expected_triangles, native_cross):
     formats = {texture.resourceId: texture.format.Name() for texture in replay.GetTextures()}
-    draws = []
+    draws, cross, field_tail = [], None, None
     for action in actions(replay.GetRootActions()):
         if (not action.flags & rd.ActionFlags.Drawcall or not action.outputs
                 or formats.get(action.outputs[0]) != "R8G8_UNORM"):
@@ -326,19 +384,27 @@ def compare_viewer(replay, native, expected_triangles):
         replay.SetFrameEvent(action.eventId, False)
         pipe = replay.GetPipelineState()
         vertex = pipe.GetShaderReflection(VS)
+        if not vertex or vertex.entryPoint != "gbuffer_vertex":
+            continue
+        field_tail = action
         # The other field G-buffer writers in this baseline bind textures.
-        if (vertex and vertex.entryPoint == "gbuffer_vertex"
-                and not pipe.GetReadOnlyResources(PS)
-                and not pipe.GetReadOnlyResources(VS)):
+        pixel_resources = pipe.GetReadOnlyResources(PS)
+        if not pixel_resources and not pipe.GetReadOnlyResources(VS):
             draws.append(action)
+        if len(pixel_resources) == 1 and action.numIndices == 4446 * 6:
+            cross = action
     assert draws, "viewer capture has no procedural turf draws"
     replay.SetFrameEvent(draws[-1].eventId, True)
     pipe = replay.GetPipelineState()
     albedo = pipe.GetOutputTargets()[1].resource
     depth = pipe.GetDepthTarget().resource
-    depth_before = read(replay, draws[0].eventId - 1, depth)
-    depth_after = read(replay, draws[-1].eventId, depth)
-    albedo_after = read(replay, draws[-1].eventId, albedo)
+    end = field_tail.eventId
+    depth_after = read(replay, end, depth)
+    albedo_after = read(replay, end, albedo)
+    if cross:
+        depth_before = depth_without_draw(replay, draws[0].eventId, end, depth)
+    else:
+        depth_before = read(replay, draws[0].eventId - 1, depth)
     viewer = turf_surface(depth_after, depth_before, albedo_after)
     assert viewer, "procedural turf did not write visible camera depth"
 
@@ -353,8 +419,39 @@ def compare_viewer(replay, native, expected_triangles):
         angles.extend(lean)
     assert len(widths) == expected_triangles, "unexpected procedural turf triangle count"
 
+    result = {
+        "draws": len(draws), "first_event": draws[0].eventId, "last_event": draws[-1].eventId,
+        **vertex_summary(widths, tips, angles), **compare_surfaces(native, viewer),
+    }
+    if cross and native_cross:
+        without_cross = depth_without_draw(replay, cross.eventId, end, depth)
+        cross_surface = turf_surface(depth_after, without_cross, albedo_after)
+        assert cross_surface, "DrawCross did not write visible camera depth"
+        result["short_scatter"] = {
+            "viewer_event": cross.eventId, "submitted_cards": cross.numIndices // 6,
+            **compare_surfaces(native_cross, cross_surface),
+        }
+    return result
+
+
+def depth_without_draw(replay, draw, event, depth):
+    replay.SetFrameEvent(draw, True)
+    fragment = replay.GetPipelineState().GetShader(PS)
+    shader, error = replay.BuildTargetShader(
+        "main", rd.ShaderEncoding.GLSL, b"#version 450\nvoid main() { discard; }\n",
+        rd.ShaderCompileFlags(), PS)
+    assert shader != rd.ResourceId.Null(), error
+    replay.ReplaceResource(fragment, shader)
+    try:
+        return read(replay, event, depth)
+    finally:
+        replay.RemoveReplacement(fragment)
+        replay.FreeTargetResource(shader)
+
+
+def compare_surfaces(native, viewer):
     joint = native.keys() & viewer.keys()
-    assert joint, "native and viewer turf have no depth coverage in common"
+    assert joint, "native and viewer vegetation have no depth coverage in common"
     # Both were captured with the 1 m near plane. The native projection is
     # finite with a 25 km far plane and the viewer uses infinite reverse Z.
     native_metres = lambda value: 25000.0 / (25000.0 - 24999.0 * value)
@@ -363,10 +460,9 @@ def compare_viewer(replay, native, expected_triangles):
                 for p in joint]
     rgb_errors = [abs(a - b) for p in joint for a, b in zip(native[p][1], viewer[p][1])]
     return {
-        "draws": len(draws), "first_event": draws[0].eventId, "last_event": draws[-1].eventId,
-        **vertex_summary(widths, tips, angles),
         "foreground_native_pixels": len(native), "foreground_viewer_pixels": len(viewer),
         "foreground_overlap_pixels": len(joint),
+        "foreground_16px_cell_count_mae": cell_error(native, viewer),
         "foreground_depth_mae_m_on_overlap": statistics.mean(z_errors),
         "foreground_albedo_mae_srgb8_on_overlap": statistics.mean(rgb_errors),
         "foreground_native_rgb_median_on_overlap": [statistics.median(native[p][1][i] for p in joint)
@@ -374,6 +470,17 @@ def compare_viewer(replay, native, expected_triangles):
         "foreground_viewer_rgb_median_on_overlap": [statistics.median(viewer[p][1][i] for p in joint)
                                                     for i in range(3)],
     }
+
+
+def cell_error(native, viewer):
+    def coverage(surface):
+        return Counter((x // 16, y // 16) for x, y in surface)
+
+    a, b = coverage(native), coverage(viewer)
+    x0, y0, x1, y1 = ROI
+    cells = ((x, y) for y in range(y0 // 16, (y1 - 1) // 16 + 1)
+             for x in range(x0 // 16, (x1 - 1) // 16 + 1))
+    return statistics.mean(abs(a[cell] - b[cell]) for cell in cells)
 
 
 def replay_capture(path, inspect):
@@ -393,13 +500,13 @@ def replay_capture(path, inspect):
 with (OUT / "snow-turf-ab.log").open("w", buffering=1) as log:
     sys.stdout = sys.stderr = log
     try:
-        result, native_surface = replay_capture(NATIVE, inspect)
+        result, native_surface, cross_surface = replay_capture(NATIVE, inspect)
         print("Native turf readback complete, {} foreground pixels".format(len(native_surface)))
         viewer = os.environ.get("BOTW_SNOW_TURF_VIEWER")
         if viewer:
             result["viewer_comparison"] = replay_capture(
                 OUT / viewer, lambda replay: compare_viewer(replay, native_surface,
-                                                            result["triangles"]))
+                                                            result["triangles"], cross_surface))
         (OUT / "snow-turf-ab.json").write_text(json.dumps(result, indent=2))
         print(json.dumps(result, indent=2))
     except Exception:

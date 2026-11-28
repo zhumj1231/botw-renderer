@@ -3,6 +3,8 @@
 Run in RenderDoc Python with BOTW_DAY_NIGHT_DIR and BOTW_FOG_OUT.
 The comparison directory must contain active-flags-assets/grass/tuft.ktx2.
 If cross-card.ktx2 is present alongside it, compare every authored BC3 mip.
+Set BOTW_CROSS_CARD_SCENE=snow and point BOTW_DAY_NIGHT_DIR at the
+142924 capture to audit the shorter snow scatter and export its tile state.
 """
 
 import json
@@ -17,7 +19,9 @@ from pathlib import Path
 import renderdoc as rd
 
 OUT = Path(os.environ["BOTW_FOG_OUT"])
-NATIVE = next(Path(os.environ["BOTW_DAY_NIGHT_DIR"]).glob("*frame4188.rdc"))
+SNOW = os.environ.get("BOTW_CROSS_CARD_SCENE") == "snow"
+FRAME = 142924 if SNOW else 4188
+NATIVE = next(Path(os.environ["BOTW_DAY_NIGHT_DIR"]).glob("*frame{}.rdc".format(FRAME)))
 
 
 def find_draw(actions, event):
@@ -114,7 +118,7 @@ def morton_bin(card):
 
 
 def verify_templates(replay):
-    replay.SetFrameEvent(4588, True)
+    replay.SetFrameEvent(4467 if SNOW else 4588, True)
     pipeline = replay.GetPipelineState()
     attr, = (attribute for attribute in pipeline.GetVertexInputs() if attribute.used)
     buffer = pipeline.GetVBuffers()[attr.vertexBuffer]
@@ -144,12 +148,13 @@ def draws_in_range(actions, first, last):
 
 
 def verify_index_prefixes(replay, bin_counts):
-    """Check the sorted and full-template paths in the blocker pass of 4188."""
-    replay.SetFrameEvent(4621, True)
+    """Check the sorted and full-template paths for the selected scene."""
+    replay.SetFrameEvent(4467 if SNOW else 4621, True)
     key = replay.GetPipelineState().GetGraphicsPipelineObject()
     matched, full, tiles = 0, 0, {}
     wind, near_fade, distance_codes = None, None, {}
-    for draw in draws_in_range(replay.GetRootActions(), 4241, 6048):
+    region = (4467, 4962) if SNOW else (4241, 6048)
+    for draw in draws_in_range(replay.GetRootActions(), *region):
         replay.SetFrameEvent(draw.eventId, False)
         if replay.GetPipelineState().GetGraphicsPipelineObject() != key:
             continue
@@ -205,7 +210,8 @@ def verify_index_prefixes(replay, bin_counts):
         else:
             raise AssertionError((draw.eventId, start, bin_start))
         matched += 1
-    assert (full, matched, len(tiles), len(distance_codes)) == (1, 188, 22, 19)
+    expected = (1, 165, 20, 18) if SNOW else (1, 188, 22, 19)
+    assert (full, matched, len(tiles), len(distance_codes)) == expected
     fixture = os.environ.get("BOTW_CROSS_CARD_FIXTURE")
     if fixture:
         Path(fixture).write_text(json.dumps(
@@ -279,7 +285,7 @@ def report(replay, event, baked):
 
 
 def verify_authored_atlas(replay, baked):
-    replay.SetFrameEvent(4621, True)
+    replay.SetFrameEvent(4467 if SNOW else 4621, True)
     surface, = replay.GetPipelineState().GetReadOnlyResources(rd.ShaderStage.Pixel)
     resource = surface.descriptor.resource
     texture = next(t for t in replay.GetTextures() if t.resourceId == resource)
@@ -295,7 +301,8 @@ def verify_authored_atlas(replay, baked):
     return {"identical_mips": count, "bytes_per_mip": sizes}
 
 
-with (OUT / "ao-native-grass-input.log").open("w", buffering=1) as log:
+STEM = "snow-native-cross-input" if SNOW else "ao-native-grass-input"
+with (OUT / (STEM + ".log")).open("w", buffering=1) as log:
     sys.stdout = sys.stderr = log
     capture = rd.OpenCaptureFile()
     replay = None
@@ -303,17 +310,20 @@ with (OUT / "ao-native-grass-input.log").open("w", buffering=1) as log:
         assert capture.OpenFile(str(NATIVE), "", None) == rd.ResultCode.Succeeded
         status, replay = capture.OpenCapture(rd.ReplayOptions(), None)
         assert status == rd.ResultCode.Succeeded
-        baked = (OUT / "active-flags-assets/grass/tuft.ktx2").read_bytes()
-        blocker = report(replay, 4621, baked)
-        neighbor = report(replay, 4588, baked)
-        assert blocker["pipeline"] == neighbor["pipeline"]
         layout = verify_templates(replay)
-        result = {"blocker_draw": blocker, "neighbor_single_draw": neighbor, "cpu_layout": layout,
+        result = {"cpu_layout": layout,
                   "index_prefixes": verify_index_prefixes(replay, layout["morton_bin_counts"])}
-        atlas = OUT / "active-flags-assets/grass/cross-card.ktx2"
+        assets = Path(os.environ.get("BOTW_CROSS_CARD_ASSETS", str(OUT / "active-flags-assets")))
+        if not SNOW:
+            baked = (assets / "grass/tuft.ktx2").read_bytes()
+            blocker = report(replay, 4621, baked)
+            neighbor = report(replay, 4588, baked)
+            assert blocker["pipeline"] == neighbor["pipeline"]
+            result.update(blocker_draw=blocker, neighbor_single_draw=neighbor)
+        atlas = assets / "grass/cross-card.ktx2"
         if atlas.exists():
             result["authored_atlas"] = verify_authored_atlas(replay, atlas.read_bytes())
-        (OUT / "ao-native-grass-input.json").write_text(json.dumps(result, indent=2))
+        (OUT / (STEM + ".json")).write_text(json.dumps(result, indent=2))
         print(result)
     except Exception:
         traceback.print_exc()

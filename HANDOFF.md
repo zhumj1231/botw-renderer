@@ -111,11 +111,14 @@ now reproduces native cloud placement with `--cloud-shadow-offset` and
 uses the wind-driven fog route. Matched field HDR MAE is 0.14270
 (control 0.55268). The
 [3 m procedural turf fixture](docs/research/wiiu-fixed-camera-baselines.md#independent-live-turf)
-now writes live G-buffer depth and color. Across 2,860 triangles,
-median width matches to 0.002 mm. Blade root placement and heights
-remain visibly different. Continue with the tile density and native
-cluster writer, then the shorter scatter draws. Geometry validation
-uses the local capture without a running emulator or mounted game dump.
+now writes live G-buffer depth and color. Using per-bin counts reduces
+the foreground 16×16 cell coverage MAE from 47.44 to 41.33 pixels.
+The shorter DrawCross layer now runs in the same live snow baseline
+with 4,446 generated cards. The 108 shared foreground depth pixels
+show a substantial coverage residual. Continue with the native
+terrain-summary and tile-density writers. Keep the distinct E4967
+layer lower priority for this view. Both checks use local captures
+without a running emulator or mounted game dump.
 Record smaller discrepancies at their module checkpoints for later parity work.
 
 The first matched visual pair is in

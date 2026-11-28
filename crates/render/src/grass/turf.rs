@@ -29,6 +29,32 @@ pub(crate) struct TurfGeometry;
 struct Tile {
     origin: [f32; 2],
     triangles: usize,
+    /// Submitted triangle count from each Morton bin. Legacy fixtures sample
+    /// the same total over the whole tile.
+    bins: Option<[u16; 16]>,
+}
+
+impl Tile {
+    fn regions(&self) -> Vec<(Vec2, Vec2, usize)> {
+        let Some(bins) = self.bins else {
+            return vec![(Vec2::ZERO, Vec2::ONE, self.triangles)];
+        };
+        bins.into_iter()
+            .enumerate()
+            .filter(|&(_, count)| count != 0)
+            .map(|(code, count)| {
+                let x = (code & 1) | ((code >> 1) & 2);
+                let z = ((code >> 1) & 1) | ((code >> 2) & 2);
+                // Interior steps are 32 packed codes. The original bins
+                // clamp roots outside the nominal tile to the edge bins.
+                let edges =
+                    [0.0f32, 96.0, 128.0, 160.0, 255.0].map(|byte| 2.0 * byte / 255.0 - 0.5);
+                let start = Vec2::new(edges[x], edges[z]);
+                let end = Vec2::new(edges[x + 1], edges[z + 1]);
+                (start, end, usize::from(count))
+            })
+            .collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -56,6 +82,9 @@ impl TurfFixture {
             || state.tiles.iter().any(|tile| {
                 !(1..=MAX_PER_TILE).contains(&tile.triangles)
                     || !tile.origin.iter().all(|axis| axis.is_finite())
+                    || tile.bins.is_some_and(|bins| {
+                        bins.into_iter().map(usize::from).sum::<usize>() != tile.triangles
+                    })
             })
         {
             return Err("invalid turf lean, tile origin or triangle count".into());
@@ -74,9 +103,13 @@ impl TurfFixture {
                 let mut normals = Vec::with_capacity(positions.capacity());
                 let mut colors = Vec::with_capacity(positions.capacity());
                 let mut offsets = Vec::with_capacity(positions.capacity());
-                for _ in 0..tile.triangles {
-                    let xz = Vec2::from_array(tile.origin)
-                        + Vec2::new(random.unit(), random.unit()) * SIZE;
+                let roots = tile
+                    .regions()
+                    .into_iter()
+                    .flat_map(|(start, end, count)| std::iter::repeat_n((start, end), count));
+                for (start, end) in roots {
+                    let local = start + (end - start) * Vec2::new(random.unit(), random.unit());
+                    let xz = Vec2::from_array(tile.origin) + local * SIZE;
                     let (height, normal) = terrain_at(terrain, &mut cache, xz)
                         .ok_or_else(|| format!("missing terrain near {xz}"))?;
                     let (sin, cos) = (random.unit() * std::f32::consts::TAU).sin_cos();

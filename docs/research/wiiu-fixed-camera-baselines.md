@@ -340,3 +340,66 @@ visible direction and tone. The per-blade distribution and height
 profile remain prominent residuals. Check the native density and
 cluster inputs and the shorter scatter draws before refining
 sub-pixel turf rasterization.
+
+#### Spatial coverage and the shorter scatter layer
+
+The 18 turf tiles have 288 possible Morton bins and 75 submitted
+prefixes. A tile at (-3678, -2799) submits 344 triangles in bin 0
+alone. The new fixture optionally records 16 submission counts per
+tile. The viewer samples independently within each submitted
+bin's decoded interval. Its blade lengths, leaf shader and material
+match the previous viewer control. The counts are capture controls.
+The runtime selector and the nonuniform distribution within a bin
+remain to be recovered.
+
+| Turf spatial measurement for 142924 | Whole-tile sampling | Per-bin sampling |
+| --- | ---: | ---: |
+| Viewer foreground coverage (pixels) | 14,946 | 15,145 |
+| Coverage intersection with Wii U (pixels) | 2,427 | 3,369 |
+| Absolute coverage error (pixels per 16×16 screen cell) | 47.44 | 41.33 |
+| Depth MAE on the corresponding intersection (m) | 0.316 | 0.305 |
+| Albedo MAE on the corresponding intersection (sRGB8 codes) | 16.61 | 17.12 |
+
+The screen-cell error includes partial cells on the rectangle
+boundary. Each intersection uses the sampled positions from its own
+run. Run the comparison against `renderer-snow-turf-binned-142924_capture.rdc`
+to reproduce the per-bin row.
+
+The layer starting at E4467 uses the existing DrawCross templates.
+The generated records match 18,432 bytes of the two original
+templates, and both reordered copies match. One whole template
+and 165 bin-prefix draws cover 20 tiles of 10 m. All nine authored
+`GrassCrossAlb` BC3 mips match the locally baked texture. The
+32×128 atlas used by the other scatter group at E4967 is distinct.
+
+With `BOTW_SNOW_SHORT_SCATTER=1`, the suppression experiment
+reports the following changes against the final field buffers and
+presented image in the same foreground rectangle.
+
+| Disabled group | Full-frame depth pixels | Foreground depth pixels | Foreground albedo RGB pixels | Foreground display RGB pixels |
+| --- | ---: | ---: | ---: | ---: |
+| E4467 DrawCross | 32,878 | 1,432 | 239 | 10,824 |
+| E4967 alternate atlas | 2,465 | 0 | 0 | 0 |
+
+To reconstruct the DrawCross batch, use
+[validate_native_ao_grass.py](../../tools/research/validate_native_ao_grass.py)
+with `BOTW_CROSS_CARD_SCENE=snow`, `BOTW_DAY_NIGHT_DIR` set to
+the original capture directory, and `BOTW_CROSS_CARD_FIXTURE` set
+to a local output JSON path. Point `BOTW_CROSS_CARD_ASSETS` at a
+bake with the authored grass atlas to verify its mips. Pass the
+generated JSON to `--cross-card-fixture` alongside the turf fixture
+and the same snow-day camera and time.
+
+The combined capture `renderer-snow-turf-cross-142924_capture.rdc`
+contains one live DrawCross G-buffer batch, E13426, with **4,446
+generated cards**. Suppressing only its renderer fragment shader
+changes **1,955 foreground depth pixels** after both vegetation
+layers have drawn. Wii U changes 1,432, with 108 pixels in common.
+On that common coverage the depth MAE is **0.349 m** and RT1 albedo
+MAE is **17.26 sRGB8 codes**. The same template and mip content are
+verified upstream. The measured overlap leaves significant runtime
+geometry or alpha-coverage differences, including the existing
+terrain-summary and wind substitutions in the DrawCross viewer.
+The combined display still shows warm glints on the lit slope and
+sharper dark bands in shadow. Keep the combined capture as a control
+for separating these visible color and coverage differences.
