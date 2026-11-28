@@ -13,6 +13,18 @@ records the current checkpoint and how to run the renderer.
 For a walkthrough of the outdoor frame and the seven study topics,
 read the [Chinese field guide](reading-an-outdoor-frame.zh-CN.md).
 
+## Terminology
+
+Use standard English graphics terms in all research notes, including
+Chinese-language explanations. Copy capture labels, shader identifiers,
+resource names, and attachment channels verbatim and preserve their case.
+Use the exact API or replay format identifier where format matters.
+When a pass has no verified native name, give it a descriptive name and
+identify it as such on first use. Expand abbreviations on first use where
+helpful. For example, use `screen-space ambient occlusion (SSAO)`,
+`depth- and normal-guided upsampling`, and `four-tap footprint`
+for the respective algorithm, operation, and sample footprint.
+
 ## Visual parity priorities
 
 Use the fixed-camera pairs and representative motion to prioritize
