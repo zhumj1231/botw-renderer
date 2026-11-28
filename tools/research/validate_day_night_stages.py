@@ -1,6 +1,7 @@
 """Compare fixed native and viewer captures across the field and display stages.
 
 BOTW_STAGE_MATCH_FIELD=1 adds a full-resolution terrain material cohort.
+BOTW_STAGE_FIELD_LIGHTING=1 also audits the terrain composition inputs.
 BOTW_STAGE_PAIRS can specify a JSON map of frame IDs to viewer capture paths.
 """
 import json, math, os, struct, sys, traceback
@@ -14,6 +15,7 @@ reference = Path(os.environ["BOTW_DAY_NIGHT_DIR"])
 stage = rd.ShaderStage.Pixel
 check_ao = os.environ.get("BOTW_COMPARE_EXPAND_INPUTS") == "1"
 match_field = os.environ.get("BOTW_STAGE_MATCH_FIELD") == "1"
+field_lighting = match_field and os.environ.get("BOTW_STAGE_FIELD_LIGHTING") == "1"
 report_name = os.environ.get("BOTW_STAGE_REPORT", "day-night-stage-validation")
 check_overlay = os.environ.get("BOTW_STAGE_SKIP_SKY_OVERLAY") != "1"
 match_corner = tuple(int(value) for value in os.environ.get("BOTW_STAGE_MATCH_CORNER", "1,1").split(","))
@@ -259,6 +261,10 @@ def read_replay(c, frame, native):
         result["depth"]=read(binding)
     for index,key in enumerate(("shadow","fog","diffuse")):
         result[key]=read(p.GetOutputTargets()[index])
+    if field_lighting:
+        pre_targets = {key: p.GetOutputTargets()[index]
+                       for index, key in enumerate(("shadow", "fog", "diffuse"))}
+        pre_targets["guide"] = p.GetOutputTargets()[4]
     result["pre_event"]=e
     e,p=selected(ds,"hdr_compose")
     if native:
@@ -269,9 +275,86 @@ def read_replay(c, frame, native):
         b=matching_input(p,lambda t:t.width==1280 and t.height==720 and t.format.Name()=="R16G16B16A16_FLOAT")
     result["hdr"]=read(b)
     result["hdr_event"]=e
+    if field_lighting:
+        result["composition"] = field_composition(c, actions, textures, result["pre_event"],
+                                                  e, pre_targets, read, native)
     if check_overlay:
         result["sky_overlay"] = sky_overlay(c, actions, textures, e, native)
     return result
+
+
+def field_composition(replay, actions, textures, pre_event, display_event, targets, read, native):
+    """Read the attachments bound by the full-resolution field composition shader."""
+    fmt = "R11G11B10_FLOAT" if native else "R16G16B16A16_FLOAT"
+    # Cemu materializes fresh Vulkan resources for the later shader views.
+    native_slots = {"depth": 6, "guide": 7, "diffuse": 10, "shadow": 11, "fog": 13}
+    for action in reversed(actions) if native else actions:
+        if (not pre_event < action.eventId < display_event
+                or not action.flags & rd.ActionFlags.Drawcall
+                or action.numIndices not in (3, 4, 6)
+                or not native and action.instanceOffset != 4):
+            continue
+        target = textures.get(action.outputs[0]) if action.outputs else None
+        if not target or (target.width, target.height, target.format.Name()) != (1280, 720, fmt):
+            continue
+        replay.SetFrameEvent(action.eventId, False)
+        pipe = replay.GetPipelineState()
+        resources = pipe.GetReadOnlyResources(stage)
+        if native:
+            reflection = pipe.GetShaderReflection(stage)
+            bound = {reflection.readOnlyResources[item.access.index].name: item.descriptor
+                     for item in resources if reflection and item.descriptor.resource in textures
+                     and textures[item.descriptor.resource].width == 640}
+            expected = {"depth": "R32_FLOAT", "guide": "R8_UNORM", "shadow": "R8G8B8A8_UNORM",
+                        "diffuse": "R11G11B10_FLOAT", "fog": "R11G11B10_FLOAT"}
+            bindings = {key: bound.get("textureUnitPS{}".format(slot)) for key, slot in native_slots.items()}
+            if any(not desc or textures[desc.resource].format.Name() != expected[key]
+                   for key, desc in bindings.items()):
+                continue
+        else:
+            bound = {item.descriptor.resource: item.descriptor for item in resources}
+            if not all(desc.resource in bound for desc in targets.values()):
+                continue
+            bindings = {key: bound[desc.resource] for key, desc in targets.items()}
+        replay.SetFrameEvent(action.eventId, True)
+        result = {key: read(binding) for key, binding in bindings.items()}
+        result["hdr"] = read(pipe.GetOutputTargets()[0])
+        result["event"] = action.eventId
+        if native:
+            source = targets["diffuse"]
+            usage = replay.GetUsage(source.resource)
+            writes = sorted({use.eventId for use in usage if pre_event < use.eventId < action.eventId
+                             and use.usage == rd.ResourceUsage.ColorTarget})
+            groups = []
+            for event in writes:
+                if not groups or event > groups[-1][-1] + 12:
+                    groups.append([])
+                groups[-1].append(event)
+            result["diffuse_checkpoints"] = []
+            actions_by_event = {draw.eventId: draw for draw in actions}
+            for group in groups:
+                # Isolate the first two draws in a long cluster from the accumulated result.
+                checkpoints = (group[0], group[1], group[-1]) if len(group) > 8 else (group[-1],)
+                for event in checkpoints:
+                    replay.SetFrameEvent(event, True)
+                    state = replay.GetPipelineState()
+                    draw = actions_by_event[event]
+                    outputs = state.GetOutputTargets()
+                    blends = state.GetColorBlends()
+                    attachments = []
+                    for index, output in enumerate(outputs):
+                        if output.resource == source.resource and index < len(blends):
+                            blend = blends[index]
+                            attachments.append({
+                                "slot": index, "layer": output.firstSlice, "enabled": blend.enabled,
+                                "rgb": [str(blend.colorBlend.source), str(blend.colorBlend.operation),
+                                        str(blend.colorBlend.destination)],
+                            })
+                    signature = {"indices": draw.numIndices, "instances": draw.numInstances,
+                                 "pixel_shader": str(state.GetShader(stage)), "attachments": attachments}
+                    result["diffuse_checkpoints"].append((group[0], event, read(source), signature))
+        return result
+    raise ValueError("Field composition not found (native={})".format(native))
 
 
 def field_inputs(replay, actions, textures, before):
@@ -295,6 +378,90 @@ def field_inputs(replay, actions, textures, before):
         (1280, 720, 1280 * 720 * stride) for stride in (2, 4, 4, 4)]
     replay.SetFrameEvent(before, True)
     return {"event": draw.eventId, "maps": maps}
+
+
+def compare_composition(a, b, cohort):
+    """Estimate upstream value and guide-weight deltas on common four-tap terrain."""
+    sides = (a, b)
+    inputs = ("shadow", "fog", "diffuse")
+    by_stage = {key: [] for key in ("shadow", "fog", "diffuse", "compose_hdr")}
+    before_composition = {key: [] for key in inputs}
+    checkpoints = {end: [] for _, end, _, _ in a["composition"]["diffuse_checkpoints"]}
+    diffuse_probes = []
+    for x, y in cohort:
+        hx, hy = x / 2 - 0.25, y / 2 - 0.25
+        tx, ty = math.floor(hx), math.floor(hy)
+        taps = ((tx, ty), (tx + 1, ty), (tx, ty + 1), (tx + 1, ty + 1))
+        if any(pixel(side["class"], u, v) != 1028 for side in sides for u, v in taps):
+            continue
+        weights = []
+        for native, side in zip((True, False), sides):
+            maps = side["field"]["maps"]
+            composition = side["composition"]
+            depth = pixel(maps[3], x, y)
+            z = 25000 / (25000 - 24999 * depth) if native else 1 / depth
+            i = (1280 * y + x) * 4
+            normal = sum(maps[2][3][i:i+3]) / 765
+            scale = 2 / (z * math.tan(math.radians(25)))
+            guides = []
+            for u, v in taps:
+                guide = pixel(composition["guide"], u, v)
+                if native:
+                    guide = (1 + 24999 * pixel(composition["depth"], u, v), guide)
+                guides.append(guide)
+            if not all(d > 0 for d, _ in guides):
+                break
+            tl, tr, bl, br = (abs(d - z) * scale + 4 * abs(n - normal) for d, n in guides)
+            dx, dy = tl - br, bl - tr
+            fx, fy = clamp(hx - tx + dx + dy), clamp(hy - ty + dx - dy)
+            weights.append(((1-fx)*(1-fy), fx*(1-fy), (1-fx)*fy, fx*fy))
+        if len(weights) != 2:
+            continue
+
+        def sample(image, w):
+            values = [pixel(image, u, v) for u, v in taps]
+            return tuple(sum(value * weight for value, weight in zip(axis, w)) for axis in zip(*values))
+
+        for key in inputs:
+            native = sample(a["composition"][key], weights[0])
+            shared = sample(b["composition"][key], weights[0])
+            viewer = sample(b["composition"][key], weights[1])
+            by_stage[key].append((native, shared, viewer))
+            before_composition[key].append((sample(a[key], weights[0]), native,
+                                            sample(b[key], weights[1]), viewer,
+                                            sample(b[key], weights[0])))
+        previous = sample(a["diffuse"], weights[0])
+        increment = [v - u for u, v in zip(previous, by_stage["diffuse"][-1][0])]
+        diffuse_probes.append((max(increment), (x, y), increment))
+        for _, end, image, _ in a["composition"]["diffuse_checkpoints"]:
+            value = sample(image, weights[0])
+            checkpoints[end].append((previous, value))
+            previous = value
+        by_stage["compose_hdr"].append(tuple(pixel(side["composition"]["hdr"], x, y)[:3] for side in sides))
+
+    def differences(rows, lhs, rhs):
+        delta = [[v - u for u, v in zip(row[lhs], row[rhs])] for row in rows]
+        return {"signed_median": [statistics.median(axis) for axis in zip(*delta)],
+                "mae": [statistics.mean(abs(v) for v in axis) for axis in zip(*delta)]}
+
+    return {"samples": len(by_stage["compose_hdr"]),
+            "receiver_samples": len(cohort),
+            "events": [side["composition"]["event"] for side in sides],
+            "native_diffuse_increase_probes": [
+                {"xy": xy, "increment": rgb}
+                for score, xy, rgb in sorted(diffuse_probes, reverse=True)[:4] if score > 0],
+            "native_diffuse_write_groups": [
+                {"group_first_event": first, "checkpoint_event": end, "draw": signature,
+                 **differences(checkpoints[end], 0, 1)}
+                for first, end, _, signature in a["composition"]["diffuse_checkpoints"]],
+            "guide_layouts": [side["composition"]["guide"][:3] for side in sides],
+            **{k: {"total": differences(by_stage[k], 0, 2),
+                   "value_delta_at_native_weights": differences(by_stage[k], 0, 1),
+                   "weight_delta_on_viewer_values": differences(by_stage[k], 1, 2),
+                   "preshading_delta_at_native_weights": differences(before_composition[k], 0, 4),
+                   "native_preshading_to_bound": differences(before_composition[k], 0, 1),
+                   "viewer_preshading_to_bound": differences(before_composition[k], 2, 3)} for k in inputs},
+            "compose_hdr": differences(by_stage["compose_hdr"], 0, 1)}
 
 
 def compare_field_material(a, b):
@@ -355,7 +522,7 @@ def compare_field_material(a, b):
         "metal_exact": sum(s[2] == 0 for s in material_errors),
         "albedo_flags_exact": sum(s[3] for s in material_errors),
     } if material_errors else {}
-    return {"events": [a["field"]["event"], b["field"]["event"]],
+    report = {"events": [a["field"]["event"], b["field"]["event"]],
             "layouts": [[image[2] for image in result["field"]["maps"]] for result in (a, b)],
             "normal_gloss_examples": [
                 {"xy": [x, y], "raw_bytes": [
@@ -365,6 +532,9 @@ def compare_field_material(a, b):
                     1, len(cohorts["same_depth_and_albedo"]) // 8)][:8]],
             "depth_albedo_cohort_material_errors": errors,
             **{name: summarize(points) for name, points in cohorts.items()}}
+    if field_lighting:
+        report["composition"] = compare_composition(a, b, cohorts["same_gbuffer"])
+    return report
 
 
 def sky_overlay(replay, actions, textures, display_event, native):
@@ -454,6 +624,10 @@ def pixel(image,x,y):
         return struct.unpack_from("<H",data,offset)[0]
     if fmt=="R8G8B8A8_UNORM":
         return tuple(data[offset:offset+4])
+    if fmt=="R8_UNORM":
+        return data[offset] / 255
+    if fmt=="R32G32_FLOAT":
+        return struct.unpack_from("<2f", data, offset)
     raise ValueError(fmt)
 
 def compare(a,b):

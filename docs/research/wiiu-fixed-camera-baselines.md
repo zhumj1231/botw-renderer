@@ -853,6 +853,69 @@ input, with a small RT3 effect in this camera. The next
 comparison can use those 465 pixels as a downstream lighting
 control and trace terrain normal assembly on the rest.
 
+#### Field composition with matched G-buffer receivers
+
+Used `validate_day_night_stages.py` with
+`BOTW_STAGE_MATCH_FIELD=1`, `BOTW_STAGE_FIELD_LIGHTING=1` and
+`BOTW_STAGE_MATCH_CORNER=0,0` on 4188 (authored mip chain) and
+142924 (linear decode). Of the 465 and 19 G-buffer matches,
+434 and 16 also have four valid class-4 taps in both captures.
+The comparison reconstructs the depth- and normal-guided
+bilinear weights on the CPU using the captured guides.
+It holds the weights fixed to measure the input value delta,
+then changes only the weights on the viewer inputs.
+
+| Frame and stage | Input value delta, mean absolute RGB | Weight-only delta, mean absolute RGB |
+| --- | --- | --- |
+| 4188 Pre-Shading Diffuse | (0.06018, 0.03385, 0.01537) | — |
+| 4188 bound Diffuse | (0.36445, 0.26340, 0.11949) | (0.00300, 0.00237, 0.00105) |
+| 4188 bound Fog | (0.03954, 0.04791, 0.01996) | (0.00045, 0.00057, 0.00027) |
+| 142924 bound Diffuse | (0.03733, 0.07125, 0.15593) | (0.00023, 0.00046, 0.00103) |
+
+These are linear attachment values. For 4188, Shadow.B
+(transmittance) has 14.45 codes of input value MAE and 0.19
+codes of weight-only MAE. Shadow.R (sun visibility) has 6.67
+and 5.44 codes respectively. Weight choice can still matter on
+shadow edges. The captured composition HDR at E12911 versus
+E21091 has a signed median RGB delta of (+0.03040, +0.03979,
++0.01917), viewer minus original. Output formats are
+`R11G11B10_FLOAT` and `R16G16B16A16_FLOAT` respectively.
+
+The original `field_hybrid` shader reads reduced depth at PS6,
+`Upscale` at PS7, the two-layer `Diffuse` at PS10, `Shadow`
+at PS11 and `Fog` at PS13. Capturing the inputs at the consumer
+matters because Cemu copies the original targets into distinct
+Vulkan resources and Diffuse is written again between the
+Pre-Shading and composition draws.
+
+In 4188, the writes ending at E11401, E12462 and E12476 have
+zero layer-0 effect in this cohort after E11389. E12585 targets
+only layer 1. The E12593–E12827 cluster includes indexed draws
+with `One + One` additive blending into layer 0 and layer 1.
+By E12827 the layer-0 increment has median RGB
+(+0.10018, +0.07872, +0.03906) and MAE (0.30889, 0.24288,
+0.11771). At half-resolution texel (429,223), direct readback
+at consecutive draws E12704 and E12706 places the red change
+from 0.3984375 to 28.5 on the 864-index draw E12706.
+The viewer's Diffuse is unchanged between its
+Pre-Shading and composition. In 142924 the original gives
+zero layer-0 change at the 16 tested receivers. The village
+evidence matches the location of the previously traced
+`LightPrePass`; contributor identities and frame-wide coverage
+still need verification. The viewer currently evaluates
+Bevy local lights in full-resolution composition
+(`SI-LGT-11`). The next A/B is to isolate the
+additive light volumes and reproduce their contribution to
+both layers, using the snow view as a control.
+
+The public literature search on 2026-11-29 used
+`BotW DeferredMain preshading_field field_hybrid RenderDoc`
+and `joint bilateral upsampling depth deferred lighting`.
+[Kopf et al., Joint Bilateral Upsampling](https://www.johanneskopf.de/publications/jbu/index.html)
+is background for guided reconstruction. The specific
+four-tap coordinate shift and Diffuse writes above are based
+on the BotW shader and captures.
+
 In the viewer, bypassing DrawCross increases the count of
 strongly warm display pixels in the foreground ROI from 1,044
 to 1,690 as the surfaces underneath become visible. The effect
