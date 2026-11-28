@@ -127,8 +127,9 @@ and explicit mip are verified in the
 [cross-scene audit](docs/research/wiiu-fixed-camera-baselines.md#cross-scene-terrain-summary-origin-and-native-writer).
 The snow half-sample shift worsens a second baked LOD7 scene.
 Hateno night mixes the 125 m source with its 250 m parent
-at the same GPU mip. Follow the source-tile pair across camera
-updates to establish transition timing before generalizing the lookup.
+at the same GPU mip. Movement frame 100803 E195 reads two adjacent
+baked tiles from different UV regions of layer 6 at mip 2.
+Track residency per subresource and UV region across camera updates.
 Keep the distinct E4967 layer lower priority for this view. Both
 checks use local captures without a running emulator or mounted game dump.
 Record smaller discrepancies at their module checkpoints for later parity work.

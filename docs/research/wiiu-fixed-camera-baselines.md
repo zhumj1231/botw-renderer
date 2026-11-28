@@ -631,7 +631,21 @@ layer 6 and matches a different 250 m tile, `56000006CD`.
 Array layer and source world tile should therefore be tracked
 separately across locations.
 
-Next follow per-draw tile selection through additional camera
-updates to recover the residency and transition policy. The
-observed parent pairing does not establish when or where it is
-used elsewhere.
+In consecutive movement frames 100801–100803, the summary
+transform stays fixed and all 30 traced primary samples use
+layer 6, mip 2, with a 250 m world span. None of the selected
+points enter the secondary branch. Where the bake lookup is
+interior, the matching source tile beats both neighboring
+candidates at all 26 points. Per-frame mean absolute errors
+are 1.45, 0.97 and 0.64 cm. The closest wrong tile across all
+these comparisons differs by 1.06 m.
+
+Within **one draw** (100803 E195), layer 6 at mip 2 reads
+world tile `56000006C7` near wrapped V=0.986 and
+`56000006CD` near V=0.046. The matching tile errors at those
+points are 0.2–1.1 cm, and alternate tile errors are at least
+9.17 m. An array layer can therefore contain contributions
+from multiple world tiles even within one draw. Resolve residency
+per UV region and subresource, and use captures with larger
+camera displacement to observe summary recentering independently
+from the child/parent blend.
