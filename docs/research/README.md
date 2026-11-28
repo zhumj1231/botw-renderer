@@ -97,7 +97,7 @@ establish a whole-module visual score.
 | Item | Largest remaining gap in the audited scope | Acceptance check |
 | --- | --- | --- |
 | 1. Shadows | Live cascade placement and its interaction with the set of casters, especially after camera motion | Use the fixed-camera projection override as a control, then compare moving-camera cascade and receiver coverage with the runtime builder enabled. |
-| 2. AO | Foliage and ground cover missing from the depth input near contact edges | Compare independent depth-writer coverage before auditing Expand blue again. Keep the single-fragment DrawCross UV case for the final pass. |
+| 2. AO | Foliage and ground-cover depth coverage near contact edges | The native height summary uses fixed world-aligned addressing. Recover the update region and the live DrawCross inputs, then compare independent depth-writer coverage and Expand blue. |
 | 3. Indirect light | Recentring the environment capture after travel and initializing the filtered mips | Inspect the cube center, face ages and terrain-bound mips before and after translation. |
 | 4. Atmosphere and day/night | Native projected-haze activation and concentration in live weather | Compare mask and HDR at known activation states. Retain the fixed-input raster and composite as controls. |
 | 5. Weather | Dynamic rainfall drying and original snowfall emitter behavior | Compare wetness and HDR while other lighting inputs are held fixed. Check live flakes separately from snowy surface material. |
@@ -107,6 +107,26 @@ establish a whole-module visual score.
 The snow-day ground-cover comparison is the current fully local
 visual test. Prioritize broad blade coverage and the missing short
 scatter layer over sub-pixel matches on individual blades.
+
+### Three-pair visual checkpoint
+
+These are three original-game condition pairs at fixed poses. Inspect
+each original frame against the corresponding viewer output before
+using the pair to judge whether the change in conditions is reproduced.
+The latest available comparisons include controlled inputs for some
+passes. A close controlled pass is evidence for that pass and setup.
+
+| Pair | Closest verified result | Visible differences in the available viewer images |
+| --- | --- | --- |
+| Village clear day / clear night (4188 / 12902) | The AO kernel agrees within one 8-bit code when replayed with each frame's depth. The native-projection night shadow control reaches 1.21 codes MAE on its audited subset after excluding player-shadow candidates. | Grass and ground contact differ in daylight. Night windows, nearby lighting and ground coverage still differ. |
+| Hillside clear / rain (78333 / 85916) | The rain-state shadow visibility reaches 1.93 codes Expand R MAE on matched terrain. | The clear terrain palette looks close at scene scale. Rain streaks, low haze, wetness and the foreground grass are visible differences in the compared outputs. |
+| Snowy slope night / day (133790 / 142924) | The controlled daylight run reproduces the broad shadow boundary and blue valley haze. The night shadow visibility reaches 0.18 codes Expand R MAE on matched terrain. | Night fog and snow particles differ. In daylight the foreground grass coverage and color remain visibly different, including in the DrawCross height-offset control. |
+
+The [paired readbacks](wiiu-fixed-camera-baselines.md) and
+[day/night AO audit](wiiu-deferred-shading.md#ssao-depth-source-isolation)
+document the masks, settings and error units. In the existing final-image
+comparisons, all three pairs still have visible differences. The remaining
+pair in the baseline set, rain / post-rain, is a separate drying check.
 
 ## Baseline for repeated comparison
 
