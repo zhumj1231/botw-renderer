@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::MaterialInfo;
+use crate::model::{MaterialInfo, PointLightLocator};
 use crate::{FormatError, Result};
 
 const GLB_MAGIC: &[u8; 4] = b"glTF";
@@ -23,6 +23,8 @@ pub(crate) const TRIANGLES: u32 = 4;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Gltf {
     pub asset: Asset,
+    #[serde(default, skip_serializing_if = "ModelExtras::is_empty")]
+    pub extras: ModelExtras,
     #[serde(default)]
     pub scene: u32,
     #[serde(default)]
@@ -43,6 +45,19 @@ pub(crate) struct Gltf {
     pub buffer_views: Vec<BufferView>,
     #[serde(default)]
     pub buffers: Vec<Buffer>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ModelExtras {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub point_light_locators: Vec<PointLightLocator>,
+}
+
+impl ModelExtras {
+    fn is_empty(&self) -> bool {
+        self.point_light_locators.is_empty()
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]

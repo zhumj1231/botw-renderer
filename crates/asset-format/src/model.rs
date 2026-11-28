@@ -33,13 +33,14 @@
 //! - one level of detail per shape (the viewer keeps none for skinned
 //!   loads).
 //!
-//! Static models write none of this, so their files are as before.
+//! Static models do not write skin data. Models with BFRES point-light
+//! locators also carry their names and accumulated transforms in GLB extras.
 
 use serde::{Deserialize, Serialize};
 
 use crate::glb::{
-    ARRAY_BUFFER, Asset, Attributes, Glb, Gltf, GltfMaterial, Mesh, MeshExtras, Node, Primitive,
-    PrimitiveExtras, Scene, Skin, TRIANGLES, Writer,
+    ARRAY_BUFFER, Asset, Attributes, Glb, Gltf, GltfMaterial, Mesh, MeshExtras, ModelExtras, Node,
+    Primitive, PrimitiveExtras, Scene, Skin, TRIANGLES, Writer,
 };
 use crate::{FormatError, Result};
 
@@ -52,6 +53,16 @@ pub struct Model {
     pub shapes: Vec<Shape>,
     /// The bones of a skinned model (empty for static ones).
     pub skeleton: Vec<Bone>,
+    /// Model-space point-light locators from the BFRES bind pose.
+    pub point_light_locators: Vec<PointLightLocator>,
+}
+
+/// A named model-space point-light locator, without lighting parameters.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PointLightLocator {
+    pub name: String,
+    /// Affine transform in the GLB model coordinates, column-major.
+    pub model_from_locator: [f32; 16],
 }
 
 /// A bone of a skinned model in its bind pose.
@@ -545,6 +556,9 @@ impl Model {
         }
         let gltf = Gltf {
             asset: Asset::ours(),
+            extras: ModelExtras {
+                point_light_locators: self.point_light_locators.clone(),
+            },
             scene: 0,
             scenes: vec![Scene {
                 name: self.name.clone(),
@@ -649,6 +663,7 @@ impl Model {
                 .collect(),
             shapes,
             skeleton,
+            point_light_locators: gltf.extras.point_light_locators,
         })
     }
 
@@ -720,6 +735,7 @@ mod tests {
                 ..Default::default()
             }],
             skeleton: Vec::new(),
+            point_light_locators: Vec::new(),
         };
         let glb = model.to_glb().unwrap();
         assert_eq!(glb.len() % 4, 0);
@@ -732,9 +748,25 @@ mod tests {
             "TEXCOORD_1",
             "second_uv",
             "character_maps",
+            "pointLightLocators",
         ] {
             assert!(!json.contains(absent), "{absent}");
         }
+        let mut with_locator = model.clone();
+        with_locator.point_light_locators.push(PointLightLocator {
+            name: "IC_Po_Test".into(),
+            #[rustfmt::skip]
+            model_from_locator: [
+                1.0, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0,
+                0.0, 0.0, 1.0, 0.0,
+                4.0, 5.0, 6.0, 1.0,
+            ],
+        });
+        let glb = with_locator.to_glb().unwrap();
+        assert!(!String::from_utf8_lossy(&glb).contains("skins"));
+        assert_eq!(Model::from_glb(&glb).unwrap(), with_locator);
+
         // A translucent G-buffer material with vertex colours and the
         // second UV set.
         let mut water = model.clone();
@@ -857,6 +889,7 @@ mod tests {
                 bone("Spine", Some(0), 1.0),
                 bone("Head", Some(1), 1.5),
             ],
+            point_light_locators: Vec::new(),
         };
         let glb = model.to_glb().unwrap();
         assert_eq!(Model::from_glb(&glb).unwrap(), model);

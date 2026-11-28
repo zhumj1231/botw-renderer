@@ -297,6 +297,16 @@ fn bake_model(
     let bones = bone_world_matrices(model);
     let mut baked = BakedModel {
         name: model.name.clone(),
+        point_light_locators: model
+            .bones
+            .iter()
+            .zip(&bones)
+            .filter(|(bone, _)| bone.name.starts_with("IC_Po_"))
+            .map(|(bone, transform)| asset_format::model::PointLightLocator {
+                name: bone.name.clone(),
+                model_from_locator: transform.to_cols_array(),
+            })
+            .collect(),
         skeleton: if skinned {
             bone_binds(model, &bones)
         } else {
