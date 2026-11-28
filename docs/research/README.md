@@ -133,8 +133,9 @@ composition and exposes a second layer read by water.
 - Item 2 now has a channel A/B on the recorded 160×160 summary.
   Flattening R/G with B/A unchanged reduces shared DrawCross depth
   coverage from 1,103 to 304 pixels. Baked terrain normals at recorded
-  heights retain 1,110 shared pixels. Prioritize the runtime B (height)
-  source in this snow view.
+  heights retain 1,110 shared pixels. Replacing only the height
+  drops overlap to 107 pixels. Trace the runtime B (height)
+  source and phase in this snow view.
 - Item 3 existing motion triplets measure the partial face updates
   and a stable capture center over centimetre-scale motion. Longer
   displacement recording is needed to check recentering and can wait

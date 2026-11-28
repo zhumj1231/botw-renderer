@@ -40,6 +40,9 @@ struct State {
     /// SI-GRS-11: hold recorded height fixed while testing baked normals.
     #[serde(default)]
     summary_use_baked_normals: bool,
+    /// SI-GRS-11: hold recorded normals fixed while testing baked heights.
+    #[serde(default)]
+    summary_use_baked_heights: bool,
     tiles: Vec<Tile>,
 }
 
@@ -94,8 +97,10 @@ impl CrossCardFixture {
         {
             return Err("invalid cross-card tile density, size, camera or summary shift".into());
         }
-        if state.summary_use_baked_normals && state.summary_rgba16.is_none() {
-            return Err("summary_use_baked_normals requires summary_rgba16".into());
+        if (state.summary_use_baked_normals || state.summary_use_baked_heights)
+            && state.summary_rgba16.is_none()
+        {
+            return Err("a mixed summary requires summary_rgba16".into());
         }
         let native_atlas = assets.join(paths::GRASS_CROSS);
         let atlas = if native_atlas.exists() {
@@ -232,9 +237,21 @@ fn make_mesh(
                 let local = Vec2::from_array(scatter::position(vertex));
                 let xz = Vec2::from_array(tile.origin) + local * super::buffer::TUFT_TILE;
                 let surface = match summary {
-                    Some(summary) if state.summary_use_baked_normals => {
-                        terrain_at(sampler, &mut ground, xz).map(|(_, normal)| {
-                            let (height, _) = summary.sample(xz);
+                    Some(summary)
+                        if state.summary_use_baked_normals || state.summary_use_baked_heights =>
+                    {
+                        let (height, normal) = summary.sample(xz);
+                        terrain_at(sampler, &mut ground, xz).map(|(baked_height, baked_normal)| {
+                            let height = if state.summary_use_baked_heights {
+                                baked_height
+                            } else {
+                                height
+                            };
+                            let normal = if state.summary_use_baked_normals {
+                                baked_normal
+                            } else {
+                                normal
+                            };
                             (height, normal)
                         })
                     }

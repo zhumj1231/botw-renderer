@@ -732,12 +732,12 @@ upward decoded normal. Use the same camera, frozen animation, lighting,
 tile parameters, and 4,446 submitted cards. Compare the two captures
 against native 142924 with `BOTW_SNOW_SHORT_SCATTER=1`.
 
-| Foreground metric | Recorded R/G/B/A | Flat R/G, recorded B/A | Baked terrain normals, recorded B |
-| --- | ---: | ---: | ---: |
-| Viewer DrawCross depth footprint (pixels) | 1,694 | 606 | 1,716 |
-| Depth coverage shared with native (pixels) | 1,103 | 304 | 1,110 |
-| Depth MAE on the respective overlap (cm) | 0.21 | 0.55 | 0.20 |
-| RT1 RGB MAE on the respective overlap (sRGB8 codes) | 2.73 | 4.01 | 2.74 |
+| Foreground metric | Recorded R/G/B/A | Flat R/G, recorded B/A | Baked terrain normals, recorded B | Recorded normals, baked height |
+| --- | ---: | ---: | ---: | ---: |
+| Viewer DrawCross depth footprint (pixels) | 1,694 | 606 | 1,716 | 1,931 |
+| Depth coverage shared with native (pixels) | 1,103 | 304 | 1,110 | 107 |
+| Depth MAE on the respective overlap (cm) | 0.21 | 0.55 | 0.20 | 34.99 |
+| RT1 RGB MAE on the respective overlap (sRGB8 codes) | 2.73 | 4.01 | 2.74 | 17.65 |
 
 The renderer uses the decoded normal for card sink, bend direction,
 and the view-dependent atlas V term. The A/B measures their combined
@@ -748,7 +748,12 @@ to test the viewer's existing terrain-derived normals at
 recorded heights. They preserve the recorded summary's overlap
 and depth error in this view. In the surveyed snow foreground,
 prioritize the runtime B (height) source before finer R/G fitting.
-The masks are separate, and smaller local changes remain possible.
+The reciprocal `summary_use_baked_heights=true` test retains
+recorded normals and uses the unshifted baked height path. Its
+shared coverage drops to 107 pixels, isolating the largest
+gap to the height input in this view. These results compare
+separate overlap masks. The runtime height-source or phase
+error should be measured at common world-space positions next.
 
 #### Short-grass warmth before display mapping
 
