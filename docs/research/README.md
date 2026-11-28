@@ -101,7 +101,7 @@ establish a whole-module visual score.
 | 3. Indirect light | Recentring the environment capture after travel and initializing the filtered mips | Inspect the cube center, face ages and terrain-bound mips before and after translation. |
 | 4. Atmosphere and day/night | Native projected-haze activation and concentration in live weather | Compare mask and HDR at known activation states. Retain the fixed-input raster and composite as controls. |
 | 5. Weather | Dynamic rainfall drying and original snowfall emitter behavior | Compare wetness and HDR while other lighting inputs are held fixed. Check live flakes separately from snowy surface material. |
-| 6. Materials | Full-resolution short-grass lighting differs even with closely matched depth and albedo | On the matched snow-day pixels, trace the actual guide taps, fallback branch, direct light and reflection. Link remains paused. |
+| 6. Materials | Cross-material parity of shared field lighting | Use snow short grass as a diagnostic and test the same path on ordinary terrain and rock. Prioritize shared direct light, environment reflection and upsampling before per-object variants. Link remains paused. |
 | 7. Specific effects | Missing rain impacts, wind-blown ground haze, and airborne vegetation | Identify each writer via pixel history and suppression, then measure its emission and coverage. |
 
 The [snow-day ground-cover comparison](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)

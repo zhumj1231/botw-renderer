@@ -327,11 +327,22 @@ def viewer_screen_event(replay, entry, instance=None):
     raise ValueError("DrawCross viewer pass not found: " + entry)
 
 
-def trace_glint_inputs(replay, field_event, hdr_event, native, coverage):
+def trace_glint_inputs(replay, field_event, hdr_event, native, coverage, depth):
     replay.SetFrameEvent(field_event, True)
     outputs = replay.GetPipelineState().GetOutputTargets()
     buffers = {name: read(replay, field_event, outputs[index].resource)
                for name, index in (("class", 0), ("albedo", 1), ("normal_gloss", 3))}
+    control = {}
+    for y in range(192, 704, 2):
+        for x in range(160, 1120, 2):
+            pixel = y * WIDTH + x
+            if buffers["class"][pixel * 2] != 4 or not buffers["normal_gloss"][pixel * 4 + 3] & 1:
+                continue
+            raw_depth, = struct.unpack_from("<f", depth, pixel * 4)
+            if 0 < raw_depth < 1:
+                control[x, y] = (raw_depth, tuple(buffers["albedo"][pixel * 4:pixel * 4 + 3]))
+    samples = dict(control)
+    samples.update(coverage)
     replay.SetFrameEvent(hdr_event, True)
     pipe = replay.GetPipelineState()
     ref = pipe.GetShaderReflection(PS)
@@ -357,12 +368,13 @@ def trace_glint_inputs(replay, field_event, hdr_event, native, coverage):
             stride = len(data) // (WIDTH * HEIGHT)
             sample[name] = list(data[pixel * stride:(pixel + 1) * stride])
         result.append(sample)
-    captured = {"hdr": {xy: hdr_rgb(hdr, xy[1] * WIDTH + xy[0], tex.format.Name())
-                        for xy in coverage}}
+    captured = {"control": control,
+                "hdr": {xy: hdr_rgb(hdr, xy[1] * WIDTH + xy[0], tex.format.Name())
+                        for xy in samples}}
     pre_event = 11337 if native else viewer_screen_event(replay, "preshade", instance=4)
     replay.SetFrameEvent(pre_event, True)
     targets = replay.GetPipelineState().GetOutputTargets()
-    half_index = {p: (p[1] // 2) * (WIDTH // 2) + p[0] // 2 for p in coverage}
+    half_index = {p: (p[1] // 2) * (WIDTH // 2) + p[0] // 2 for p in samples}
     shadow = read(replay, pre_event, targets[0].resource)
     captured["shadow_red"] = {p: shadow[i * 4] for p, i in half_index.items()}
     for index, key in ((1, "fog"), (2, "diffuse")):
@@ -370,7 +382,68 @@ def trace_glint_inputs(replay, field_event, hdr_event, native, coverage):
         data = read(replay, pre_event, resource)
         fmt = textures[resource].format.Name()
         captured[key] = {p: hdr_rgb(data, i, fmt) for p, i in half_index.items()}
+    if not native:
+        captured["viewer_resolve"] = trace_viewer_resolve(replay, textures, targets, buffers, samples)
     return {"field_event": field_event, "hdr_event": hdr_event, "points": result}, captured
+
+
+def trace_viewer_resolve(replay, textures, pre_targets, buffers, coverage):
+    """Replay the viewer's footprint over the buffers bound to compose."""
+    event = viewer_screen_event(replay, "compose", instance=4)
+    replay.SetFrameEvent(event, True)
+    pipe = replay.GetPipelineState()
+    inputs = {b.descriptor.resource for b in pipe.GetReadOnlyResources(PS)}
+    data = {}
+    for index, key in ((4, "half_guides"), (2, "half_diffuse"),
+                       (1, "half_fog"), (0, "half_shadow")):
+        resource = pre_targets[index].resource
+        tex = textures[resource]
+        assert resource in inputs and (tex.width, tex.height) == (WIDTH // 2, HEIGHT // 2), key
+        data[key] = read(replay, event, resource), tex.format.Name()
+    guides, fmt = data["half_guides"]
+    assert fmt == "R32G32_FLOAT", fmt
+    normals = buffers["normal_gloss"]
+    assert len(normals) == WIDTH * HEIGHT * 4
+    clip_scale = 1.0 / math.tan(math.radians(25.0))
+    result = {}
+    for (x, y), (raw_depth, _) in coverage.items():
+        fx, fy = (x + 0.5) * 0.5 - 0.5, (y + 0.5) * 0.5 - 0.5
+        bx, by = math.floor(fx), math.floor(fy)
+        taps = [(min(WIDTH // 2 - 1, max(0, bx + dx)),
+                 min(HEIGHT // 2 - 1, max(0, by + dy)))
+                for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1))]
+        indices = [ty * (WIDTH // 2) + tx for tx, ty in taps]
+        rows = [struct.unpack_from("<2f", guides, index * 8) for index in indices]
+        normal_offset = (y * WIDTH + x) * 4
+        normal_guide = sum(normals[normal_offset:normal_offset + 3]) / (3 * 255)
+        z = 1.0 / raw_depth
+        valid = [i for i, (depth, _) in enumerate(rows) if depth > 0]
+        if not valid:
+            result[x, y] = {"path": "fallback"}
+            continue
+        fully_valid = len(valid) == 4
+        depth_scale = 2 * clip_scale / z if fully_valid else 2 / max(z, 0.3)
+        cost = [abs(depth - z) * depth_scale + 4 * abs(normal - normal_guide)
+                for depth, normal in rows]
+        if fully_valid:
+            d0, d1 = cost[0] - cost[3], cost[2] - cost[1]
+            u = min(1.0, max(0.0, fx - bx + d0 + d1))
+            v = min(1.0, max(0.0, fy - by + d0 - d1))
+            weights = ((1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v)
+        else:
+            best = min(valid, key=lambda i: (cost[i], (taps[i][0] - fx) ** 2
+                                              + (taps[i][1] - fy) ** 2))
+            weights = tuple(float(i == best) for i in range(4))
+        sample = {"path": "weighted" if fully_valid else "single"}
+        for key in ("half_diffuse", "half_fog"):
+            image, fmt = data[key]
+            colors = [hdr_rgb(image, index, fmt) for index in indices]
+            sample[key] = [sum(weight * color[c] for weight, color in zip(weights, colors))
+                           for c in range(3)]
+        sample["shadow_red"] = sum(weight * data["half_shadow"][0][4 * index]
+                                   for weight, index in zip(weights, indices))
+        result[x, y] = sample
+    return result
 
 
 def hdr_rgb(data, pixel, fmt):
@@ -495,7 +568,7 @@ def inspect(replay):
             replay, depth, albedo, backbuffer, present.eventId)
         if WARM_AB:
             result["glint_inputs"], cross_surface["hdr"] = trace_glint_inputs(
-                replay, LAST, 13537, True, cross_surface["cutout"])
+                replay, LAST, 13537, True, cross_surface["cutout"], last_depth)
     return result, turf_surface(last_depth, no_turf_depth, last_albedo), cross_surface
 
 
@@ -566,8 +639,12 @@ def compare_viewer(replay, native, expected_triangles, native_cross):
                 suppressed = depth_without_draw(replay, event, display_event, target)
                 result[key] = compare_warmth(display, suppressed, formats[target])
             result["glint_inputs"], viewer_hdr = trace_glint_inputs(
-                replay, end, display_event, False, cross_surface)
-            result["matched_cross_hdr"] = compare_cross_hdr(native_cross, cross_surface, viewer_hdr)
+                replay, end, display_event, False, cross_surface, depth_after)
+            result["matched_cross_hdr"] = compare_field_hdr(
+                native_cross["cutout"], cross_surface, native_cross["hdr"], viewer_hdr)
+            result["matched_flagged_field_hdr"] = compare_field_hdr(
+                native_cross["hdr"]["control"], viewer_hdr["control"],
+                native_cross["hdr"], viewer_hdr)
         if "opaque" in native_cross:
             native_opaque = native_cross["opaque"]
             opaque_depth = depth_with_fragment(replay, cross.eventId, end, depth, "")
@@ -585,36 +662,46 @@ def depth_without_draw(replay, draw, event, depth):
     return depth_with_fragment(replay, draw, event, depth, "discard;")
 
 
-def compare_cross_hdr(native_cross, viewer_cross, viewer_hdr):
-    native = native_cross["cutout"]
-    joint = native.keys() & viewer_cross.keys()
+def compare_field_hdr(native, viewer, native_stages, viewer_stages):
+    joint = native.keys() & viewer.keys()
     # Match the near-1 m finite native and infinite reverse-Z viewer projections.
     depth_match = [p for p in joint
                    if abs(25000.0 / (25000.0 - 24999.0 * native[p][0])
-                          - 1.0 / viewer_cross[p][0]) <= 0.02]
+                          - 1.0 / viewer[p][0]) <= 0.02]
     same_albedo = [p for p in depth_match
-                   if max(abs(a - b) for a, b in zip(native[p][1], viewer_cross[p][1])) <= 2]
+                   if max(abs(a - b) for a, b in zip(native[p][1], viewer[p][1])) <= 2]
 
     def warm(rgb):
         r, g, b = rgb
         return r > g and r - b >= 0.1 * max(rgb)
 
     def summarize(points):
-        original = native_cross["hdr"]["hdr"]
-        rendered = viewer_hdr["hdr"]
+        original = native_stages["hdr"]
+        rendered = viewer_stages["hdr"]
         median = lambda src: ([statistics.median(src[p][i] for p in points)
                                for i in range(3)] if points else None)
+        resolved = [viewer_stages["viewer_resolve"][p] for p in points]
+        filtered = [sample for sample in resolved if sample["path"] != "fallback"]
         return {"samples": len(points),
                 "warm_native": sum(warm(original[p]) for p in points),
                 "median_native_rgb": median(original),
                 "warm_viewer": sum(warm(rendered[p]) for p in points),
                 "median_viewer_rgb": median(rendered),
+                "viewer_resolve": {"paths": dict(Counter(p["path"] for p in resolved)),
+                                   "diffuse_rgb_median": [
+                                       statistics.median(p["half_diffuse"][i] for p in filtered)
+                                       for i in range(3)] if filtered else None,
+                                   "fog_rgb_median": [
+                                       statistics.median(p["half_fog"][i] for p in filtered)
+                                       for i in range(3)] if filtered else None,
+                                   "shadow_red_median": statistics.median(
+                                       p["shadow_red"] for p in filtered) if filtered else None},
                 "nearest_half_texel": {
                     side: {"diffuse_rgb_median": median(stages["diffuse"]),
                            "fog_rgb_median": median(stages["fog"]),
                            "shadow_red_median": statistics.median(stages["shadow_red"][p]
                                                                  for p in points) if points else None}
-                    for side, stages in (("native", native_cross["hdr"]), ("viewer", viewer_hdr))}}
+                    for side, stages in (("native", native_stages), ("viewer", viewer_stages))}}
 
     return {"depth_within_2cm": summarize(depth_match),
             "depth_and_albedo_within_2_codes": summarize(same_albedo)}

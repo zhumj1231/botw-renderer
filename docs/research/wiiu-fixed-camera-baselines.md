@@ -752,6 +752,30 @@ the half-texel readback does not determine the terms the blade
 actually used. Audit the guide taps, fallback branch, main light
 and reflection terms at the same pixels next.
 
+The viewer's **depth- and normal-guided upsampling** shifts the
+bilinear sample position from the mismatch at four half-resolution
+taps. The audit recomputes its weights from the guide texture
+actually bound by the full-resolution compose draw, using the
+captured screen depth and G-buffer normal. All 704 short-grass
+samples in the matched cohort use the four-guide path. The
+weighted blue diffuse median is 0.483, close to the nearest
+viewer texel's 0.484, and the weighted shadow red median is
+252.95. The viewer fallback and a blue deficit from its tap
+selection therefore do not explain the bias in this cohort.
+This test replays viewer weights on captured data. It still
+needs equivalent native tap verification.
+
+As a cross-material control, sample a 2 px grid across the
+frame's class-4 receivers with RT3.A bit 0 set. Thirty samples
+match within 2 cm and two albedo codes per channel. All use
+four-guide upsampling in the viewer; zero samples meet the
+warm threshold on either side. The respective native and
+viewer median linear HDR RGB are (0.652, 0.813, 0.820) and
+(0.625, 0.779, 0.784). The ground control does not reproduce
+the grass hue shift. Keep the short-grass case as a regression
+and compare shared full-resolution terms on stable terrain and
+rock in the existing fixed-camera pairs.
+
 In the viewer, bypassing DrawCross increases the count of
 strongly warm display pixels in the foreground ROI from 1,044
 to 1,690 as the surfaces underneath become visible. The effect
