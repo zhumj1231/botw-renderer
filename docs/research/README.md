@@ -97,16 +97,20 @@ establish a whole-module visual score.
 | Item | Largest remaining gap in the audited scope | Acceptance check |
 | --- | --- | --- |
 | 1. Shadows | Live cascade placement and its interaction with the set of casters, especially after camera motion | Use the fixed-camera projection override as a control, then compare moving-camera cascade and receiver coverage with the runtime builder enabled. |
-| 2. AO | Foliage and ground-cover depth coverage near contact edges | The native height summary uses fixed world-aligned addressing. Recover the update region and the live DrawCross inputs, then compare independent depth-writer coverage and Expand blue. |
+| 2. AO | Foliage and ground-cover depth coverage near contact edges | The height summary uses fixed world-aligned addressing and submits 16×16 update quads. Reproduce the live source selection and compare depth coverage and Expand blue without the recorded summary. |
 | 3. Indirect light | Recentring the environment capture after travel and initializing the filtered mips | Inspect the cube center, face ages and terrain-bound mips before and after translation. |
 | 4. Atmosphere and day/night | Native projected-haze activation and concentration in live weather | Compare mask and HDR at known activation states. Retain the fixed-input raster and composite as controls. |
 | 5. Weather | Dynamic rainfall drying and original snowfall emitter behavior | Compare wetness and HDR while other lighting inputs are held fixed. Check live flakes separately from snowy surface material. |
-| 6. Materials | Mixed terrain and foliage shading under matched G-buffer inputs | Compare the same surface before and after full-resolution shading. Link remains paused. |
+| 6. Materials | Full-resolution short-grass lighting differs even with closely matched depth and albedo | On the matched snow-day pixels, trace the actual guide taps, fallback branch, direct light and reflection. Link remains paused. |
 | 7. Specific effects | Missing rain impacts, wind-blown ground haze, and airborne vegetation | Identify each writer via pixel history and suppression, then measure its emission and coverage. |
 
-The snow-day ground-cover comparison is the current fully local
-visual test. Prioritize broad blade coverage and the missing short
-scatter layer over sub-pixel matches on individual blades.
+The [snow-day ground-cover comparison](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
+is the current fully local visual test. The recorded terrain summary
+raises the short-grass depth overlap from 604 to 1,103 of 1,432
+native pixels. The [matched HDR audit](wiiu-fixed-camera-baselines.md#short-grass-warmth-before-display-mapping)
+finds warmth in 431 of 704 comparable viewer pixels and zero native
+pixels. Prioritize full-resolution lighting and broad tall-grass
+coverage over sub-pixel matches on individual blades.
 
 ### Three-pair visual checkpoint
 
