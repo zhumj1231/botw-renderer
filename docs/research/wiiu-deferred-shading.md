@@ -1662,6 +1662,10 @@ all six faces bitwise. See
 [`validate_temporal_cubemap.py`](../../tools/research/validate_temporal_cubemap.py).
 This validates steady-state publication in one renderer capture.
 Motion, native coarse mips, and cross-scene color still need tests.
+RenderDoc's Vulkan Event GPU Duration counters sum to about 41 µs
+over the 18 draw events in this replay. This count covers the selected
+draw events only. Render-pass overhead, source filtering, CPU cost and
+device-specific frame cost need separate measurements.
 
 ## Pre-shading fog (PS 140, read in Cemu GLSL)
 
