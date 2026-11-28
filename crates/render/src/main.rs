@@ -641,7 +641,6 @@ fn setup_scene(
     (transform, fly): (Transform, FlyCamera),
     projection: PerspectiveProjection,
     occlusion_culling: bool,
-    temporal_cubemap: bool,
     terrain_gbuffer: Option<terrain_gbuffer::TerrainGBuffer>,
 ) {
     // A physically based sky: the atmosphere draws the sky and lights the

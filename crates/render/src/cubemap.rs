@@ -78,6 +78,7 @@ pub struct CubeFace(pub u8);
 pub struct CubeMapPlugin {
     /// Only with the game's data: without it the atmosphere's sky stays.
     pub enabled: bool,
+    /// Replay the terrain-side temporal publication from Bevy's filtered cube.
     pub temporal: bool,
 }
 
