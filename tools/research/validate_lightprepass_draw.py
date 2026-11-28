@@ -166,6 +166,9 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
         ("textureUnitPS3", r"(R0i\.y = )floatBitsToInt\(texture\(textureUnitPS3, [^;]+;",
          r"\g<1>floatBitsToInt(1.0);"),
         ("light_record_0_w_zero", r"intBitsToFloat\(_\d+\.uf_remappedPS\[9\]\.w\)", "0.0"),
+        ("sphere_lut_reconstructed_uv",
+         r"R0i\.y = floatBitsToInt\(texture\(textureUnitPS3, intBitsToFloat\(R2i.xy\)\)\.x\);",
+         None),
     ]
     # The translated shader is shared by several draws. Gate these probes on
     # the selected light position and confirm the preceding outputs match.
@@ -180,7 +183,9 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
 
     for name, assignment, replacement_text in cases:
         patched = source
-        if assignment is not None:
+        if name == "sphere_lut_reconstructed_uv":
+            patched = reconstruct_sphere_lut_uv(source, assignment, position)
+        elif assignment is not None:
             patched, count = re.subn(assignment, replacement_text, source)
             assert count == 1, name
         replacement, errors = replay.BuildTargetShader(
@@ -208,7 +213,7 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
             validated = validated and all(item["changed_active_texels"] == 0 for item in delta)
         else:
             validated = validated and results["unmodified_glsl"]["validated"]
-        if callable(replacement_text):
+        if callable(replacement_text) or name == "sphere_lut_reconstructed_uv":
             validated = validated and isolated
         results[name] = {
             "validated": validated, "restoration": control,
@@ -217,6 +222,28 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
             "overridden_minus_stock": delta if validated else None,
         }
     return results
+
+
+def reconstruct_sphere_lut_uv(source, assignment, position):
+    # Compiler-local temporaries at the stock PS3 sample site.
+    block = re.search(r"(_\d+)\.uf_remappedPS\[8\]\.x", source)[1]
+    equivalent = """
+    vec3 receiver_delta = intBitsToFloat(ivec3(R5i.x, R3i.y, R2i.z));
+    vec3 receiver_normal = intBitsToFloat(ivec3(R7i.x, R5i.y, R4i.z));
+    vec4 lookup_transform = intBitsToFloat(BLOCK.uf_remappedPS[8]);
+    float inv_distance = 1.0 / sqrt(max(dot(receiver_delta, receiver_delta), 0.001));
+    float radius = intBitsToFloat(BLOCK.uf_remappedPS[5].w);
+    float u = lookup_transform.x / min(radius * inv_distance, 1.0) + lookup_transform.y;
+    float cosine = clamp(dot(receiver_normal, -receiver_delta * inv_distance), -1.0, 1.0);
+    float mapped = cosine * lookup_transform.z + lookup_transform.w;
+    float v = R125i.x == 0 ? mapped : max(mapped, 0.0) * mapped * mapped;
+    bool probe_light = all(equal(uvec3(BLOCK.uf_remappedPS[3].xyz), uvec3(POSITION)));
+    vec2 lookup_uv = probe_light ? vec2(u, v) : intBitsToFloat(R2i.xy);
+    R0i.y = floatBitsToInt(texture(textureUnitPS3, lookup_uv).x);
+""".replace("BLOCK", block).replace("POSITION", position)
+    patched, count = re.subn(assignment, equivalent, source)
+    assert count == 1
+    return patched
 
 
 def variant_ab(replay, original, diffuse, layers):

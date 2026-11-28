@@ -1136,8 +1136,38 @@ Both controls restore the active E12706 output. The shared
 shader affects other draws unless guarded. The unmodified
 GLSL itself differs from stock by one texel at E12704 and
 matches it at E12706, so the prefix control uses the
-unmodified recompiled shader. The upstream fragment values
-and the CPU meanings of `.y` and `.z` remain open.
+unmodified recompiled shader.
+
+The same shader's `cSamplerSphereLight` lookup can now be
+reconstructed from the uniform record. Let `P` be the view-space
+receiver, `C = cUkingPointLight[5].xyz`, and `N` the unit normal
+decoded from the sampled normal target. Let `A` be vec4 10 of
+`UKingContext` and `r = cUkingPointLight[3].w`.
+
+```text
+D = P - C
+q = max(dot(D,D), 0.001)
+L = -D / sqrt(q)
+u = A.x / min(r / sqrt(q), 1) + A.y
+m = A.z * clamp(dot(N,L), -1, 1) + A.w
+v = m  if (int(normalTex.a * 255) & 2) == 0
+v = max(m,0)^3  otherwise
+```
+
+Replace only the PS3 UV expression for E12706's light position
+in the replay. The computed lookup reproduces both active Diffuse
+layers bitwise at E12706, with zero changed texels at the E12704
+prefix and after restoration. This validates the LUT coordinates
+for the observed draw. It does not validate the LUT generator or
+the remaining lobe equations.
+
+The preceding arithmetic also identifies the fragment values for
+the two prior A/B substitutions. `[0].y` scales `q` before
+saturation. `[0].z` scales a ray-check value `a` from PS2
+before `saturate(2 + 0.5 * [0].z * a - 0.5 * sqrt(q))`.
+The sample uses `a = 100` when PS2 exceeds 0.98, and PS2
+itself otherwise. The units and CPU writers of these values
+remain open.
 
 The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the
