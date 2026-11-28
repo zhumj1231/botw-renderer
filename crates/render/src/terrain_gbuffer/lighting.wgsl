@@ -116,6 +116,65 @@ fn local_light_test(in: FieldVertexOutput) -> LocalLightTest {
     return LocalLightTest(vec4(0.125, 0.0625, 0.03125, 0.0), vec4(0.0, 0.125, 0.25, 0.0));
 }
 
+struct LocalLightParams {
+    light_world: vec4<f32>,
+    gate_params: vec4<f32>,
+    lower: vec4<f32>,
+    upper: vec4<f32>,
+    color_radius: vec4<f32>,
+    lookup_transform: vec4<f32>,
+    lookup_tail: vec4<f32>,
+}
+
+@group(2) @binding(17) var<uniform> local_light: LocalLightParams;
+@group(2) @binding(18) var ray_cube: texture_cube<f32>;
+@group(2) @binding(19) var sphere_lut: texture_2d<f32>;
+@group(2) @binding(20) var local_light_sampler: sampler;
+
+@fragment
+fn local_light_fixture(in: FieldVertexOutput) -> LocalLightTest {
+    let uv = in.position.xy / field_half_size();
+    let pixel = field_pixel(uv);
+    let receiver = pixel.pbr.world_position.xyz;
+    let world_delta = receiver - local_light.light_world.xyz;
+    let delta = direction_world_to_view(world_delta);
+    let N = direction_world_to_view(pixel.surface.N);
+    let dsq = max(dot(delta, delta), 0.001);
+    let inv_distance = inverseSqrt(dsq);
+    let ratio = min(local_light.color_radius.w * inv_distance, 1.0);
+
+    let size = vec2<i32>(textureDimensions(normals));
+    let texel = clamp(vec2<i32>(uv * vec2<f32>(size)), vec2(0), size - vec2(1));
+    let flags = u32(round(textureLoad(normals, texel, 0).a * 255.0));
+    let lookup = local_light.lookup_transform;
+    let cosine = clamp(dot(N, -delta * inv_distance), -1.0, 1.0);
+    let mapped = cosine * lookup.z + lookup.w;
+    let lookup_uv = vec2(
+        lookup.x / ratio + lookup.y,
+        select(mapped, max(mapped, 0.0) * mapped * mapped, (flags & 2u) != 0u),
+    );
+    var weight = textureSampleLevel(sphere_lut, local_light_sampler, lookup_uv, 0.0).r;
+    if lookup_uv.x > local_light.lookup_tail.x {
+        weight *= (ratio * ratio) * local_light.lookup_tail.y;
+    }
+
+    let bounds = vec3(1.0) - max(
+        clamp(local_light.lower.xyz - receiver, vec3(0.0), vec3(1.0)),
+        clamp(receiver - local_light.upper.xyz, vec3(0.0), vec3(1.0)),
+    );
+    let cube_dir = select(world_delta, vec3(1.0, 0.0, 0.0), all(world_delta == vec3(0.0)));
+    let cube = textureSampleLevel(ray_cube, local_light_sampler, cube_dir, 0.0).r;
+    let raycheck = select(cube, 100.0, cube > 0.98);
+    let parameters = local_light.gate_params;
+    let ray_gate = clamp((parameters.z * raycheck + 4.0) * 0.5 - sqrt(dsq) * 0.5, 0.0, 1.0);
+    let gate = 1.0 + parameters.w * (((ray_gate * bounds.x) * bounds.y) * bounds.z - 1.0);
+    let radial = clamp(dsq * parameters.y, 0.0, 1.0);
+    let falloff = 1.0 - radial * radial;
+    let primary = local_light.color_radius.rgb * weight;
+    let rgb = gate * ((falloff * falloff) * (primary * 0.31830987334251404));
+    return LocalLightTest(vec4(min(rgb, vec3(32.0)), 0.0), vec4(0.0));
+}
+
 fn weather_scaled_visibility(visibility: f32) -> f32 {
     // Wii U PS 128 applies depth_shadow_scale after the dynamic/baked blend.
     // The outdoor weather update feeds the same ratio to LightAnalyzer.

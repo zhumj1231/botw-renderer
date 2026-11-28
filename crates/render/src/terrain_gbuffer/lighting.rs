@@ -16,7 +16,7 @@ use bevy::render::render_phase::{
     DrawFunctions, PhaseItem, RenderCommand, RenderCommandResult, RenderCommandState,
     TrackedRenderPass,
 };
-use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer};
+use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_cube, uniform_buffer};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::texture::{CachedTexture, GpuImage};
@@ -26,6 +26,7 @@ use bevy::render::{RenderApp, RenderStartup};
 use crate::clouds::{CloudParams, CloudShadows};
 use crate::deferred_light::{CubeMean, SolarIrradiation, SsaoNoise};
 use crate::look::LookTexture;
+use crate::local_light_fixture::{LocalLightFixture, LocalLightParams};
 use crate::object_material::ObjectMaterial;
 
 use super::{
@@ -56,8 +57,13 @@ impl Plugin for TerrainLightingPlugin {
             ExtractResourcePlugin::<SsaoNoise>::default(),
             ExtractResourcePlugin::<FieldPreshading>::default(),
         ));
+        let local_light_fixture = app.world().contains_resource::<LocalLightFixture>();
+        if local_light_fixture {
+            app.add_plugins(ExtractResourcePlugin::<LocalLightFixture>::default());
+        }
         app.insert_resource(FieldPreshading {
             local_light_test: self.local_light_test,
+            local_light_fixture,
             ..default()
         })
         .add_systems(PostUpdate, resize_preshading.after(CameraUpdateSystems));
@@ -87,12 +93,17 @@ pub(crate) struct FieldPreshading {
     pub shadow: Option<Handle<Image>>,
     size: UVec2,
     local_light_test: bool,
+    local_light_fixture: bool,
     local_light_layer1: Option<Handle<Image>>,
 }
 
 impl FieldPreshading {
+    fn has_local_light(&self) -> bool {
+        self.local_light_test || self.local_light_fixture
+    }
+
     fn diffuse_format(&self) -> TextureFormat {
-        if self.local_light_test {
+        if self.has_local_light() {
             LOCAL_LIGHT_FORMAT
         } else {
             INDIRECT
@@ -121,7 +132,7 @@ fn resize_preshading(
     shared.diffuse = Some(images.add(Image::new_target_texture(
         size.x, size.y, diffuse_format, None,
     )));
-    shared.local_light_layer1 = shared.local_light_test.then(|| {
+    shared.local_light_layer1 = shared.has_local_light().then(|| {
         images.add(Image::new_target_texture(size.x, size.y, LOCAL_LIGHT_FORMAT, None))
     });
     shared.guides = Some(images.add(Image::new_target_texture(size.x, size.y, FIELD_GUIDES, None)));
@@ -199,6 +210,7 @@ pub(super) fn allocate_targets(
 struct LightingLayouts {
     expand: BindGroupLayoutDescriptor,
     pre: BindGroupLayoutDescriptor,
+    local_light_fixture: BindGroupLayoutDescriptor,
     compose: BindGroupLayoutDescriptor,
 }
 
@@ -250,7 +262,19 @@ fn init_layouts(mut commands: Commands) {
         .iter()
         .cloned(),
     );
+    let local = BindGroupLayoutEntries::with_indices(
+        ShaderStages::FRAGMENT,
+        (
+            (0, float()),
+            (1, float()),
+            (17, uniform_buffer::<LocalLightParams>(false)),
+            (18, texture_cube(TextureSampleType::Float { filterable: true })),
+            (19, texture_2d(TextureSampleType::Float { filterable: true })),
+            (20, sampler(SamplerBindingType::Filtering)),
+        ),
+    );
     commands.insert_resource(LightingLayouts {
+        local_light_fixture: BindGroupLayoutDescriptor::new("field_local_light_fixture", &local),
         expand: BindGroupLayoutDescriptor::new("field_expand", &expand),
         pre: BindGroupLayoutDescriptor::new("field_preshading", &pre),
         compose: BindGroupLayoutDescriptor::new("field_compose", &compose),
@@ -302,7 +326,7 @@ fn queue_pipelines(
             ..default()
         })
     };
-    let local_light = shared.local_light_test.then(|| {
+    let local_light = shared.has_local_light().then(|| {
         let attachment = Some(ColorTargetState {
             format: LOCAL_LIGHT_FORMAT,
             blend: Some(BlendState {
@@ -315,7 +339,12 @@ fn queue_pipelines(
             }),
             write_mask: ColorWrites::RED | ColorWrites::GREEN | ColorWrites::BLUE,
         });
-        queue("local_light_test", &layouts.pre, vec![attachment.clone(), attachment])
+        let (entry, layout) = if shared.local_light_fixture {
+            ("local_light_fixture", &layouts.local_light_fixture)
+        } else {
+            ("local_light_test", &layouts.pre)
+        };
+        queue(entry, layout, vec![attachment.clone(), attachment])
     });
     let field = [
         queue("expand", &layouts.expand, vec![target(EXPAND)]),
@@ -345,6 +374,7 @@ type LightingPipelineIds = ([CachedRenderPipelineId; 3], Option<CachedRenderPipe
 struct LightingState {
     pipelines: HashMap<MeshPipelineKey, LightingPipelineIds>,
     clouds: UniformBuffer<CloudParams>,
+    local_light: UniformBuffer<LocalLightParams>,
 }
 
 pub(super) struct LightingPasses {
@@ -360,7 +390,7 @@ pub(super) struct LightingPasses {
     pre_inputs: BindGroup,
     compose_inputs: BindGroup,
     diffuse: TextureView,
-    local_light: Option<(RenderPipeline, TextureView)>,
+    local_light: Option<(RenderPipeline, TextureView, Option<BindGroup>)>,
     guides: TextureView,
     shadow: TextureView,
 }
@@ -383,6 +413,7 @@ fn prepare_lighting(
         Option<Res<CubeMean>>,
         Option<Res<CloudShadows>>,
         Option<Res<SolarIrradiation>>,
+        Option<Res<LocalLightFixture>>,
     ),
     mut state: Local<LightingState>,
 ) {
@@ -409,7 +440,7 @@ fn prepare_lighting(
     {
         return;
     }
-    let (Some(look), Some(noise), Some(cube), Some(clouds), Some(solar)) = scene else {
+    let (Some(look), Some(noise), Some(cube), Some(clouds), Some(solar), fixture) = scene else {
         return;
     };
     let (Some(look), Some(noise), Some(cube), Some(cloud_map), Some(solar)) = (
@@ -452,7 +483,30 @@ fn prepare_lighting(
         if layer1.texture.size() != diffuse.texture.size() {
             return;
         }
-        Some((pipeline.clone(), layer1.texture_view.clone()))
+        let inputs = if shared.local_light_fixture {
+            let Some(fixture) = fixture else { return };
+            let (Some(ray), Some(sphere)) = (
+                images.get(&fixture.ray_cube),
+                images.get(&fixture.sphere_lut),
+            ) else { return };
+            state.local_light.set(fixture.params.clone());
+            state.local_light.write_buffer(&device, &queue);
+            Some(device.create_bind_group(
+                "field local-light fixture inputs",
+                &cache.get_bind_group_layout(&layouts.local_light_fixture),
+                &BindGroupEntries::with_indices((
+                    (0, &out.albedo.default_view),
+                    (1, &out.normal.default_view),
+                    (17, state.local_light.binding().unwrap()),
+                    (18, &ray.texture_view),
+                    (19, &sphere.texture_view),
+                    (20, &sphere.sampler),
+                )),
+            ))
+        } else {
+            None
+        };
+        Some((pipeline.clone(), layer1.texture_view.clone(), inputs))
     } else {
         None
     };
@@ -602,17 +656,25 @@ fn draw_lighting(
             color(guides),
         ],
     );
-    if let Some((pipeline, layer1)) = local_light {
+    if let Some((pipeline, layer1, fixture_inputs)) = local_light {
         let mut layer0 = color(diffuse).unwrap();
         layer0.ops.load = LoadOp::Load;
         draw(
             &mut render,
-            "field half local-light test (two additive layers)",
+            if fixture_inputs.is_some() {
+                "field half local-light fixture (primary)"
+            } else {
+                "field half local-light test (two additive layers)"
+            },
             pipeline,
             bindings,
-            pre_inputs,
+            fixture_inputs.as_ref().unwrap_or(pre_inputs),
             &out.half,
-            &[FIELD_CLASS, FIELD_OBJECT_CLASS],
+            if fixture_inputs.is_some() {
+                &[FIELD_CLASS]
+            } else {
+                &[FIELD_CLASS, FIELD_OBJECT_CLASS]
+            },
             &[Some(layer0), color(layer1)],
         );
     }

@@ -1115,6 +1115,18 @@ This establishes attachment lifetime, additive blending and the first
 consumer. The local-light records and shader reconstruction are tracked
 in the [frame 4188 checkpoint](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188).
 
+
+`--terrain-deferred --local-light-fixture <lightprepass-fixture.json>` selects
+the frame 4188 draw 12706 sphere-light primary expression on renderer
+class-4 receivers. Supply the locally exported PS2 R8 cube and PS3 R16F LUT
+beside the JSON. The draw shares the attachment path above and reads the
+renderer field depth and normal, including packed alpha bit 1 for the cubic
+LUT branch. The current class-4 writer leaves bit 1 clear. The fixture transforms
+the captured light center to world space with the
+captured context and uses the live camera for the receiver. Layer 1 stays
+black. The matched-capture GPU readback and the secondary expression are
+follow-up checks. Use `--local-light-test` separately for constant RGB.
+
 ## Experimental terrain lighting
 
 Capture both independent renderer modes with the same Hateno preset,

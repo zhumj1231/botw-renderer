@@ -36,6 +36,7 @@ mod postfx;
 mod precipitation;
 mod ready;
 mod shadow_fixture;
+mod local_light_fixture;
 mod sky_lut;
 mod sky_occlusion;
 mod source;
@@ -94,6 +95,7 @@ usage: render [options]
   --temporal-cubemap  enable experimental persistent specular cube publication
   --terrain-deferred  shade the main view's terrain through the experimental G-buffer
   --local-light-test  add synthetic two-layer lighting with --terrain-deferred
+  --local-light-fixture <json>  replay one captured sphere light with --terrain-deferred
   --screenshot <png>  once the world has loaded, save a frame and exit
   --freeze-animation keep the scene clock at startup time (requires --screenshot)
   --renderdoc      capture the same offscreen frame when launched by RenderDoc
@@ -118,6 +120,7 @@ const FLY_SPEED: f32 = 60.0;
 
 struct Args {
     local_light_test: bool,
+    local_light_fixture: Option<PathBuf>,
     assets: PathBuf,
     place: Option<String>,
     /// Start camera: x, y, z, yaw, pitch (degrees).
@@ -173,6 +176,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         temporal_cubemap: false,
         terrain_gbuffer: None,
         local_light_test: false,
+        local_light_fixture: None,
         screenshot: None,
         freeze_animation: false,
         renderdoc: false,
@@ -238,6 +242,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--profile" => args.profile = true,
             "--temporal-cubemap" => args.temporal_cubemap = true,
             "--local-light-test" => args.local_light_test = true,
+            "--local-light-fixture" => args.local_light_fixture = Some(value()?.into()),
             "--terrain-gbuffer" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Preview),
             "--terrain-deferred" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Lighting),
             "--screenshot" => args.screenshot = Some(value()?.into()),
@@ -262,6 +267,14 @@ fn parse_args() -> Result<Option<Args>, String> {
         && !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
     {
         return Err("--local-light-test requires --terrain-deferred".into());
+    }
+    if args.local_light_fixture.is_some() {
+        if args.local_light_test {
+            return Err("--local-light-fixture conflicts with --local-light-test".into());
+        }
+        if !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting)) {
+            return Err("--local-light-fixture requires --terrain-deferred".into());
+        }
     }
     if args.renderdoc && args.screenshot.is_none() {
         return Err("--renderdoc requires --screenshot".into());
@@ -337,6 +350,17 @@ fn main() -> AppExit {
             eprintln!("error: {error}\n\n{USAGE}");
             return AppExit::error();
         }
+    };
+    let local_light_fixture = if let Some(path) = &args.local_light_fixture {
+        match local_light_fixture::LocalLightCapture::read(path) {
+            Ok(fixture) => Some(fixture),
+            Err(error) => {
+                eprintln!("error: local-light fixture {}: {error}", path.display());
+                return AppExit::error();
+            }
+        }
+    } else {
+        None
     };
     let shadow_fixture = if let Some(path) = &args.shadow_fixture {
         if args.screenshot.is_none() || args.camera.is_none() || args.shadow_cascades.is_some() {
@@ -547,6 +571,9 @@ fn main() -> AppExit {
             ..default()
         });
     app.add_plugins(plugins);
+    if let Some(fixture) = local_light_fixture {
+        fixture.install(&mut app);
+    }
     if let Some(fixture) = shadow_fixture {
         fixture.install(&mut app);
     }
