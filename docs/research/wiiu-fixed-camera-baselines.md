@@ -540,3 +540,86 @@ mip 3. The CPU derivative calculation predicted mip 2 and a
 pass/discard disagreement in this sample. Pixel History shows
 that both shaders discard. Keep the survey as a scoped estimate,
 with the per-fragment GPU verification as the stronger criterion.
+
+#### Cross-scene terrain-summary origin and native writer
+
+[compare_grass_summary_origins.py](../../tools/research/compare_grass_summary_origins.py)
+inverts the consumer's 160×160 repeat-addressed transform to
+place texel centers on the world 1 m grid. It compares B times
+800 m with the finest available baked height tile in a 64×64 m
+square around each captured eye. It removes missing and invalid
+heights and samples within two baked source texels of a tile
+edge. The selected bake level describes the independent
+asset lookup. It is distinct from the original GPU mip and
+from the world span of the source tile used by the writer.
+
+| Capture and local bake level | Samples | 255 intervals, current (cm MAE) | 255 intervals, +½ X sample (cm) | 256 scale, −½ sample on both axes (cm) |
+| --- | ---: | ---: | ---: | ---: |
+| Snow 142924, LOD7 | 4,096 | 13.78 | 5.33 | 8.27 |
+| Hateno clear 4188, LOD8 | 4,032 | 6.73 | 5.69 | 4.83 |
+| Hateno clear night 12902, LOD8 | 4,032 | 6.73 | 5.69 | 4.83 |
+| Movement frame 100801, LOD7 | 4,096 | 12.30 | 27.70 | 2.07 |
+
+The snow shift does not transfer even to a second patch with
+the same bake LOD. Keep it local to the snow diagnostic. The
+256-scale result also varies across scenes. These are tests of
+candidate coordinate conventions against the live summary.
+
+`GetUsage` identifies the native summary color-target writers
+at E126/129/138/141 in 142924 and E151/154/163/166 in 4188.
+They bind an R16 UNORM height array at PS1 with a 1024² base
+level, eight layers and four mips. Other bindings carry the
+64² RGBA8 inputs and the 512² RGBA8 input. The shader records
+height in B of the 160² RGBA16 UNORM target.
+
+In its translated fragment program, the first two components
+of Sem0 become the local primary-tile coordinate after
+`local = Sem0.xy * u[0].xy + u[0].zw`. Primary height uses
+`local * u[2].xy + u[2].zw`, array layer `roundEven(u[1].x)`
+and explicit mip `u[1].y`. The secondary contribution is
+`saturate(max(abs(local.x - 0.5), abs(local.y - 0.5)) * u[4].z + u[4].w)`.
+The shader samples the secondary height above weight 0.01.
+It transforms the primary-local coordinate by u[3] and then
+u[6], selects layer and mip from u[5], and mixes the two
+R samples into B. Branch selection and source coordinates are
+checked with DebugPixel under `BOTW_SUMMARY_DEBUG_WRITERS=1`.
+
+Thirty DebugPixel probes in the two Hateno frames and the
+movement capture agree with the coordinate reconstruction,
+array layers and explicit GPU mip. The computed height agrees
+with the recorded B channel to about one R16 code. At night
+E190 pixel (39,16), the trace reads layers 7 and 6 at GPU mip 2.
+The inferred secondary weight is 0.1727. The two heights are
+only one code apart there, so this validates the two sample
+coordinates and branch without tightly constraining the weight
+from B alone. The snow frame identifies the writer bindings
+without yielding a usable post-VS probe in these selected draws.
+
+The change in primary-local coordinates per 1 m summary texel
+gives a **125 m** source span at Hateno E163/166 and E190/193, and
+**250 m** at movement E145/148. At the sampled Hateno locations a
+62.5 m tile is available in the bake. Choosing the finest baked
+tile everywhere therefore differs from the observed writer.
+On the matched interior Hateno patch, switching to the 125 m
+parent and keeping the 256-scale centered lookup reduces the
+MAE from **4.81 to 2.84 cm**. The equivalent parent substitution
+in the movement patch increases it from **2.08 to 2.51 cm**.
+The patch includes multiple coordinates and may outlast a
+single update draw. Preserve both the source selection and the
+coordinate transform as variables.
+
+PS1 uses repeat addressing on both axes and linear filtering
+within the explicitly selected mip. Reducing captured primary
+UV modulo one and applying the same texel-center convention to
+the covering bake tile at the observed source span gives mean
+absolute errors of **0.38 cm** (10 samples, Hateno day),
+**0.48 cm** (10, Hateno night), and **1.45 cm** (8, movement),
+compared with the original shader's primary sample before blending.
+These matches support the coordinate convention at the measured
+points. They leave atlas-layer residency and transition policy open.
+
+The next check is to link each bound atlas layer to its resident
+terrain tile and follow the choice across recentred updates.
+Both source UVs depend on per-draw metadata. Keep checking against
+the captured writer rather than changing the default runtime
+height sampler based on a single patch.

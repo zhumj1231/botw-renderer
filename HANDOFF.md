@@ -122,8 +122,12 @@ The shift is opt-in. On the first full tile, matched fragments
 show geometry-driven UV differences at the same pixels. The
 projected footprint or projection-only swap explains 2,234 of
 2,253 modeled cut-out disagreements. The bound atlas and filters
-agree. Trace the native terrain-summary writer and verify its
-origin at different LODs before generalizing the shift.
+agree. The original summary writer's coordinate, atlas layer,
+and explicit mip are verified in the
+[cross-scene audit](docs/research/wiiu-fixed-camera-baselines.md#cross-scene-terrain-summary-origin-and-native-writer).
+The snow half-sample shift worsens a second baked LOD7 scene.
+Continue by mapping the streamed layer metadata to source tiles
+and validating the transition before generalizing the lookup.
 Keep the distinct E4967 layer lower priority for this view. Both
 checks use local captures without a running emulator or mounted game dump.
 Record smaller discrepancies at their module checkpoints for later parity work.
