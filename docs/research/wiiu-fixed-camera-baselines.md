@@ -1107,6 +1107,26 @@ position inside their respective AABBs. This gives the
 position, bounds, and RGB inputs for an independent
 replay of the recovered local-light variant.
 
+Two further one-variable substitutions constrain native
+`cUkingPointLight[0]`. In E12706 `.x` is unused. The shader
+multiplies a fragment value by `.y` and saturates it. It also
+uses `.z` in a separate scale-and-bias term later clamped to
+the unit interval. Shader replacements guarded by the captured
+light position leave the 640×360 active Diffuse prefix at E12704
+identical to the unmodified GLSL replay:
+
+| E12706 override | Layer 0 changed texels | Layer 1 changed texels | Direction |
+| --- | ---: | ---: | --- |
+| `[0].y = 0` | 2,583 | 4,516 | Increases only |
+| `[0].z = 0` | 1,587 | 5,911 | Decreases only |
+
+Both controls restore the active E12706 output. The shared
+shader affects other draws unless guarded. The unmodified
+GLSL itself differs from stock by one texel at E12704 and
+matches it at E12706, so the prefix control uses the
+unmodified recompiled shader. The upstream fragment values
+and the CPU meanings of `.y` and `.z` remain open.
+
 The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the
 attachment. Layer 1 can already contain the shaded bottom

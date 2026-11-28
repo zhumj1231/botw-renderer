@@ -146,24 +146,39 @@ def report(replay, out):
     if os.environ.get("BOTW_LIGHTPREPASS_AB") == "1":
         output["shader_variant_ab"] = variant_ab(replay, shader, tex.resourceId, layers)
     if os.environ.get("BOTW_LIGHTPREPASS_SAMPLER_AB") == "1":
-        output["sampler_ab"] = sampler_ab(replay, shader, shader_bytes, tex.resourceId, layers)
+        record = next(row for row in output["same_shader_uniforms"] if row["event"] == 12706)
+        output["sampler_ab"] = sampler_ab(
+            replay, shader, shader_bytes, tex.resourceId, layers, record)
     return output
 
 
-def sampler_ab(replay, original, shader_bytes, diffuse, layers):
+def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
     source = subprocess.check_output(
         [os.environ.get("BOTW_SPIRV_CROSS", "spirv-cross"), "-", "--vulkan-semantics"],
         input=shader_bytes).decode("utf-8")
     stock = snapshot(replay, 12706, diffuse, layers)
     results = {}
-    for name, assignment, replacement_text in (
+    translated_prefix = None
+    cases = [
         ("unmodified_glsl", None, None),
         ("textureUnitPS2", r"(R0i\.w = )floatBitsToInt\(texture\(textureUnitPS2, [^;]+;",
          r"\g<1>floatBitsToInt(1.0);"),
         ("textureUnitPS3", r"(R0i\.y = )floatBitsToInt\(texture\(textureUnitPS3, [^;]+;",
          r"\g<1>floatBitsToInt(1.0);"),
         ("light_record_0_w_zero", r"intBitsToFloat\(_\d+\.uf_remappedPS\[9\]\.w\)", "0.0"),
-    ):
+    ]
+    # The translated shader is shared by several draws. Gate these probes on
+    # the selected light position and confirm the preceding outputs match.
+    position = ", ".join(str(word) + "u" for word in record["all_remapped_words"][3][:3])
+    for channel in ("y", "z"):
+        pattern = r"intBitsToFloat\((_\d+)\.uf_remappedPS\[9\]\." + channel + r"\)"
+        def zero_this_light(match):
+            block = match[1]
+            return ("all(equal(uvec3(" + block + ".uf_remappedPS[3].xyz), uvec3("
+                    + position + "))) ? 0.0 : " + match[0])
+        cases.append(("light_record_0_" + channel + "_zero", pattern, zero_this_light))
+
+    for name, assignment, replacement_text in cases:
         patched = source
         if assignment is not None:
             patched, count = re.subn(assignment, replacement_text, source)
@@ -174,6 +189,13 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers):
         assert replacement != rd.ResourceId.Null(), errors
         replay.ReplaceResource(original, replacement)
         try:
+            replaced_prefix = snapshot(replay, 12704, diffuse, layers)
+            if translated_prefix is None:
+                translated_prefix = replaced_prefix
+            prefix_delta = [
+                compare(a, b, 640, 360) for a, b in zip(translated_prefix, replaced_prefix)
+            ]
+            isolated = all(item["changed_active_texels"] == 0 for item in prefix_delta)
             overridden = snapshot(replay, 12706, diffuse, layers)
         finally:
             replay.RemoveReplacement(original)
@@ -186,8 +208,12 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers):
             validated = validated and all(item["changed_active_texels"] == 0 for item in delta)
         else:
             validated = validated and results["unmodified_glsl"]["validated"]
+        if callable(replacement_text):
+            validated = validated and isolated
         results[name] = {
             "validated": validated, "restoration": control,
+            "preceding_diffuse_unchanged": isolated,
+            "preceding_diffuse_delta": prefix_delta,
             "overridden_minus_stock": delta if validated else None,
         }
     return results
