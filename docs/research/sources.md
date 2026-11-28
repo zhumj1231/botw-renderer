@@ -119,6 +119,18 @@ implementation evidence is in the
   host implementation and its limitations as context when comparing with
   Wii U and Cemu. [Pinned graphics notes](https://git.dukantic.fr/dukantic/nxnative_patch/src/commit/9c1e449470421d6af8d09f0edd9c2b3447dd80ab/docs/agents/04-graphics.md)
 
+- **Switch Shrine of Resurrection lighting storyboard** by the recompiler
+  authors documents an NVN-to-Vulkan capture with additive light volumes
+  writing both slices of a reduced RGBA16F target. Its full-resolution pass
+  multiplies lighting by the reduced transmittance before adding fog. Use
+  this as a cross-version comparison, retaining the distinct Wii U outdoor
+  target format and attachment evidence. [Windows debugging notes](https://github.com/iHaiDeeZ/BOTW/blob/main/docs/WINDOWS.md#the-shrines-lighting-on-the-pc-2026-10-21)
+- **Switch v1.0.0 to v1.5.0 string comparison** by leoetlino retains
+  `LocationalLightRig`, `LightType` and the LightPrePass sampler names.
+  It helps locate equivalent parser and shader registrations in the
+  Wii U RPX. The profile values and placement matches are based on the
+  local Wii U archives and frame 4188. [Extracted string diff](https://gist.github.com/leoetlino/c5a6f67a2c844c5d7f976a9239771230)
+
 ## First follow-up search
 
 Materials are the next open module in the

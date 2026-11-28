@@ -51,16 +51,49 @@ def snapshot(replay, event, resource, layers):
     return [bytes(replay.GetTextureData(resource, rd.Subresource(0, layer, 0))) for layer in layers]
 
 
-def inventory(replay, resource, layers):
-    """Measure original writes and identify the views bound by downstream readers."""
-    stage = rd.ShaderStage.Pixel
-    names = {item.resourceId: item.name for item in replay.GetResources()}
+def indexed_actions(replay):
     stack = list(replay.GetRootActions())
     actions = {}
     while stack:
         action = stack.pop()
         actions[action.eventId] = action
         stack.extend(action.children)
+    return actions
+
+
+def locate_light_targets(replay):
+    """Find the half-resolution packed array by attachments and blend state."""
+    targets = {}
+    packed = {tex.resourceId for tex in replay.GetTextures()
+              if tex.width == 640 and tex.height >= 360 and tex.arraysize >= 2
+              and tex.format.Name() == "R11G11B10_FLOAT"}
+    for event, action in indexed_actions(replay).items():
+        if not (action.flags & rd.ActionFlags.Drawcall) or action.numIndices not in (864, 1056):
+            continue
+        if not action.outputs or action.outputs[0] not in packed:
+            continue
+        replay.SetFrameEvent(event, True)
+        pipe = replay.GetPipelineState()
+        attachments = pipe.GetOutputTargets()[:2]
+        if len(attachments) != 2:
+            continue
+        first, second = attachments
+        if first.resource != second.resource or (first.firstSlice, second.firstSlice) != (0, 1):
+            continue
+        blends = pipe.GetColorBlends()[:2]
+        if all(blend.enabled and blend.colorBlend.source == blend.colorBlend.destination
+               == rd.BlendMultiplier.One and blend.colorBlend.operation == rd.BlendOperation.Add
+               for blend in blends):
+            targets[first.resource] = (event, pipe.GetShader(rd.ShaderStage.Pixel))
+    assert len(targets) == 1, [(str(key), val[0]) for key, val in targets.items()]
+    return next(iter(targets))
+
+
+def inventory(replay, resource, layers):
+    """Measure original writes and identify the views bound by downstream readers."""
+    stage = rd.ShaderStage.Pixel
+    names = {item.resourceId: item.name for item in replay.GetResources()}
+    actions = indexed_actions(replay)
     writes = []
     previous_event = None
     usages = sorted({(usage.eventId, usage.usage) for usage in replay.GetUsage(resource)},
@@ -137,6 +170,22 @@ def inventory(replay, resource, layers):
                     row["events"].append(event)
     return {"two_layer_draws": writes, "copies_after_last_write": copies,
             "pixel_shader_readers": list(readers.values())}
+
+
+def frame_inventory(replay, frame):
+    diffuse = locate_light_targets(replay)
+    result = inventory(replay, diffuse, (0, 1))
+    # The offset mapping comes from this Cemu translation of variant 102.
+    # Do not decode other shaders against its remapped block.
+    variant = [row for row in result["two_layer_draws"]
+               if row["ps_name"] == "shader_ab0a485b9ae1bb1e_00000000000ff259"]
+    if variant:
+        replay.SetFrameEvent(variant[0]["event"], True)
+        shader = replay.GetPipelineState().GetShader(rd.ShaderStage.Pixel)
+        result["variant_102_light_records"] = light_uniforms(
+            replay, (row["event"] for row in variant), shader)
+    result["frame"] = frame
+    return result
 
 
 def small_sampler_stats(replay, descriptor, texture):
@@ -633,16 +682,19 @@ def variant_ab(replay, original, diffuse, layers):
 
 
 out = Path(os.environ["BOTW_FOG_OUT"])
-with (out / "lightprepass-e12706.log").open("w", encoding="utf-8") as log:
+inventory_frame = os.environ.get("BOTW_LIGHTPREPASS_INVENTORY_FRAME")
+stem = "lightprepass-frame-" + inventory_frame if inventory_frame else "lightprepass-e12706"
+with (out / (stem + ".log")).open("w", encoding="utf-8") as log:
     capture = rd.OpenCaptureFile()
     replay = None
     try:
-        path = next(Path(os.environ["BOTW_DAY_NIGHT_DIR"]).glob("*frame4188.rdc"))
+        frame = int(inventory_frame or 4188)
+        path = next(Path(os.environ["BOTW_DAY_NIGHT_DIR"]).glob(f"*frame{frame}.rdc"))
         assert capture.OpenFile(str(path), "", None) == rd.ResultCode.Succeeded
         status, replay = capture.OpenCapture(rd.ReplayOptions(), None)
         assert status == rd.ResultCode.Succeeded, status
-        result = report(replay, out)
-        (out / "lightprepass-e12706.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        result = frame_inventory(replay, frame) if inventory_frame else report(replay, out)
+        (out / (stem + ".json")).write_text(json.dumps(result, indent=2), encoding="utf-8")
         print("Compared both Diffuse layers", file=log)
     except Exception:
         traceback.print_exc(file=log)

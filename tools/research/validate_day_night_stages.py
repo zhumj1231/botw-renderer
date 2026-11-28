@@ -22,6 +22,8 @@ capture_preshading_bindings = os.environ.get("BOTW_STAGE_PRESHADING_BINDINGS") =
 native_bindings_only = os.environ.get("BOTW_STAGE_NATIVE_BINDINGS_ONLY") == "1"
 adhoc_ab = os.environ.get("BOTW_STAGE_ADHOC_AB") == "1"
 height_ab = os.environ.get("BOTW_STAGE_HEIGHT_FOG_AB") == "1"
+height_off = os.environ.get("BOTW_STAGE_HEIGHT_FOG_OFF") == "1"
+wetness_ab = os.environ.get("BOTW_STAGE_WETNESS_AB") == "1"
 report_name = os.environ.get("BOTW_STAGE_REPORT", "day-night-stage-validation")
 check_overlay = os.environ.get("BOTW_STAGE_SKIP_SKY_OVERLAY") != "1"
 match_corner = tuple(int(value) for value in os.environ.get("BOTW_STAGE_MATCH_CORNER", "1,1").split(","))
@@ -278,6 +280,13 @@ def read_replay(c, frame, native):
         result["preshading_bindings"] = preshading_bindings(c, p, frame, native)
     if (adhoc_ab or height_ab) and not native:
         result["adhoc_ab"] = preshading_adhoc_ab(c, p, frame, e, read, result)
+    if height_off:
+        result["height_off"] = height_fog_off(c, p, e, read, result, native)
+        if native:
+            result["height_noise"] = height_noise_stats(p, read)
+    if wetness_ab and not native:
+        assert frame == 85916, "Wetness A/B uses the registered 85916 inputs"
+        result["wetness_ab"] = wetness_inputs_ab(c, p, e, read, result)
     e,p=selected(ds,"hdr_compose")
     if native:
         ref=p.GetShaderReflection(stage)
@@ -293,6 +302,91 @@ def read_replay(c, frame, native):
     if check_overlay:
         result["sky_overlay"] = sky_overlay(c, actions, textures, e, native)
     return result
+
+
+def height_noise_stats(pipe, read):
+    reflection = pipe.GetShaderReflection(stage)
+    binding = next(item.descriptor for item in pipe.GetReadOnlyResources(stage)
+                   if reflection.readOnlyResources[item.access.index].name == "textureUnitPS0")
+    width, height, fmt, data = read(binding)
+    result = {"width": width, "height": height, "format": fmt}
+    if fmt != "BC4_UNORM":
+        return result
+    values = []
+    for left, right, selection in struct.iter_unpack("<BB6s", data):
+        if left > right:
+            lut = [left, right] + [((7 - i) * left + i * right) / 7 for i in range(1, 7)]
+        else:
+            lut = [left, right] + [((5 - i) * left + i * right) / 5 for i in range(1, 5)] + [0, 255]
+        selectors = int.from_bytes(selection, "little")
+        values.extend(lut[(selectors >> (3 * i)) & 7] for i in range(16))
+    result["approx_mean_code"] = statistics.mean(values)
+    result["code_min_max"] = [min(values), max(values)]
+    return result
+
+
+def height_fog_off(replay, pipe, event, read, stock, native):
+    """Isolate the height-fog contribution on each side while retaining the other layers."""
+    source = preshading_glsl(pipe)
+    if native:
+        pattern = r"intBitsToFloat\(_\d+\.uf_remappedPS\[31\]\.w\)"
+        substitution = "0.0"
+    else:
+        pattern = r"(\b(_\d+\._m3)\[(_\d+)\] = texelFetch\(_\d+, ivec2\(12 \+ \3, 0\), 0\);)"
+        substitution = r"\g<1> if (\g<3> == 0) \g<2>[0].w = 0.0;"
+    patched, count = re.subn(pattern, substitution, source)
+    assert count == 1, (event, count)
+    return preshading_replacements(replay, pipe, event, read, stock, source,
+                                   {"off": patched}, ("shadow", "fog"))["off"]
+
+
+def preshading_glsl(pipe):
+    shader = pipe.GetShaderReflection(stage)
+    return subprocess.check_output(
+        [os.environ.get("BOTW_SPIRV_CROSS", "spirv-cross"), "-", "--vulkan-semantics"],
+        input=bytes(shader.rawBytes)).decode("utf-8")
+
+
+def wetness_inputs_ab(replay, pipe, event, read, stock):
+    source = preshading_glsl(pipe)
+    phase = (23.3900909423828 * 0.125) % 1.0
+    # Split the measured corner (3090, -1746) as in Look[8].
+    edits = ((24, f"[0].z = {phase:.9f};"), (8, "[0] = vec4(3088.0, 2.0, -1748.0, 2.0);"))
+
+    def patch(code, offset, value):
+        pattern = rf"(\b(_\d+\._m\d+)\[(_\d+)\] = texelFetch\(_\d+, ivec2\({offset} \+ \3, 0\), 0\);)"
+        code, count = re.subn(pattern, rf"\g<1> if (\g<3> == 0) \g<2>{value}", code)
+        assert count == 1, (event, offset, count)
+        return code
+
+    phase_source, cover_source = (patch(source, *edit) for edit in edits)
+    variants = {"native_phase": phase_source, "native_cover_corner": cover_source,
+                "both": patch(phase_source, *edits[1])}
+    return preshading_replacements(replay, pipe, event, read, stock, source, variants, ("shadow",))
+
+
+def preshading_replacements(replay, pipe, event, read, stock, source, variants, keys):
+    targets = dict(zip(keys, pipe.GetOutputTargets()[:len(keys)]))
+    original = pipe.GetShader(stage)
+
+    def snapshot(source_bytes):
+        replacement, errors = replay.BuildTargetShader(
+            "main", rd.ShaderEncoding.GLSL, source_bytes.encode("utf-8"),
+            rd.ShaderCompileFlags(), stage)
+        assert replacement != rd.ResourceId.Null(), errors
+        replay.ReplaceResource(original, replacement)
+        try:
+            replay.SetFrameEvent(event, True)
+            return {key: read(target) for key, target in targets.items()}
+        finally:
+            replay.RemoveReplacement(original)
+            replay.FreeTargetResource(replacement)
+            replay.SetFrameEvent(event, True)
+            assert all(read(target) == stock[key] for key, target in targets.items())
+
+    round_trip = snapshot(source)
+    assert all(round_trip[key] == stock[key] for key in targets)
+    return {label: snapshot(patched) for label, patched in variants.items()}
 
 
 def preshading_bindings(replay, pipe, frame, native):
@@ -737,6 +831,8 @@ def pixel(image,x,y):
 def compare(a,b):
     errors=[0.]*7
     adhoc_errors = {label: [0.0] * 2 for label in b.get("adhoc_ab", {})}
+    wetness_cases = {label: [0, 0, 0] for label in b.get("wetness_ab", {})}
+    height_totals = [0.0] * 8
     wet_native = wet_renderer = wet_error = wet_active_union = wet_error_active = 0
     severe_shadow_tiles = Counter()
     severe_shadow_pixels = {}
@@ -792,6 +888,21 @@ def compare(a,b):
             as_,bs=pixel(a["shadow"],x,y),pixel(b["shadow"],x,y)
             tx = bs[2] - as_[2]
             fog_signed = [v - u for u, v in zip(pixel(a["fog"], x, y)[:3], pixel(b["fog"], x, y)[:3])]
+            if height_off:
+                off_a, off_b = a["height_off"], b["height_off"]
+                height_a = pixel(off_a["shadow"], x, y)[2] - as_[2]
+                height_b = pixel(off_b["shadow"], x, y)[2] - bs[2]
+                fog_a = pixel(a["fog"], x, y)[:3]
+                fog_b = pixel(b["fog"], x, y)[:3]
+                fog_clear_a = pixel(off_a["fog"], x, y)[:3]
+                fog_clear_b = pixel(off_b["fog"], x, y)[:3]
+                delta_a = [v - u for v, u in zip(fog_a, fog_clear_a)]
+                delta_b = [v - u for v, u in zip(fog_b, fog_clear_b)]
+                values = (height_a > 0, height_b > 0, height_a, height_b, abs(height_a - height_b),
+                          sum(delta_a) / 3, sum(delta_b) / 3,
+                          sum(abs(v - u) for v, u in zip(delta_a, delta_b)) / 3)
+                for i, value in enumerate(values):
+                    height_totals[i] += value
             for label, images in b.get("adhoc_ab", {}).items():
                 adhoc_errors[label][0] += abs(pixel(images["shadow"], x, y)[2] - as_[2])
                 original_fog = pixel(a["fog"], x, y)[:3]
@@ -802,6 +913,12 @@ def compare(a,b):
             wet_native += as_[1] > 0
             wet_renderer += bs[1] > 0
             wet_error += abs(as_[1]-bs[1])
+            for label, images in b.get("wetness_ab", {}).items():
+                candidate = pixel(images["shadow"], x, y)[1]
+                case = wetness_cases[label]
+                case[0] += candidate > 0
+                case[1] += max(as_[1], candidate) > 0
+                case[2] += abs(candidate - as_[1])
             if max(as_[1], bs[1]) > 0:
                 wet_active_union += 1
                 wet_error_active += abs(as_[1]-bs[1])
@@ -854,6 +971,18 @@ def compare(a,b):
     if adhoc_errors:
         report["adhoc_ab"] = {label: {"transmittance_mae_codes": tx / n, "fog_rgb_mae": fog / n}
                               for label, (tx, fog) in adhoc_errors.items()}
+    if wetness_cases:
+        report["wetness_ab"] = {
+            label: {"active_native": wet_native, "active_renderer": active,
+                    "active_union": union, "mean_abs_codes": error / n}
+            for label, (active, union, error) in wetness_cases.items()
+        }
+    if height_off:
+        keys = ("native_active", "viewer_active", "native_transmission_loss", "viewer_transmission_loss",
+                "transmission_loss_mae", "native_fog_mean", "viewer_fog_mean", "fog_rgb_mae")
+        report["height_component"] = dict(zip(
+            keys, height_totals[:2] + [value / n for value in height_totals[2:]]))
+        report["height_component"]["native_noise_binding"] = a["height_noise"]
     return report
 
 

@@ -4,6 +4,7 @@ Run with qrenderdoc --python. BOTW_WEATHER_ROOT points to the native
 frame 142924 and BOTW_FOG_OUT holds the local readback and optional image.
 Set BOTW_SNOW_TURF_EXPORT_FIXTURE=1 to export tiles and triangle counts.
 Set BOTW_SNOW_TURF_VIEWER to the filename of the matching viewer capture.
+Set BOTW_SNOW_TURF_INDEPENDENT=1 for the baked-material probe.
 Set BOTW_SNOW_SHORT_SCATTER=1 to isolate the two earlier scatter groups.
 Set BOTW_SNOW_CROSS_ALPHA_AB=1 to compare DrawCross depth without alpha
 discard on both sides of the short-scatter comparison.
@@ -615,7 +616,10 @@ def compare_viewer(replay, native, expected_triangles, native_cross):
         widths.extend(width)
         tips.extend(tip)
         angles.extend(lean)
-    assert len(widths) == expected_triangles, "unexpected procedural turf triangle count"
+    if os.environ.get("BOTW_SNOW_TURF_INDEPENDENT") == "1":
+        assert 0 < len(widths) <= 197 * 64, "baked turf exceeds its work budget"
+    else:
+        assert len(widths) == expected_triangles, "unexpected procedural turf triangle count"
 
     result = {
         "draws": len(draws), "first_event": draws[0].eventId, "last_event": draws[-1].eventId,

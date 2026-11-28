@@ -146,6 +146,16 @@ the change. Read these as final-image region comparisons; the exact
 native blade raster is still different. The reduced terrain wetness
 channel and low projected haze are separate checks.
 
+Set `BOTW_STAGE_WETNESS_AB=1` for the 85916 wetness control.
+The native rain ratio is 0.725 and the viewer is 0.72510 after
+FP16 quantization. Substituting the native pulse phase alone changes
+wetness MAE from 36.288 to 36.259 UNORM8 codes and reduces the
+viewer wet count by one. Replacing the projected sky-cover corner
+alone moves viewer wet coverage from 54,124 to 52,533 pixels (native
+43,086) but raises MAE to 45.373 codes. The local cover texture is
+preserved in this test. A corner shift alone is insufficient;
+compare the native and viewer cover image and indoor mask together.
+
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse
 range 0.00333333 m⁻¹. The viewer clear control binds RGB
@@ -757,8 +767,14 @@ show 91.8–100% `Snow_SnowPowder_A` coverage per cell, with
 `Rock_LargeCliff_C` supplying the remaining blend weight. SI-GRS-TURF-SNOW
 uses snow material as an eligibility proxy. Candidate count and radius
 bound startup work. Native tile selection, density and tint still
-require tracing. The next Vulkan A/B is default, baked snow probe and
-measured turf at both registered times.
+require tracing. Both registered times render the 197 cells from
+baked inputs. The snow-day Vulkan replay reports 11,964 Post-VS
+triangles. In the existing foreground ROI, the probe writes visible
+depth at 4,335 pixels compared with 16,011 for the original, with
+897 pixels in common. Median overlap albedo is (149, 148, 148) in
+the viewer versus (182, 182, 182) in the native surface. This exposes
+the coverage and texture-input gaps without relying on captured geometry.
+Set `BOTW_SNOW_TURF_INDEPENDENT=1` for this readback.
 
 #### Snow DrawCross summary normal-channel A/B
 
@@ -1170,6 +1186,30 @@ The default stays on stock while the height-fog contribution
 and residual source are isolated. All three pairs still have
 visible scene differences.
 
+For the isolated component, `BOTW_STAGE_HEIGHT_FOG_OFF=1`
+clears only the height alpha in each replay and verifies
+the unmodified translation and restoration byte-for-byte.
+In the matched Tarrey cohorts the selected native height term
+causes no change in either frame. The viewer candidate reduces
+transmission at 56,626 pixels by a mean of 5.081 UNORM8 codes in
+4188, and at 57,036 by a mean of 2.966 in 12902 (means over each
+full matched cohort). In 133790 the native component reduces
+transmission at 13,400 pixels and the candidate at 2,407.
+The snow-night component-only transmission error is 0.396
+codes and Fog RGB MAE is 0.000256. Compare the actual noise
+sample and world height at a matched Tarrey pixel next. The
+native 4188 PS0 is a 64² BC4 image with mean about 32.87 codes,
+consistent with the baked noise's aggregate mean.
+
+As a separate localized-haze control, set `BOTW_FIELD_HAZE=1`
+and `RUST_LOG=info,render::effects::elink=debug` on the 133790
+renderer pose. Keep the same YFog setting across the control runs.
+The baked Camera ELink selects `GameResident/FieldHaze_Lv02`
+through `FieldHaze_Lv07` in the Hebra snow-night run. These
+selectors execute, but the result still lacks the original's
+visible low billows. Match the contributing original draw
+before changing particle density or the VolumeMask path.
+
 #### LightPrePass two-layer draw in frame 4188
 
 Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`
@@ -1359,6 +1399,78 @@ bitwise. The tested shader math is reproducible in
 The match applies to this variant and draw. The CPU light writer,
 volume raster coverage, and target inputs for other classes need
 independent validation.
+
+The baked I-3 map unit has 18, 17, 20, 8 and 12 instances of
+`TwnObj_Village_IchikaraLamp` variants A_01, A_02, A_05, A_06 and
+B_01 respectively. The five independently decoded world centers
+at E12702–E12710 match individual lamp placements:
+
+| Draw | Lamp variant | Placement hash | Light center offset in Y (m) |
+| --- | --- | ---: | ---: |
+| E12702 | A_02 | 1760435204 | +0.28 |
+| E12704 | A_06 | 1831577493 | +0.33 |
+| E12706 | A_06 | 1836201597 | +0.33 |
+| E12708 | A_01 | 1996230833 | +0.33 |
+| E12710 | A_01 | 2146512545 | +0.28 |
+
+The XZ residuals are below 1 mm at the stored coordinate precision.
+All five use `cUkingPointLight[3].rgb` ratios of 1:0.8:0.4.
+The product `P[0].x² * P[0].y` is within 7e-8 of 1, and
+`P[3].r / P[0].x²` is 3685.54 to two decimals across these draws.
+The matching A_01 and A_06 BFRES models place their `IC_Po_OrangeRamp_*`
+bone at y=0.3255952 m. A_02 places it at y=0.3331471 m.
+Applying each actor's scale reduces the five vertical residuals
+to under 0.02 mm. A_05 and B_01 have other bones with the same
+`IC_Po_` prefix. The five ActorLinks have no ELink user, and
+the local lamp placements have no scalar `!Parameters` entries.
+This establishes the authored position path. The ray-check
+cube and runtime enable state still need to be resolved.
+
+The authored profile is in `Pack/Bootup.pack` →
+`Env/env.sgenvb` → `envobj/pl_ichikara.baglenv`, under the
+`LocationalLightRig` AAMP list. Each object has a `BonePrefix`.
+For example, an `IC_Po_OrangeRamp_E_00` locator matches
+the authored `IC_Po_OrangeRamp_E` prefix. Profiles C and E
+both specify RGBA (1, 0.8, 0.4, 1), `LightType` 0 and
+`InnerRadius` 0.005. Their `Intensity` values are 4 and 13,
+`FlickeringIntensityRate` values 0.12 and 0.2, and
+`FlickeringSpeed` is 0.75 for both. The selected GPU records
+bind an inner radius of 0.01. That gives an observed factor
+of two for these profiles. The per-instance intensity
+conversion and flicker time inputs still require the CPU trace.
+The model bake now retains the locator transforms and the
+environment bake retains the named rig objects.
+
+The JP v208 rig registers its 0x280-byte object and constructor
+`0x033e53bc` at `0x033e5038`. The flicker rate and speed values
+are at offsets `+0x26c` and `+0x27c`. At runtime the phase is
+stored at instance offset `+0x54` and is multiplied by 2π before
+three calls to the sine approximation at `0x04210514`. The
+intensity modulation is
+`1 + rate · sin(θ) · sin(3θ) · sin(5θ)` (θ in radians).
+The update also uses the global time step and a randomized factor
+for phase, and an instance accumulator divided by 90 for one
+multiplicative term. The point-object outputs at `+0xa0` and
+`+0xa4` in the first branch still need to be traced into
+`UKingPointLight`.
+
+A normal `bake --only sky,models` run with the base and v208
+update writes 16 rig documents (114 records). All three selected
+lamp GLBs contain their original locator name and the verified
+model-space translation in `extras.pointLightLocators`.
+
+Use `BOTW_LIGHTPREPASS_INVENTORY_FRAME=4188` or `12902` to
+discover the packed target by format and additive blend state
+and export variant 102 records. Both Tarrey frames submit
+108 two-layer draws. Of these, 46 change an active texel by day
+and 44 by night. All 64 variant 102 centers agree in draw order
+within 0.971 mm, and night/day red intensity ratios span
+0.795–1.265. Use both recorded times for the light-on regression.
+Wider clock and actor-state coverage remains open. Run
+[`match_lightprepass_placements.py`](../../tools/research/match_lightprepass_placements.py)
+against the local I-3 actor cell. The night frame matches 45
+of 64 records to the selected lamp actors within 1 mm in XZ
+using actor root positions.
 
 Set `BOTW_LIGHTPREPASS_FIXTURE_OUT` to a local directory to
 export the sampled cube, sphere LUT and relevant numeric

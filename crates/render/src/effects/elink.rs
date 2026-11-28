@@ -72,6 +72,7 @@ impl Plugin for ElinkPlugin {
         app.insert_resource(Elink { task, ..default() })
             .init_resource::<GlobalProperties>()
             .insert_resource(CameraEffectSettings {
+                field_haze: std::env::var("BOTW_FIELD_HAZE").is_ok_and(|value| value == "1"),
                 volume_fog: live_haze,
                 volume_add: live_haze,
                 ..default()

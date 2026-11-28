@@ -178,6 +178,7 @@ impl TurfFixture {
         app.add_plugins(MaterialPlugin::<TurfMaterial>::default())
             .add_systems(Update, update_wind.after(super::blow));
         let count = self.meshes.len();
+        let blades = self.meshes.iter().map(|mesh| mesh.count_vertices() / 3).sum::<usize>();
         let material = app
             .world_mut()
             .resource_mut::<Assets<TurfMaterial>>()
@@ -207,7 +208,7 @@ impl TurfFixture {
                 TurfGeometry,
             ));
         }
-        info!("Procedural Turf: {count} tiles in the field G-buffer");
+        info!("Procedural Turf: {blades} blades across {count} tiles in the field G-buffer");
     }
 }
 
