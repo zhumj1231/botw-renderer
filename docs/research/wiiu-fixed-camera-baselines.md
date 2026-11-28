@@ -725,6 +725,29 @@ Warm glints and dark bands remain visible in the final image, and
 the taller turf remains a separate coverage gap. Use this run as
 the matched-input control when testing runtime summary reconstruction.
 
+
+#### Baked snow turf probe
+
+Add `--snow-turf-probe` to the registered 133790 or 142924 command with
+`--camera`, `--screenshot` and `--terrain-deferred`. The probe emits a
+bounded start-camera neighborhood. It samples at most 64 candidates per
+world-aligned 3 m cell in an eight-cell disk. Each cell has a stable
+world-coordinate seed. Candidate material selection uses the sampled
+terrain blend. A selected `Snow_*` material supplies blade albedo from the
+baked material mean. Roots and normals use the baked heights, and blades
+reuse the turf wind and G-buffer path above. The same camera and assets
+give the same geometry across weather and time. Use the measured
+`--turf-fixture` as a separate control.
+
+The 18 native reference cells fall in snow bake tile `5700000C86`.
+At nine evenly spaced interior points per cell, nearest MATE records
+show 91.8–100% `Snow_SnowPowder_A` coverage per cell, with
+`Rock_LargeCliff_C` supplying the remaining blend weight. SI-GRS-TURF-SNOW
+uses snow material as an eligibility proxy. Candidate count and radius
+bound startup work. Native tile selection, density and tint still
+require tracing. The next Vulkan A/B is default, baked snow probe and
+measured turf at both registered times.
+
 #### Snow DrawCross summary normal-channel A/B
 
 For a renderer-only control, copy the recorded summary and set its R

@@ -1,7 +1,9 @@
-//! Procedural three-vertex turf for the fixed-camera field G-buffer check.
+//! Procedural three-vertex turf for field G-buffer experiments.
 
 use std::collections::HashMap;
 use std::path::Path;
+
+use asset_format::{paths, terrain::MaterialTable};
 
 use bevy::asset::{RenderAssetUsages, load_internal_asset, uuid_handle};
 use bevy::light::NotShadowCaster;
@@ -96,47 +98,79 @@ impl TurfFixture {
             .iter()
             .enumerate()
             .map(|(index, tile)| {
-                // SI-GRS-12: generate an independent distribution and blade dimensions.
-                // The fixture supplies draw counts and locations, never blade geometry.
-                let mut random = super::buffer::SeadRandom::new(0x21d5_84fb ^ index as u32);
-                let mut positions = Vec::with_capacity(tile.triangles * 3);
-                let mut normals = Vec::with_capacity(positions.capacity());
-                let mut colors = Vec::with_capacity(positions.capacity());
-                let mut offsets = Vec::with_capacity(positions.capacity());
-                let roots = tile
-                    .regions()
-                    .into_iter()
-                    .flat_map(|(start, end, count)| std::iter::repeat_n((start, end), count));
-                for (start, end) in roots {
-                    let local = start + (end - start) * Vec2::new(random.unit(), random.unit());
-                    let xz = Vec2::from_array(tile.origin) + local * SIZE;
-                    let (height, normal) = terrain_at(terrain, &mut cache, xz)
-                        .ok_or_else(|| format!("missing terrain near {xz}"))?;
-                    let (sin, cos) = (random.unit() * std::f32::consts::TAU).sin_cos();
-                    let length = 0.10 + 0.34 * random.unit();
-                    let phase = random.unit();
-                    for (side, tip) in [(-1.0, 0.0), (1.0, 0.0), (0.0, 1.0)] {
-                        positions.push([
-                            xz.x + cos * side * 0.017,
-                            height,
-                            xz.y + sin * side * 0.017,
-                        ]);
-                        normals.push(normal.to_array());
-                        colors.push(SNOW_ALBEDO);
-                        offsets.push([tip * length, phase]);
-                    }
-                }
-                Ok(Mesh::new(
-                    PrimitiveTopology::TriangleList,
-                    RenderAssetUsages::RENDER_WORLD,
+                build_tile(
+                    terrain,
+                    &mut cache,
+                    tile,
+                    0x21d5_84fb ^ index as u32,
+                    false,
+                    |_, _| Some(SNOW_ALBEDO),
                 )
-                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, offsets))
+                .and_then(|mesh| mesh.ok_or_else(|| "empty turf fixture tile".into()))
             })
             .collect::<Result<_, _>>()
             .map(|meshes| Self { meshes, lean })
+    }
+
+    /// A bounded start-camera probe using baked snow coverage rather than measured draw counts.
+    pub(crate) fn from_baked_snow(
+        assets: &Path,
+        terrain: &HeightSampler,
+        eye: Vec3,
+    ) -> Result<Self, String> {
+        // SI-GRS-TURF-SNOW: a fixed work budget, not the native density or LOD.
+        const RADIUS_CELLS: i32 = 8;
+        const CANDIDATES_PER_CELL: usize = 64;
+        let table: MaterialTable = asset_format::read_ron(&assets.join(paths::TERRAIN_MATERIALS))
+            .map_err(|error| error.to_string())?;
+        let snow = table
+            .materials
+            .iter()
+            .map(|material| {
+                material
+                    .name
+                    .starts_with("Snow_")
+                    .then_some(material.mean_albedo)
+            })
+            .collect::<Vec<_>>();
+        let center = (Vec2::new(eye.x, eye.z) / SIZE).floor().as_ivec2();
+        let mut cache = HashMap::new();
+        let mut meshes = Vec::new();
+        for z in -RADIUS_CELLS..=RADIUS_CELLS {
+            for x in -RADIUS_CELLS..=RADIUS_CELLS {
+                if x * x + z * z > RADIUS_CELLS * RADIUS_CELLS {
+                    continue;
+                }
+                let cell = center + IVec2::new(x, z);
+                let tile = Tile {
+                    origin: (cell.as_vec2() * SIZE).to_array(),
+                    triangles: CANDIDATES_PER_CELL,
+                    bins: None,
+                };
+                let seed = (cell.x as u32).wrapping_mul(0x9e37_79b9)
+                    ^ (cell.y as u32).wrapping_mul(0x85eb_ca6b);
+                let mesh = build_tile(terrain, &mut cache, &tile, seed, true, |root, sample| {
+                    let material = terrain.material_at(root.x, root.y)?;
+                    let blend = f32::from(material.blend) / 255.0;
+                    let first = snow.get(usize::from(material.material0)).copied().flatten();
+                    let second = snow.get(usize::from(material.material1)).copied().flatten();
+                    // Assign each blend interval to its material. Non-snow intervals emit no blades.
+                    let [r, g, b] = if sample < 1.0 - blend {
+                        first?
+                    } else {
+                        second?
+                    };
+                    Some([r, g, b, 1.0])
+                })?;
+                if let Some(mesh) = mesh {
+                    meshes.push(mesh);
+                }
+            }
+        }
+        Ok(Self {
+            meshes,
+            lean: Vec2::ZERO,
+        })
     }
 
     pub(crate) fn install(self, app: &mut App) {
@@ -178,6 +212,61 @@ impl TurfFixture {
 }
 
 type TurfMaterial = ExtendedMaterial<StandardMaterial, TurfExtension>;
+
+// SI-GRS-12: independent blade distribution and dimensions shared by both probes.
+fn build_tile(
+    terrain: &HeightSampler,
+    cache: &mut HashMap<IVec2, Option<f32>>,
+    tile: &Tile,
+    seed: u32,
+    skip_missing_height: bool,
+    mut albedo: impl FnMut(Vec2, f32) -> Option<[f32; 4]>,
+) -> Result<Option<Mesh>, String> {
+    let mut random = super::buffer::SeadRandom::new(seed);
+    let mut positions = Vec::with_capacity(tile.triangles * 3);
+    let mut normals = Vec::with_capacity(positions.capacity());
+    let mut colors = Vec::with_capacity(positions.capacity());
+    let mut offsets = Vec::with_capacity(positions.capacity());
+    let roots = tile
+        .regions()
+        .into_iter()
+        .flat_map(|(start, end, count)| std::iter::repeat_n((start, end), count));
+    for (start, end) in roots {
+        let local = start + (end - start) * Vec2::new(random.unit(), random.unit());
+        let xz = Vec2::from_array(tile.origin) + local * SIZE;
+        let (sin, cos) = (random.unit() * std::f32::consts::TAU).sin_cos();
+        let length = 0.10 + 0.34 * random.unit();
+        let phase = random.unit();
+        let Some(color) = albedo(xz, phase) else {
+            continue;
+        };
+        let Some((height, normal)) = terrain_at(terrain, cache, xz) else {
+            if skip_missing_height {
+                continue;
+            }
+            return Err(format!("missing terrain near {xz}"));
+        };
+        for (side, tip) in [(-1.0, 0.0), (1.0, 0.0), (0.0, 1.0)] {
+            positions.push([xz.x + cos * side * 0.017, height, xz.y + sin * side * 0.017]);
+            normals.push(normal.to_array());
+            colors.push(color);
+            offsets.push([tip * length, phase]);
+        }
+    }
+    if positions.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, offsets),
+    ))
+}
 
 #[derive(Resource)]
 struct TurfState {
