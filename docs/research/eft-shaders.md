@@ -747,6 +747,17 @@ The scanned instanced draws in these frames use neither the
 `FieldRainDepth01 / depthRain` pair (VS 62 / PS 54) nor
 `FieldRain02b / rain_middle` (VS 63 / PS 55).
 
+Within each near/far triplet in frame 85917, the Vulkan pipeline,
+viewport, scissor, vertex-buffer bindings and fragment constants
+are unchanged. Only VS block 10 (`sysEmitterPluginUniformBlock`)
+and block 11 (`sysCustomShaderReservedUniformBlockParam`) differ.
+The three draws reuse the same bound particle data with different
+vertex parameters. Their different screen footprints therefore do
+not imply three separately allocated particle arrays. The changed
+parameter values and the emitter's CPU draw loop still need tracing.
+Use `BOTW_RAIN_DRAW_STATE=1` with the candidate event list to repeat
+the state check.
+
 The sparse E14941 and
 E14954 shader matches `Leaf_ptcl`, `Flower`, and dragonfly
 emitters in the scanned archives. The nearby E14961–14999 shader

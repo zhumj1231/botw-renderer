@@ -4,7 +4,9 @@ Run with qrenderdoc --python. Set BOTW_RAIN_CAPTURE, BOTW_RAIN_DRAWS
 (comma-separated predecessor:draw event pairs), and BOTW_RAIN_REPORT.
 Alternatively, set BOTW_RAIN_CANDIDATES to a comma-separated event list
 to trace shader identities and output bindings without color readback.
+BOTW_RAIN_DRAW_STATE=1 also captures bound-state and uniform digests.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -62,19 +64,43 @@ def inspect(replay, pairs):
 
 def identify(replay, events):
     names = {resource.resourceId: resource.name for resource in replay.GetResources()}
+    detailed = os.environ.get("BOTW_RAIN_DRAW_STATE") == "1"
     rows = []
     for event in events:
-        replay.SetFrameEvent(event, False)
+        replay.SetFrameEvent(event, detailed)
         pipe = replay.GetPipelineState()
         vs = pipe.GetShader(rd.ShaderStage.Vertex)
         ps = pipe.GetShader(rd.ShaderStage.Pixel)
-        rows.append({
+        row = {
             "event": event,
             "vs": names.get(vs),
             "ps": names.get(ps),
             "color": [names.get(target.resource) for target in pipe.GetOutputTargets()],
             "depth": names.get(pipe.GetDepthTarget().resource),
-        })
+        }
+        if detailed:
+            row["pipeline"] = str(pipe.GetGraphicsPipelineObject())
+            row["vertex_buffers"] = [
+                (str(buffer.resourceId), buffer.byteOffset, buffer.byteStride)
+                for buffer in pipe.GetVBuffers() if buffer.resourceId != rd.ResourceId.Null()
+            ]
+            viewport, scissor = pipe.GetViewport(0), pipe.GetScissor(0)
+            row["viewport"] = [viewport.x, viewport.y, viewport.width, viewport.height]
+            row["scissor"] = [scissor.x, scissor.y, scissor.width, scissor.height]
+            row["uniforms"] = {}
+            for stage in (rd.ShaderStage.Vertex, rd.ShaderStage.Pixel):
+                reflection = pipe.GetShaderReflection(stage)
+                block_bytes = {}
+                for binding in pipe.GetConstantBlocks(stage):
+                    descriptor = binding.descriptor
+                    if descriptor.resource == rd.ResourceId.Null():
+                        continue
+                    name = reflection.constantBlocks[binding.access.index].name
+                    data = replay.GetBufferData(descriptor.resource, descriptor.byteOffset,
+                                                descriptor.byteSize)
+                    block_bytes[name] = hashlib.sha256(bytes(data)).hexdigest()
+                row["uniforms"][str(stage)] = block_bytes
+        rows.append(row)
     return rows
 
 
