@@ -739,14 +739,20 @@ write 37 and 54 texels around screen rows 382–448, and use
 writing it. Native GX2 byte matching of the Cemu cache against the
 EFT archives ties the six additive draws to PS 51 of
 `GameResident.sesetlist`, shared by `FieldRain01` and its variants
-for both `rain_near` and `rain_far`. Another particle asset also
-uses the same PS. The shader identity and broad footprint support
-the airborne rain path in this frame. The sparse E14941 and
+for both `rain_near` and `rain_far`. The native vertex bytes
+resolve the near/far split. Each of frames 85916, 85917 and 85918
+has three VS 57 / PS 51 draws and three VS 56 / PS 51 draws on the
+main HDR target. `FieldRain01` and `FieldRain02a` share both pairs.
+The scanned instanced draws in these frames use neither the
+`FieldRainDepth01 / depthRain` pair (VS 62 / PS 54) nor
+`FieldRain02b / rain_middle` (VS 63 / PS 55).
+
+The sparse E14941 and
 E14954 shader matches `Leaf_ptcl`, `Flower`, and dragonfly
 emitters in the scanned archives. The nearby E14961–14999 shader
 matches `Chemical_Wet_Bone / Drip`. These PS matches narrow the
-search. An exact asset assignment still requires the vertex shader
-and resource bind sequence, and the ground-impact writer is open.
+search. Their exact asset assignments still require the vertex shader
+and resource bind sequence. Ground impacts are still unassigned.
 Capture replay is reproducible with
 [`trace_precipitation_draws.py`](../../tools/research/trace_precipitation_draws.py).
 

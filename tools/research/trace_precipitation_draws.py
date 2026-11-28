@@ -2,6 +2,8 @@
 
 Run with qrenderdoc --python. Set BOTW_RAIN_CAPTURE, BOTW_RAIN_DRAWS
 (comma-separated predecessor:draw event pairs), and BOTW_RAIN_REPORT.
+Alternatively, set BOTW_RAIN_CANDIDATES to a comma-separated event list
+to trace shader identities and output bindings without color readback.
 """
 import json
 import os
@@ -58,6 +60,24 @@ def inspect(replay, pairs):
     return rows
 
 
+def identify(replay, events):
+    names = {resource.resourceId: resource.name for resource in replay.GetResources()}
+    rows = []
+    for event in events:
+        replay.SetFrameEvent(event, False)
+        pipe = replay.GetPipelineState()
+        vs = pipe.GetShader(rd.ShaderStage.Vertex)
+        ps = pipe.GetShader(rd.ShaderStage.Pixel)
+        rows.append({
+            "event": event,
+            "vs": names.get(vs),
+            "ps": names.get(ps),
+            "color": [names.get(target.resource) for target in pipe.GetOutputTargets()],
+            "depth": names.get(pipe.GetDepthTarget().resource),
+        })
+    return rows
+
+
 report = Path(os.environ["BOTW_RAIN_REPORT"])
 capture = rd.OpenCaptureFile()
 replay = None
@@ -65,9 +85,13 @@ try:
     assert capture.OpenFile(os.environ["BOTW_RAIN_CAPTURE"], "", None) == rd.ResultCode.Succeeded
     result, replay = capture.OpenCapture(rd.ReplayOptions(), None)
     assert result == rd.ResultCode.Succeeded, result
-    pairs = [tuple(map(int, pair.split(":")))
-             for pair in os.environ["BOTW_RAIN_DRAWS"].split(",")]
-    report.write_text(json.dumps(inspect(replay, pairs), indent=2), encoding="utf-8")
+    if "BOTW_RAIN_CANDIDATES" in os.environ:
+        rows = identify(replay, map(int, os.environ["BOTW_RAIN_CANDIDATES"].split(",")))
+    else:
+        pairs = [tuple(map(int, pair.split(":")))
+                 for pair in os.environ["BOTW_RAIN_DRAWS"].split(",")]
+        rows = inspect(replay, pairs)
+    report.write_text(json.dumps(rows, indent=2), encoding="utf-8")
 except Exception:
     report.with_suffix(".error.txt").write_text(traceback.format_exc(), encoding="utf-8")
     sys.exit(1)
