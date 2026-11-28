@@ -30,6 +30,10 @@ struct State {
     wind: Wind,
     /// Distance multiplier and subtractand of the near fade.
     near_fade: [f32; 2],
+    /// SI-GRS-11: an opt-in displacement of the synthesized terrain
+    /// summary lookup for fixed-camera A/B. Blade anchors stay in place.
+    #[serde(default)]
+    summary_sample_shift_m: [f32; 2],
     tiles: Vec<Tile>,
 }
 
@@ -75,13 +79,14 @@ impl CrossCardFixture {
             .map_err(|e| e.to_string())?;
         if state.tiles.is_empty()
             || !camera[..3].iter().all(|v| v.is_finite())
+            || !state.summary_sample_shift_m.iter().all(|v| v.is_finite())
             || state.tiles.iter().any(|tile| {
                 !(0.0..=1.0).contains(&tile.density)
                     || (tile.bin_mask.is_none() && tile.density != 1.0)
                     || tile.size.iter().any(|&size| size <= 0.0)
             })
         {
-            return Err("invalid cross-card tile density, size or camera".into());
+            return Err("invalid cross-card tile density, size, camera or summary shift".into());
         }
         let native_atlas = assets.join(paths::GRASS_CROSS);
         let atlas = if native_atlas.exists() {
@@ -184,6 +189,7 @@ fn make_mesh(state: &State, sampler: &HeightSampler, eye: Vec3) -> Result<(Mesh,
     let (mut positions, mut normals, mut colors, mut uvs, mut indices) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut ground = HashMap::new();
+    let summary_shift = Vec2::from_array(state.summary_sample_shift_m);
     for tile in &state.tiles {
         let kind = usize::from(tile.clustered);
         let ranges: Vec<&[scatter::Card]> = match tile.bin_mask {
@@ -200,7 +206,7 @@ fn make_mesh(state: &State, sampler: &HeightSampler, eye: Vec3) -> Result<(Mesh,
             for &vertex in card {
                 let local = Vec2::from_array(scatter::position(vertex));
                 let xz = Vec2::from_array(tile.origin) + local * super::buffer::TUFT_TILE;
-                let (terrain_y, normal) = terrain_at(sampler, &mut ground, xz)
+                let (terrain_y, normal) = terrain_at(sampler, &mut ground, xz + summary_shift)
                     .ok_or_else(|| format!("missing terrain near {xz}"))?;
                 let root = Vec3::new(xz.x, terrain_y, xz.y);
                 let offset = root - eye;

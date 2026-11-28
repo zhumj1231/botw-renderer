@@ -5,6 +5,8 @@ frame 142924 and BOTW_FOG_OUT holds the local readback and optional image.
 Set BOTW_SNOW_TURF_EXPORT_FIXTURE=1 to export tiles and triangle counts.
 Set BOTW_SNOW_TURF_VIEWER to the filename of the matching viewer capture.
 Set BOTW_SNOW_SHORT_SCATTER=1 to isolate the two earlier scatter groups.
+Set BOTW_SNOW_CROSS_ALPHA_AB=1 to compare DrawCross depth without alpha
+discard on both sides of the short-scatter comparison.
 """
 
 import hashlib
@@ -217,7 +219,7 @@ def turf_surface(depth_after, depth_before, albedo):
 
 def inspect_short_scatter(replay, depth, albedo, backbuffer, present):
     groups = (4467, 4967)
-    figures, main_surface = [], None
+    figures, main_surface = [], {}
     full_roi = (0, 0, WIDTH, HEIGHT)
     before = 4466
     before_depth = read(replay, before, depth)
@@ -246,7 +248,7 @@ def inspect_short_scatter(replay, depth, albedo, backbuffer, present):
                 without_albedo = read(replay, LAST, albedo)
                 without_display = read(replay, present, backbuffer)
                 if event == groups[0]:
-                    main_surface = turf_surface(final_depth, without_depth, final_albedo)
+                    main_surface["cutout"] = turf_surface(final_depth, without_depth, final_albedo)
                 figures.append({
                     "draw": event,
                     "atlas": [texture.width, texture.height, texture.format.Name()],
@@ -258,6 +260,9 @@ def inspect_short_scatter(replay, depth, albedo, backbuffer, present):
                 })
             finally:
                 replay.RemoveReplacement(shader)
+            if event == groups[0] and os.environ.get("BOTW_SNOW_CROSS_ALPHA_AB") == "1":
+                opaque_depth = depth_with_fragment(replay, event, LAST, depth, "")
+                main_surface["opaque"] = turf_surface(opaque_depth, without_depth, final_albedo)
     finally:
         replay.FreeTargetResource(suppress)
     return figures, main_surface
@@ -429,16 +434,31 @@ def compare_viewer(replay, native, expected_triangles, native_cross):
         assert cross_surface, "DrawCross did not write visible camera depth"
         result["short_scatter"] = {
             "viewer_event": cross.eventId, "submitted_cards": cross.numIndices // 6,
-            **compare_surfaces(native_cross, cross_surface),
+            **compare_surfaces(native_cross["cutout"], cross_surface),
         }
+        if "opaque" in native_cross:
+            native_opaque = native_cross["opaque"]
+            opaque_depth = depth_with_fragment(replay, cross.eventId, end, depth, "")
+            viewer_opaque = turf_surface(opaque_depth, without_cross, albedo_after)
+            result["short_scatter"]["without_alpha_test"] = {
+                "native_foreground_pixels": len(native_opaque),
+                "viewer_foreground_pixels": len(viewer_opaque),
+                "foreground_overlap_pixels": len(native_opaque.keys() & viewer_opaque.keys()),
+                "foreground_16px_cell_count_mae": cell_error(native_opaque, viewer_opaque),
+            }
     return result
 
 
 def depth_without_draw(replay, draw, event, depth):
+    return depth_with_fragment(replay, draw, event, depth, "discard;")
+
+
+def depth_with_fragment(replay, draw, event, depth, body):
     replay.SetFrameEvent(draw, True)
     fragment = replay.GetPipelineState().GetShader(PS)
     shader, error = replay.BuildTargetShader(
-        "main", rd.ShaderEncoding.GLSL, b"#version 450\nvoid main() { discard; }\n",
+        "main", rd.ShaderEncoding.GLSL,
+        ("#version 450\nvoid main() { " + body + " }\n").encode("ascii"),
         rd.ShaderCompileFlags(), PS)
     assert shader != rd.ResourceId.Null(), error
     replay.ReplaceResource(fragment, shader)

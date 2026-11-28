@@ -113,12 +113,15 @@ uses the wind-driven fog route. Matched field HDR MAE is 0.14270
 [3 m procedural turf fixture](docs/research/wiiu-fixed-camera-baselines.md#independent-live-turf)
 now writes live G-buffer depth and color. Using per-bin counts reduces
 the foreground 16×16 cell coverage MAE from 47.44 to 41.33 pixels.
-The shorter DrawCross layer now runs in the same live snow baseline
-with 4,446 generated cards. The 108 shared foreground depth pixels
-show a substantial coverage residual. Continue with the native
-terrain-summary and tile-density writers. Keep the distinct E4967
-layer lower priority for this view. Both checks use local captures
-without a running emulator or mounted game dump.
+The shorter DrawCross layer runs in the live snow baseline with
+4,446 generated cards. For 42 first-tile foreground cards, the
+renderer root height is initially 13.10 cm low. A local half-sample
++X lookup reduces the height MAE to 0.98 cm and raises the full
+layer's shared foreground depth coverage from 108 to 604 pixels.
+The shift is opt-in. Trace the native terrain-summary writer and
+verify its origin at different LODs before generalizing it.
+Keep the distinct E4967 layer lower priority for this view. Both
+checks use local captures without a running emulator or mounted game dump.
 Record smaller discrepancies at their module checkpoints for later parity work.
 
 The first matched visual pair is in

@@ -403,3 +403,82 @@ terrain-summary and wind substitutions in the DrawCross viewer.
 The combined display still shows warm glints on the lit slope and
 sharper dark bands in shadow. Keep the combined capture as a control
 for separating these visible color and coverage differences.
+
+#### DrawCross root height and terrain lookup
+
+[validate_snow_cross_vertices.py](../../tools/research/validate_snow_cross_vertices.py)
+pairs post-VS vertices from the 576-card native E4467 tile at
+`(-3680, -2810)` with the first 576 cards of the equivalent viewer
+batch. This is a full-template draw on each side. The original
+fixture exporter inserts the tile first, and the viewer preserves
+its card order. The report selects the 42 native card roots in the
+foreground rectangle and measures the corresponding viewer
+vertices before alpha testing.
+
+The baseline root midpoint agrees in world X and Z within
+0.08 mm mean absolute error per axis. The viewer is **13.10 cm
+lower** on average. The tips are similarly low by **13.13 cm**.
+The root error in screen Y is **17.14 px MAE**. Cemu's projected
+position and the independent view are converted to world space
+using the known camera. This comparison localizes the visible
+shift to the vertex inputs or deformation.
+
+The original vertex shader samples binding VS1, a 160×160
+RGBA16 UNORM summary. The world-space terrain height is the
+bilinearly filtered B channel times 800 m. For this tile the
+sample coordinate is
+`0.0625 * ((world_xz - tile_xz) / 10) + u[2].zw`, with repeat
+addressing. The same replay reads the summary and checks its
+decoded height against the two base vertices. Its native root
+height MAE is **3.18 mm**. The viewer uses an independently
+synthesized summary from baked height tiles.
+
+In a separate 42×42 texel-center patch around this tile, the
+baked-height samples using the existing 255-interval span are
+**0.1365 m lower** on average. Moving the bake probe by half a
+LOD7 sample interval along +X (125 / (2 × 255) m) gives
+**0.0220 m MAE**. A 256-interval span tested independently gives
+**0.0902 m MAE** on the same patch. Over a wider 78×78 patch the
+half-sample +X check rises to **0.0749 m MAE**. This supports
+testing the local sampling phase. The writer's actual origin
+rule and behavior at LOD transitions remain open.
+
+The optional `summary_sample_shift_m` pair in a DrawCross
+fixture moves only the synthesized terrain lookup, leaving the
+card anchors, atlas and camera in place. Omit it for the existing
+behavior. For the snow-day test, copy the existing DrawCross
+fixture, add `[0.2450980392, 0]` and set
+`BOTW_SNOW_CROSS_VIEWER=renderer-snow-cross-shift-142924_capture.rdc`
+when comparing post-VS output. This is a local A/B under SI-GRS-11.
+
+| Snow DrawCross 142924 | Control | Shifted terrain lookup |
+| --- | ---: | ---: |
+| First tile, foreground root height MAE (cm) | 13.10 | 0.98 |
+| First tile, foreground root screen Y MAE (px) | 17.14 | 1.23 |
+| First tile, median normal angle error (degrees) | 0.66 | 0.74 |
+| First tile, vertex atlas V MAE | 0.00146 | 0.00051 |
+| Viewer foreground depth pixels, 4,446 cards | 1,955 | 1,765 |
+| Native/viewer shared foreground depth pixels | 108 | 604 |
+| Depth MAE on each run's intersection (cm) | 34.93 | 0.91 |
+| RT1 RGB MAE on each run's intersection (sRGB8 codes) | 17.26 | 8.77 |
+
+The native footprint covers 1,432 pixels. Depth and RGB errors
+are conditional on the intersection, which changes between runs.
+The A/B leaves the blade anchors' XZ unchanged and changes the
+sampled height and normal. A large geometry-input residual is
+confirmed at this scene. The different sampling support across
+LOD levels and the visually apparent warm glints and dark bands
+remain open for the terrain writer and material checks.
+
+Run the short-scatter comparison again with
+`BOTW_SNOW_CROSS_ALPHA_AB=1` to replace both DrawCross fragment
+programs with an empty shader. The depth test and the other
+geometry stay active. The shifted viewer and native foreground
+footprints intersect at **16,083 of 22,703 union pixels** with
+alpha discard disabled (70.8% IoU). With normal cut-out the
+intersection is **604 of 2,593 union pixels** (23.3% IoU).
+This measures how much of the residual is exposed by cut-out.
+It does not identify whether the cause is the remaining projected
+offset, mip selection, interpolation or the fragment calculation.
+Trace an affected leaf fragment on the shifted capture before
+changing its alpha threshold.
