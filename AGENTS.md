@@ -14,3 +14,27 @@ At each milestone, update the relevant module note and capture checklist
 with reproducible evidence and the next unresolved check. Record algorithm
 and pass behavior before fitting parameters or measuring savings. Follow
 the repository's rules for keeping game assets and raw captures local.
+
+## Parallel work and model budget
+
+Use `$multi-model-workers` for substantive research and implementation.
+At the start of each batch, identify the main agent's critical path and
+dispatch at least one independently verifiable task when an eligible
+worker is available. Start the worker before doing that task yourself
+and keep the critical path moving while the worker runs.
+
+- Keep shared RenderDoc/Cemu replay and final integration on the main
+  path. Delegate independent source research, shader or code review,
+  capture-derived checks within the approved data scope, and disjoint
+  implementation. Use a separate worktree for each file-writing worker.
+- For comparable work, use available Kimi or Grok subscription allowance
+  when the data can be shared. For native work, choose Luna for bounded
+  checks, Terra for structured debugging, and Sol for work that needs
+  stronger reasoning. Use a narrow brief with only the required context
+  and an explicit acceptance check. Obtain approval before sharing
+  private material with an external provider.
+- Include actual dispatches, accepted results, and any measured time or
+  quota use in the batch update. If the batch runs solo, state why at
+  the start, such as a serial replay dependency, unavailable worker, or
+  a mechanical change whose handoff would cost more than the task.
+  Reassess delegation when a new independent task emerges.

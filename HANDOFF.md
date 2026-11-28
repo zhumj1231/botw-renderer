@@ -9,6 +9,10 @@ for repository rules and [README.md](README.md) for general setup. Begin
 each module with the [research index](docs/research/README.md) and its
 [source catalog](docs/research/sources.md).
 
+Follow [the parallel work and model budget rules](AGENTS.md#parallel-work-and-model-budget)
+at the start of each research batch. Use `$multi-model-workers` where
+available and record the workers that actually ran and what was accepted.
+
 ## Start on a second machine
 
 Clone the branch and build it with the locked dependencies.
