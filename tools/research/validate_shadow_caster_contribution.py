@@ -86,13 +86,14 @@ def decode(data,i,fmt):
 def compare(a,b):
     previous,current=a["maps"]
     count=covered=center=0
+    groups = {name: [] for name in ("matched", "center_excluded", "radius3_excluded")}
     t=math.tan(math.radians(25))
     changed=sum(one>two for (one,),(two,) in zip(struct.iter_unpack("<H",previous),struct.iter_unpack("<H",current)))
     for y in range(20,340):
         for x in range(20,620):
             idx=640*y+x
             if decode(a["classes"],idx,"<H")!=1028 or decode(b["classes"],idx,"<H")!=1028:continue
-            if b["expand"][4*idx]-a["expand"][4*idx]<192:continue
+            delta = b["expand"][4*idx] - a["expand"][4*idx]
             z=1+24999*decode(a["depth"],idx,"<f")
             if z>=reference["split_m"][0]: continue
             h=decode(b["depth"],2*y*1280+2*x,"<f")
@@ -107,12 +108,26 @@ def compare(a,b):
                 before=1-decode(previous,n,"<H")/65535
                 after=1-decode(current,n,"<H")/65535
                 return before<=receiver+0.002<after
-            count+=1
-            center+=contribution(ix,iy)
-            covered+=any(contribution(i,j) for i in range(max(0,ix-3),min(720,ix+4))
-                         for j in range(max(0,iy-3),min(720,iy+4)))
+            hit_center = contribution(ix, iy)
+            hit_radius = any(contribution(i,j) for i in range(max(0,ix-3),min(720,ix+4))
+                             for j in range(max(0,iy-3),min(720,iy+4)))
+            groups["matched"].append(delta)
+            if not hit_center:
+                groups["center_excluded"].append(delta)
+            if not hit_radius:
+                groups["radius3_excluded"].append(delta)
+            if delta >= 192:
+                count += 1
+                center += hit_center
+                covered += hit_radius
+    stats = {name: {"pixels": len(values),
+                    "mean_abs_error_codes": sum(map(abs, values)) / len(values),
+                    "mean_host_minus_native_codes": sum(values) / len(values),
+                    "host_brighter_by_at_least_192": sum(value >= 192 for value in values)}
+             for name, values in groups.items()}
     return dict(caster_event=caster_event, main_view=a["main_view_bounds"], changed_texels=changed,dark_native_lit_host_severe_within_near_map=count,
-                become_occluded_at_projected_center=center,become_occluded_within_3_texels=covered)
+                become_occluded_at_projected_center=center,become_occluded_within_3_texels=covered,
+                error_by_receiver_mask=stats)
 
 with (out/"shadow-caster-contribution.log").open("w",buffering=1) as log:
     sys.stdout=sys.stderr=log

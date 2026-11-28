@@ -416,6 +416,37 @@ sub-20 m pixels in its 13x13 patch. The closest newly shortened
 depth is at (542, 487), well outside that patch. Forward mode
 with the opt-in depth-only variant also renders successfully.
 
+#### Native tuft alpha-bias A/B
+
+[validate_ao_grass_alpha.py](../../tools/research/validate_ao_grass_alpha.py)
+replays frame 4188 with the original shader, an unchanged GLSL round
+trip, the alpha bias set to zero, and the cut-out bypassed. Replacement
+affects all draws sharing the pixel shader. Check the D32 value
+immediately before and after E4621 to isolate its effect at the
+blocker. The unchanged round trip matches the stock sampled buffers.
+
+| Mode | Full blocker before E4621 (m) | After E4621 (m) | At half-depth input E6049 (m) | AO blue at half pixel (239, 222) |
+| --- | ---: | ---: | ---: | ---: |
+| Stock or GLSL round trip | 21.972 | 19.443 | 19.443 | 0 |
+| Bias zero | 21.972 | 21.972 | 20.893 | 255 |
+| Cut-out bypassed | 21.972 | 19.018 | 19.018 | 255 |
+
+The original draw needs the bias to write this blocker. Turning off
+the cut-out also changes which surfaces are sampled elsewhere, so
+extra near coverage need not make the selected receiver darker.
+This experiment changes the native shader and preserves its vertex
+stream. In the viewer's opt-in tuft capture, the same validator
+replaces the E18836 prepass pixel shader and reads the depth input
+of Expand E19657. Adding the bias changes 1,789 full-resolution
+depth pixels and bypassing the cut-out changes 30,053. All modes
+retain 20.928 m at the target, 55 sub-20 m samples in its 13x13
+patch, and AO blue 255 at the receiver. The viewer's current
+cards have no nearer depth contribution at this pixel even with
+the pixel cut-out disabled. The next variable is the four-vertex
+geometry, including placement, deformation and coverage.
+
+#### Live blade and tuft coverage
+
 The `BOTW_GRASS_PREPASS=1` run adds the renderer's current tuft cards
 with the same deformation and opacity cut as their forward material.
 `BOTW_GRASS_CAPTURE_MODE=tufts` selects that capture for the validator.
@@ -602,6 +633,24 @@ represent exact shader PCF. E5643 adds no new occluded samples
 in this comparison. The baseline screenshots omit the player,
 so player coverage must be controlled in future static-shadow A/Bs.
 The exact equipment mesh name is still unverified.
+
+For frame 12902, compare class-4 samples in the first cascade with
+native and renderer view depths agreeing within 0.2 m. The native
+projection fixture is applied in the renderer. Exclude candidate
+receivers whose center, or any texel within a three-texel square
+radius, first becomes occluded at E5599:
+
+| E5599 exclusion | Samples | Mean absolute R error (8-bit codes) | Mean renderer bias (codes) | Renderer brighter by 192+ codes |
+| --- | ---: | ---: | ---: | ---: |
+| None | 37,112 | 23.35 | +22.83 | 3,109 |
+| Center texel | 36,141 | 17.28 | +16.74 | 2,167 |
+| Radius 3 | 35,057 | 11.15 | +10.60 | 1,281 |
+
+These masks delimit the contribution of the measured draw. They
+are computed from the shadow map before and after E5599, not from
+the actual per-pixel PCF taps. The remaining errors can still include
+other player draws, other caster coverage and shadow filtering.
+
 Run [validate_shadow_caster_contribution.py](../../tools/research/validate_shadow_caster_contribution.py)
 in RenderDoc Python with `BOTW_FOG_OUT` and `BOTW_DAY_NIGHT_DIR`
 pointing to the comparison and the native capture directories.
