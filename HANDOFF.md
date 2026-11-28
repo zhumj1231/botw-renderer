@@ -13,7 +13,8 @@ Follow [the parallel work and model budget rules](AGENTS.md#parallel-work-and-mo
 at the start of each research batch. Use `$multi-model-workers` where
 available and record the workers that actually ran and what was accepted.
 
-The current reduced local-light checkpoint is
+Start with [the seven-item progress and remaining work table](docs/research/README.md#seven-item-progress-and-remaining-work).
+The current reduced local-light checkpoint for item 6 is
 [the E12706 two-layer readback and HDR replay A/B](docs/research/wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188).
 Use it to identify the GX2 program and CPU light records before
 porting the two output expressions.

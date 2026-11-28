@@ -104,17 +104,36 @@ masking the absent player and the rain-controlled Expand red
 comparison also have low fixed-camera errors. Those conditions do not
 establish a whole-module visual score.
 
-### Visible gaps to close first
+### Seven-item progress and remaining work
 
-| Item | Largest remaining gap in the audited scope | Acceptance check |
-| --- | --- | --- |
-| 1. Shadows | Live cascade placement and its interaction with the set of casters, especially after camera motion | Use the fixed-camera projection override as a control, then compare moving-camera cascade and receiver coverage with the runtime builder enabled. |
-| 2. AO | Foliage and ground-cover depth coverage near contact edges | The height summary uses fixed world-aligned addressing and submits 16×16 update quads. Reproduce the live source selection and compare depth coverage and Expand blue without the recorded summary. |
-| 3. Indirect light | Recentring the environment capture after travel and initializing the filtered mips | Inspect the cube center, face ages and terrain-bound mips before and after translation. |
-| 4. Atmosphere and day/night | Native projected-haze activation and concentration in live weather | Compare mask and HDR at known activation states. Retain the fixed-input raster and composite as controls. |
-| 5. Weather | Dynamic rainfall drying and original snowfall emitter behavior | Compare wetness and HDR while other lighting inputs are held fixed. Check live flakes separately from snowy surface material. |
-| 6. Materials | Cross-material parity of shared field lighting | Use snow short grass as a diagnostic and test the same path on ordinary terrain and rock. Prioritize shared direct light, environment reflection and upsampling before per-object variants. Link remains paused. |
-| 7. Specific effects | Missing rain impacts, wind-blown ground haze, and airborne vegetation | Identify each writer via pixel history and suppression, then measure its emission and coverage. |
+**Checkpoint: 2026-11-29.** None of the three fixed-camera pairs below has
+met end-to-end visual acceptance. This table covers representative outdoor
+paths. Long-displacement and moving-camera tests apply to streaming and
+view-dependent modules. Native hardware performance needs separate measurements.
+
+| Item | Verified or implemented | Remaining work for representative visual acceptance | Stage |
+| --- | --- | --- | --- |
+| 1. Shadows | Three cascade projection forms, receiver sampling, weather scale, and baked far blend are traced. Captured projections drive a viewer control. | Integrate the live cascade builder, verify caster coverage, and check shadow stability during camera motion. | Runtime integration |
+| 2. AO | The field SSAO kernel agrees within one 8-bit code on audited day/night samples using each side's own depth. | Match live terrain and ground-cover depth. Verify contact edges and Expand.B without a recorded height summary. | Input parity |
+| 3. Indirect light | The terrain environment cubemap, partial face refresh, and LightAnalyzer reduction are traced. The viewer has a shared reduction. | Resolve cubemap recentering and filtered mip initialization. Compare ambient and reflection color after motion and across scenes. | Lifecycle and color parity |
+| 4. Atmosphere and day/night | The atmosphere LUT, fog, transmittance, and display chain are traced. Live projected haze runs in the viewer. | Match native haze trigger and intensity. Compare near and distant fog in clear day, clear night, and snow. | Runtime input parity |
+| 5. Weather | Rain wetness, dry/wet shader paths, and the separate snowfall draw are observed. | Match drying through a controlled rain-to-dry sequence. Match rain and snow emitter timing, density, and coverage. | Transition and emitter parity |
+| 6. Materials and PBR | Terrain MRT layout and authored `MaterialCmb` mips are verified. Shared field composition runs. Two-layer `LightPrePass` writes are verified in the game capture. | Identify the native light record and shader variant, port the reduced local-light pass, then compare terrain, rock, and foliage across the three pairs. Link remains paused. | Active shared-pipeline investigation |
+| 7. Specific effects | A separate projected-haze path has fixed-input validation and runs with live particles. | Identify and reproduce the writers for rain impacts, wind-blown ground haze, and airborne vegetation. Check each emitter's trigger and coverage. | Writer identification |
+
+The current `LightPrePass` work belongs to item 6. It changes shared field
+composition and exposes a second layer read by water.
+[Current LightPrePass checkpoint](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)
+
+Prioritize shared field lighting in item 6 and the live inputs affecting
+shadows and AO in items 1 and 2. Follow with the visible night-fog, rain,
+and snow differences in items 4 and 5. Schedule the item 3 lifecycle work
+using the size of ambient-color and motion differences. Keep item 7
+focused on representative effects.
+
+Update this table at each milestone. In progress updates, give the item
+number, verified change, outstanding acceptance condition, and next step.
+Keep per-draw details and texture measurements in the linked evidence notes.
 
 The [snow-day ground-cover comparison](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
 is the current fully local visual test. The recorded terrain summary
