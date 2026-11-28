@@ -1059,6 +1059,19 @@ changing the default. Evaluate the low localized mist and
 foreground grass separately; whole-pair visual acceptance
 remains open.
 
+The JP v208 CPU height-fog call is `0x03a0c2e8` inside
+`GSYS_BuildEnvironmentUniformRecord`. Its two input fog
+object pointers come from indexed environment tables and
+validator calls. The helper at `0x03a0b28c` tests the enabled
+byte at object offset `0x30`, scales each enabled object's
+RGBA at `+0xe8` by complementary weights, and adds the
+result. The calls at `0x03a0b3d4`, `0x03a0b46c` and
+`0x03a0b478` implement the two scale operations and addition.
+The active output writes at `0x03a0b620`. The selected
+object identities and blend input for E11964 still need
+to be read. This explains why sharing the ad hoc moisture
+Alpha with the height-fog record can lose a separate blend.
+
 #### LightPrePass two-layer draw in frame 4188
 
 Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`
