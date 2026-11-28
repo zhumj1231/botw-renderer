@@ -91,6 +91,7 @@ usage: render [options]
   --occlusion-culling  skip meshes hidden behind opaque geometry (experimental)
   --profile        log frame/pass timings and scene counts every 10 seconds
   --terrain-gbuffer  show the experimental terrain G-buffer and class depths
+  --temporal-cubemap  enable experimental persistent specular cube publication
   --terrain-deferred  shade the main view's terrain through the experimental G-buffer
   --screenshot <png>  once the world has loaded, save a frame and exit
   --freeze-animation keep the scene clock at startup time (requires --screenshot)
@@ -134,6 +135,7 @@ struct Args {
     no_vsync: bool,
     occlusion_culling: bool,
     profile: bool,
+    temporal_cubemap: bool,
     terrain_gbuffer: Option<terrain_gbuffer::TerrainGBuffer>,
     screenshot: Option<PathBuf>,
     freeze_animation: bool,
@@ -166,6 +168,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         no_vsync: false,
         occlusion_culling: false,
         profile: false,
+        temporal_cubemap: false,
         terrain_gbuffer: None,
         screenshot: None,
         freeze_animation: false,
@@ -230,6 +233,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--no-vsync" => args.no_vsync = true,
             "--occlusion-culling" => args.occlusion_culling = true,
             "--profile" => args.profile = true,
+            "--temporal-cubemap" => args.temporal_cubemap = true,
             "--terrain-gbuffer" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Preview),
             "--terrain-deferred" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Lighting),
             "--screenshot" => args.screenshot = Some(value()?.into()),
@@ -460,7 +464,10 @@ fn main() -> AppExit {
         water_material::WaterMaterialPlugin {
             assets: args.assets.clone(),
         },
-        cubemap::CubeMapPlugin { enabled: baked_sky },
+        cubemap::CubeMapPlugin {
+            enabled: baked_sky,
+            temporal: args.temporal_cubemap,
+        },
     );
     let world_objects = (
         object_material::ObjectMaterialPlugin,
@@ -634,6 +641,7 @@ fn setup_scene(
     (transform, fly): (Transform, FlyCamera),
     projection: PerspectiveProjection,
     occlusion_culling: bool,
+    temporal_cubemap: bool,
     terrain_gbuffer: Option<terrain_gbuffer::TerrainGBuffer>,
 ) {
     // A physically based sky: the atmosphere draws the sky and lights the

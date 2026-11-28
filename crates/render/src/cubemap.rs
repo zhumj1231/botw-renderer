@@ -44,6 +44,8 @@ use bevy::render::sync_world::RenderEntity;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 
+pub(crate) mod temporal;
+
 use crate::camera::MainCamera;
 use crate::daynight::SKY_LIGHT;
 
@@ -76,6 +78,7 @@ pub struct CubeFace(pub u8);
 pub struct CubeMapPlugin {
     /// Only with the game's data: without it the atmosphere's sky stays.
     pub enabled: bool,
+    pub temporal: bool,
 }
 
 impl Plugin for CubeMapPlugin {
@@ -111,6 +114,9 @@ impl Plugin for CubeMapPlugin {
                     .after(RenderSystems::PrepareBindGroups)
                     .before(bevy::pbr::generate::downsampling_system),
             );
+        if self.temporal {
+            temporal::install(app);
+        }
     }
 }
 
@@ -179,6 +185,7 @@ fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     views: Query<Entity, MainCamera>,
+    temporal: Option<ResMut<temporal::TemporalTargets>>,
 ) {
     let mut cube = Image::new_fill(
         Extent3d {
@@ -203,7 +210,11 @@ fn setup(
         face.texture_descriptor.usage |= TextureUsages::COPY_SRC;
         images.add(face)
     });
+    let temporal_light = temporal.map(|mut targets| targets.allocate(&mut images));
     for view in &views {
+        if let Some(light) = &temporal_light {
+            commands.entity(view).insert(light.clone());
+        }
         commands
             .entity(view)
             .remove::<AtmosphereEnvironmentMapLight>()

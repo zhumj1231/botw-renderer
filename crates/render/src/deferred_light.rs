@@ -107,6 +107,7 @@ impl Plugin for DeferredLightPlugin {
                 Render,
                 draw_cube_mean
                     .after(bevy::pbr::generate::filtering_system)
+                    .after(crate::cubemap::temporal::PublishCube)
                     .before(RenderSystems::Render),
             );
     }
