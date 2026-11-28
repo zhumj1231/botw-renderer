@@ -901,6 +901,25 @@ E5951 and then E6288 at that center, neither passing the projected
 occluder threshold there. Neighboring taps and the static/dynamic
 merge are the next inputs to inspect for this cluster.
 
+PostVS and direct depth readback narrow the caster question. On native
+frame 12902, the four draws below all target layer 0 of the 768×720
+D16 staging image. The pixel-center depth codes are forward depth.
+
+| Draw | Unique PostVS vertices | Vertices beyond the z clip interval | Changed depth texels | Code at (330,342), before → after |
+| --- | ---: | ---: | ---: | --- |
+| E5599 | 2,653 | 0 | 1,087 | 65,535 → 65,535 |
+| E5643 | 639 | 0 | 91 | 65,535 → 65,535 |
+| E5951 | 755 | 704 | 200,499 | 65,535 → 51,013 |
+| E6288 | 256 | 0 | 81,654 | 51,013 → 48,094 |
+
+E5951 spans beyond the map in both axes and writes in-bounds texels as
+far as both vertical edges. Its projected geometry extends past the
+receiver crop. E6288 fits entirely inside the clip limits and still
+writes the same center. This measures native caster clipping for the
+selected draws and supplies a control for evaluating a live projection.
+It does not attribute the remaining receiver mismatch to the crop.
+[`trace_shadow_caster_clip.py`](../../tools/research/trace_shadow_caster_clip.py)
+
 Run [validate_shadow_caster_contribution.py](../../tools/research/validate_shadow_caster_contribution.py)
 in RenderDoc Python with `BOTW_FOG_OUT` and `BOTW_DAY_NIGHT_DIR`
 pointing to the comparison and the native capture directories.
