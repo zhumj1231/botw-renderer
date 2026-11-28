@@ -61,6 +61,8 @@ LightAnalyzer 是另一条多级归约的数据流，负责为后续着色提供
 
 雪地材质混合来自瓦片数据。飘雪则以带深度测试的加色绘制进入 HDR，且该笔绘制不写深度。两条链可以分别验证。 [雨中与雨后](weather.md#live-rain-and-post-rain-comparison) · [雪花绘制](eft-shaders.md#live-snowfall-in-frame-123839)
 
+天气还会直接影响阴影的可见性幅度。雨帧的 Expand 和 LightAnalyzer 读取相同的 **0.2** 比例。把这项原版控制接回独立渲染器后，雨天 Expand 红通道的平均误差从 **205.21 降到 1.93 个 8-bit 码值**。雪地白天帧的原版比例为 **1**，说明雪地表面和正在进行的天气状态需要分别核对。 [天气阴影实测](wiiu-fixed-camera-baselines.md#weather-shadow-scale-and-controlled-snow-readback)
+
 ## 6. PBR 与材质 | 从一个像素倒查地形混合
 
 地形 Shader 从材质图解出两个材质 ID，再取各自的基色，以及承载法线斜率和光泽数据的组合纹理。在帧 3830，E5681 写入的 **12,062 个变化像素**都属于类别 4。其中 12,059 个的 RT1.A 为 0，另三处保留了此前绘制的部分材质数据。Pixel History 把三处的前一笔写入都追到了 E3529。

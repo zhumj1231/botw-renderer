@@ -275,7 +275,7 @@ pub struct Look {
     pub diffuse_gain: f32,
     /// LightAnalyzer's main-light scale during a light switch or flash (texel 0.y).
     pub main_light_change: f32,
-    /// LightAnalyzer's final reduction multiplier (texel 0.z).
+    /// Outdoor depth-shadow scale and LightAnalyzer's final reduction multiplier (texel 0.z).
     pub analyzer_shadow_ratio: f32,
     /// Texels 4–7: air and haze (track 2).
     pub haze: [Vec4; 4],

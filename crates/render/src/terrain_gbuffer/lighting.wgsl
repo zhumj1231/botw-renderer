@@ -9,7 +9,7 @@
     view_transformations::{direction_view_to_world, direction_world_to_view, position_ndc_to_view, position_ndc_to_world},
 }
 #import botw::clouds::{CloudParams, cloud_shadow}
-#import botw::look::{read_look_at, sky_cover, field_wetness_at, haze_terms}
+#import botw::look::{read_look, read_look_at, sky_cover, field_wetness_at, haze_terms}
 #import botw::deferred_light::{
     FieldSurface, Frame, MainLight, field_footprint, field_ssao, ssao_sample_z, game_frame, scene_depth,
     main_light_source, receives_main_shadow, field_surface_shadow, field_shadow_depth, field_shadow_range, four_shadow_comparisons,
@@ -105,12 +105,18 @@ fn field_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) cod
     return FieldVertexOutput(vec4(xy, f32(code) / 255.0, 1.0), uv, code);
 }
 
+fn weather_scaled_visibility(visibility: f32) -> f32 {
+    // Wii U PS 128 applies depth_shadow_scale after the dynamic/baked blend.
+    // The outdoor weather update feeds the same ratio to LightAnalyzer.
+    return saturate(visibility * read_look(look_texture).light[0].z);
+}
+
 fn field_visibility(pixel: FieldPixel, light: MainLight) -> vec4<f32> {
     let pbr = pixel.pbr;
     let ao = field_ssao(pixel.frame, ssao_noise, light.index);
     let sun = field_surface_shadow(light, pbr, pixel.frame.p.z);
     // Expand.x is sun visibility, .z is SSAO, and .w is neutral for terrain.
-    return vec4(sun, 0.0, ao, 1.0);
+    return vec4(weather_scaled_visibility(sun), 0.0, ao, 1.0);
 }
 
 fn shade_field(pixel: FieldPixel, visibility: vec4<f32>) -> PreShading {
@@ -252,7 +258,7 @@ fn field_expand_visibility(pixel: FieldPixel, light: MainLight, half_size: vec2<
     let sun = field_surface_shadow(light, receiver, P.z);
     let world = (view.world_from_view * vec4(P, 1.0)).xyz;
     let visibility = blend_baked_shadow(sun, world, z, range);
-    return vec4(visibility, 0.0, field_ssao(pixel.frame, ssao_noise, light.index), 1.0);
+    return vec4(weather_scaled_visibility(visibility), 0.0, field_ssao(pixel.frame, ssao_noise, light.index), 1.0);
 }
 
 @fragment

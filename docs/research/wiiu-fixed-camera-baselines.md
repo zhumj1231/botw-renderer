@@ -97,3 +97,43 @@ scale to the field path. Rain differs in Expand R before the image is
 composited. The snowy day HDR gap was measured on a viewer forced to
 the fully settled snow preset. Test other weather inputs in the same view
 before attributing it to shading math.
+
+## Weather shadow scale and controlled snow readback
+
+Field Expand PS 128 applies `saturate(visibility * depth_shadow_scale
++ depth_shadow_off)` after blending the dynamic shadow and baked
+irradiation. In these four captures the depth offset and world shadow
+offset are zero. The 2×2 LightAnalyzer draw binds exactly the same
+ratio as `depth_shadow_scale` in each frame:
+
+| Frame | Field Expand depth scale | LightAnalyzer 2×2 draw |
+| --- | ---: | ---: |
+| 78333 clear | 1 | 12547 |
+| 85916 rain | 0.2 | 10235 |
+| 133790 snowy night | 0.15400058 | 11852 |
+| 142924 snowy day | 1 | 11225 |
+
+The [native constant audit](../../tools/research/validate_native_weather_shadow.py)
+checks the two inputs. The viewer reuses the existing outdoor weather
+chase and binds its ratio to Field Expand and the full-resolution
+field fallback. The settled weather presets are unchanged. The
+rain preset's scale matches the measured native ratio.
+
+| Frame and viewer preset | Expand R MAE (8-bit codes) | Display-input HDR RGB MAE (linear) |
+| --- | ---: | ---: |
+| 78333 clear control | 14.52 → 14.52 | 0.05192 → 0.05192 |
+| 85916 rain | 205.21 → 1.93 | 0.10687 → 0.05496 |
+| 133790 snowy night, forced snow | 3.03 → 0.18 | 0.05009 → 0.05052 |
+| 142924 snowy day, forced snow | 1.78 → 161.89 | 0.51821 → 0.68402 |
+| 142924 snowy day, clear control with scale | 1.78 | 0.55268 |
+
+The forced snow preset yields a different shadow ratio from native
+frame 142924. The clear control restores that ratio while leaving
+the scene's authored snow ground intact. Its fog and HDR readbacks
+still differ. Treat surface snow, active particles, shadow weather
+ratio and palette transition as separate state checks in this scene.
+Rain wetness has an unchanged mean error of 29.92 codes.
+
+Use pattern `renderer-weather-scaled-%d_capture.rdc` to compare
+the weather-scaled runs and `renderer-weather-scaled-%d-clear_capture.rdc`
+with `BOTW_DAY_NIGHT_FRAMES=142924` for the additional clear control.
