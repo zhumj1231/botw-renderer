@@ -198,9 +198,12 @@ and 0.5 after snow (one game hour and two game minutes).
 The renderer shares this table between bloom and humidity. In this
 frozen dry baseline the climate's 10 m/s wind gives a 60% target,
 which reaches the surface-fog look texel as 0.600098 in FP16.
-The renderer's deterministic initial wind, its weather-arrival
-input and the native event-specific humidity chase remain distinct
-cases to audit (SI-SKY-12).
+The renderer now starts runtime moisture at zero and chases the target
+by 0.01–0.1 percentage points per 30 Hz frame. A scene started with a
+frozen clock still initializes at its target to make readbacks repeatable.
+The deterministic initial wind, native RNG state, and weather-arrival
+timing remain open (SI-SKY-12). Fixed-camera images do not validate the
+live humidity trajectory.
 
 | Controlled viewer case at 09:05 | Pre-shading shadow R MAE, 8-bit codes | Fog RGB MAE, linear | Display-input HDR RGB MAE, linear |
 | --- | ---: | ---: | ---: |

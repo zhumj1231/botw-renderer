@@ -736,6 +736,22 @@ impl Moisture {
     pub fn fog(&self) -> f32 {
         (self.percent / 100.0).clamp(0.0, 1.0)
     }
+
+    fn advance(&mut self, target: f32, frames: f32, initialize_still_scene: bool) {
+        self.percent = if initialize_still_scene {
+            target
+        } else {
+            // Native TempMgr starts at zero and bounds its chase per 30 Hz frame.
+            crate::climate::chase(
+                self.percent,
+                target,
+                0.9,
+                frames,
+                0.01 * frames,
+                0.1 * frames,
+            )
+        };
+    }
 }
 
 /// The game's roll `r` in [0, 1) for an hour (`TempMgr` draws one from
@@ -846,20 +862,13 @@ fn update_moisture(
         time_of_day.speed.max(0.0) * time.delta_secs(),
         wind_speed,
     );
-    if first {
-        moisture.percent = target;
-        return;
-    }
-    // `m += (t − m)(1 − 0.9^Δ)`, at least 0.01Δ and at most 0.1Δ per step,
-    // Δ in 30 Hz frames.
-    let frames = time.delta_secs() * 30.0;
-    let gap = target - moisture.percent;
-    if gap.abs() <= 0.01 * frames {
-        moisture.percent = target;
-        return;
-    }
-    let step = (gap.abs() * (1.0 - 0.9f32.powf(frames))).clamp(0.01 * frames, 0.1 * frames);
-    moisture.percent += step.copysign(gap);
+    // A fixed-time screenshot has no prior weather history. Initialize it
+    // to the selected hour's target so readback stays deterministic.
+    moisture.advance(
+        target,
+        time.delta_secs() * 30.0,
+        first && time_of_day.speed == 0.0,
+    );
 }
 
 #[cfg(test)]
@@ -1030,6 +1039,20 @@ pub(crate) mod tests {
             ..Moisture::default()
         };
         assert!((moisture.fog() - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn live_moisture_chases_from_zero_but_still_scene_starts_at_target() {
+        let mut live = Moisture::default();
+        for _ in 0..10 {
+            live.advance(30.0, 1.0, false);
+        }
+        assert!((live.percent - 1.0).abs() < 1e-6);
+        let mut still = Moisture::default();
+        still.advance(30.0, 1.0, true);
+        assert_eq!(still.percent, 30.0);
+        still.advance(0.0, 1.0, false);
+        assert!((still.percent - 29.9).abs() < 1e-6);
     }
 
     #[test]
