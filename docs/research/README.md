@@ -133,8 +133,9 @@ composition and exposes a second layer read by water.
   [Cascade projection data](wiiu-deferred-shading.md#cascade-projections-in-the-two-original-frames)
 - Item 2 now has a channel A/B on the recorded 160×160 summary.
   Flattening R/G with B/A unchanged reduces shared DrawCross depth
-  coverage from 1,103 to 304 pixels. Next compare the runtime normals
-  with the recorded R/G while holding native B and the fixture fixed.
+  coverage from 1,103 to 304 pixels. Baked terrain normals at recorded
+  heights retain 1,110 shared pixels. Prioritize the runtime B (height)
+  source in this snow view.
 - Item 4 now quantifies the signed global atmosphere delta by distance
   in both village views. The transmittance and Fog biases reverse
   between day and night. Compare source parameters at fixed depth.
