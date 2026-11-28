@@ -1169,6 +1169,15 @@ The sample uses `a = 100` when PS2 exceeds 0.98, and PS2
 itself otherwise. The units and CPU writers of these values
 remain open.
 
+A second guarded replay replaces the complete shared ray-check
+and AABB gate with the combined equations above. The reconstruction
+transforms the receiver into world space using `cContext_VMtxInv`,
+evaluates the three independent axis terms, and applies the
+ray-check scalar before the `[0].w` blend. Both active Diffuse
+layers match the original E12706 draw bitwise. E12704 and replay
+restoration also match bitwise. This establishes the gating term
+for this variant separately from the remaining lighting lobes.
+
 The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the
 attachment. Layer 1 can already contain the shaded bottom

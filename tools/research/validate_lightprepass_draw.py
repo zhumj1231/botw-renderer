@@ -169,6 +169,7 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
         ("sphere_lut_reconstructed_uv",
          r"R0i\.y = floatBitsToInt\(texture\(textureUnitPS3, intBitsToFloat\(R2i.xy\)\)\.x\);",
          None),
+        ("raycheck_aabb_reconstructed", None, None),
     ]
     # The translated shader is shared by several draws. Gate these probes on
     # the selected light position and confirm the preceding outputs match.
@@ -185,6 +186,8 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
         patched = source
         if name == "sphere_lut_reconstructed_uv":
             patched = reconstruct_sphere_lut_uv(source, assignment, position)
+        elif name == "raycheck_aabb_reconstructed":
+            patched = reconstruct_raycheck_aabb(source, position)
         elif assignment is not None:
             patched, count = re.subn(assignment, replacement_text, source)
             assert count == 1, name
@@ -209,11 +212,13 @@ def sampler_ab(replay, original, shader_bytes, diffuse, layers, record):
         control = [compare(a, b, 640, 360) for a, b in zip(stock, restored)]
         validated = all(item["changed_active_texels"] == 0 for item in control)
         delta = [compare(a, b, 640, 360) for a, b in zip(stock, overridden)]
-        if assignment is None:
+        if name == "unmodified_glsl":
             validated = validated and all(item["changed_active_texels"] == 0 for item in delta)
         else:
             validated = validated and results["unmodified_glsl"]["validated"]
-        if callable(replacement_text) or name == "sphere_lut_reconstructed_uv":
+        if callable(replacement_text) or name in (
+            "sphere_lut_reconstructed_uv", "raycheck_aabb_reconstructed"
+        ):
             validated = validated and isolated
         results[name] = {
             "validated": validated, "restoration": control,
@@ -244,6 +249,35 @@ def reconstruct_sphere_lut_uv(source, assignment, position):
     patched, count = re.subn(assignment, equivalent, source)
     assert count == 1
     return patched
+
+
+def reconstruct_raycheck_aabb(source, position):
+    block = re.search(r"(_\d+)\.uf_remappedPS\[8\]\.x", source)[1]
+    register_anchor = "    R126i.x = _1433;"
+    recovered_inputs = """
+    vec4 receiver = intBitsToFloat(ivec4(R3i.w, R1i.y, R4i.w, R6i.x));
+    vec3 world_receiver = vec3(
+        dot(receiver, intBitsToFloat(BLOCK.uf_remappedPS[4])),
+        dot(receiver, intBitsToFloat(BLOCK.uf_remappedPS[6])),
+        dot(receiver, intBitsToFloat(BLOCK.uf_remappedPS[7])));
+    vec3 lower = intBitsToFloat(BLOCK.uf_remappedPS[11].xyz);
+    vec3 upper = intBitsToFloat(BLOCK.uf_remappedPS[12].xyz);
+    vec3 light_bounds = vec3(1.0) - max(
+        clamp(lower - world_receiver, vec3(0.0), vec3(1.0)),
+        clamp(world_receiver - upper, vec3(0.0), vec3(1.0)));
+    vec4 gate_parameters = intBitsToFloat(BLOCK.uf_remappedPS[9]);
+    float cube_sample = intBitsToFloat(R0i.w);
+    float raycheck = cube_sample > 0.98 ? 100.0 : cube_sample;
+    float ray_gate = clamp((gate_parameters.z * raycheck + 4.0) * 0.5
+                           - intBitsToFloat(R1i.x), 0.0, 1.0);
+    float gate = 1.0 + gate_parameters.w *
+        (((ray_gate * light_bounds.x) * light_bounds.y) * light_bounds.z - 1.0);
+    bool probe_light = all(equal(uvec3(BLOCK.uf_remappedPS[3].xyz), uvec3(POSITION)));
+""".replace("BLOCK", block).replace("POSITION", position)
+    final_anchor = "R126i.w = floatBitsToInt(mul_nonIEEE(param_166, param_167) + 1.0);"
+    assert source.count(register_anchor) == source.count(final_anchor) == 1
+    source = source.replace(register_anchor, register_anchor + recovered_inputs)
+    return source.replace(final_anchor, final_anchor + "\n    if (probe_light) R126i.w = floatBitsToInt(gate);")
 
 
 def variant_ab(replay, original, diffuse, layers):
