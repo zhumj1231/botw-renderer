@@ -940,6 +940,31 @@ is background for guided reconstruction. The specific
 four-tap coordinate shift and Diffuse writes above are based
 on the BotW shader and captures.
 
+#### Village global atmosphere by distance
+
+The `atmosphere_by_distance` output of
+`validate_day_night_stages.py` uses matched class-4 depth
+samples in the 4188 and 12902 captures. Read
+`PreShading(Shadow).B` for transmittance and `Fog` for linear
+inscattering before full-resolution composition. These are
+global atmosphere inputs. Projected haze is measured in its
+own mask and HDR draws.
+
+| View | Distance band | Samples | Signed mean transmittance error (8-bit codes) | Signed mean linear Fog RGB error |
+| --- | --- | ---: | ---: | --- |
+| 4188 day | <20 m | 52,905 | −9.99 | (+0.0254, +0.0306, +0.0120) |
+| 4188 day | 20–120 m | 3,722 | −18.45 | (+0.0520, +0.0630, +0.0265) |
+| 4188 day | ≥120 m | 195 | −28.75 | (+0.1124, +0.1338, +0.0482) |
+| 12902 night | <20 m | 53,196 | +2.90 | (−0.0009, −0.0023, −0.0020) |
+| 12902 night | 20–120 m | 3,842 | +15.67 | (−0.0051, −0.0127, −0.0110) |
+| 12902 night | ≥120 m | 190 | +38.15 | (−0.0160, −0.0400, −0.0342) |
+
+Errors are viewer minus game. Both bands show a sign change
+between day and night, with larger differences at distance.
+The far counts are small. This is evidence for separate
+day/night input comparisons with the same depth, focusing
+on the transmittance and inscattering terms in `haze_terms`.
+
 #### LightPrePass two-layer draw in frame 4188
 
 Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`

@@ -135,6 +135,10 @@ composition and exposes a second layer read by water.
   Flattening R/G with B/A unchanged reduces shared DrawCross depth
   coverage from 1,103 to 304 pixels. Next compare the runtime normals
   with the recorded R/G while holding native B and the fixture fixed.
+- Item 4 now quantifies the signed global atmosphere delta by distance
+  in both village views. The transmittance and Fog biases reverse
+  between day and night. Compare source parameters at fixed depth.
+  [Distance bins](wiiu-fixed-camera-baselines.md#village-global-atmosphere-by-distance)
   [Snow DrawCross control](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
 - Item 6 now identifies E12706 as KSys `lightprepass_point` variant 102
   through paired VS/PS bytecode matches. Both lookup sources have a

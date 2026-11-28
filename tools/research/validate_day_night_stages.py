@@ -638,6 +638,7 @@ def compare(a,b):
     severe_shadow_tiles = Counter()
     severe_shadow_pixels = {}
     shadow_ranges={label:[0,0,0,0,0] for label in ("under_20m","20_to_120m","over_120m")}
+    atmosphere_ranges = {label: [0.0] * 9 for label in shadow_ranges}
     ao_active=[0,0,0,0,0]
     classes = {"native_terrain":0,"both_terrain":0,"depth_matched":0}
     depth_points=((272,237),(236,188),(493,154))
@@ -678,13 +679,18 @@ def compare(a,b):
                     previous = severe_shadow_pixels.get(key)
                     if previous is None or score > previous[0]:
                         severe_shadow_pixels[key] = (score, [x, y, z[0], ax[0], bx[0]])
-            bucket=shadow_ranges["under_20m" if z[0]<20 else ("20_to_120m" if z[0]<120 else "over_120m")]
+            distance_band = "under_20m" if z[0] < 20 else ("20_to_120m" if z[0] < 120 else "over_120m")
+            bucket = shadow_ranges[distance_band]
             for j,v in enumerate((1,shadow_delta,abs(shadow_delta),ax[0],bx[0])):
                 bucket[j]+=v
             if min(ax[2],bx[2])<255:
                 for j,v in enumerate((1,abs(ax[2]-bx[2]),ax[2]<255,bx[2]<255,bx[2]-ax[2])):
                     ao_active[j]+=v
             as_,bs=pixel(a["shadow"],x,y),pixel(b["shadow"],x,y)
+            tx = bs[2] - as_[2]
+            fog_signed = [v - u for u, v in zip(pixel(a["fog"], x, y)[:3], pixel(b["fog"], x, y)[:3])]
+            for j, value in enumerate((1, tx, abs(tx), *fog_signed, *map(abs, fog_signed))):
+                atmosphere_ranges[distance_band][j] += value
             wet_native += as_[1] > 0
             wet_renderer += bs[1] > 0
             wet_error += abs(as_[1]-bs[1])
@@ -706,6 +712,13 @@ def compare(a,b):
             "layouts": {side:{k:v[:3] for k,v in data.items() if isinstance(v, tuple) and len(v) == 4} for side,data in (("original",a),("renderer",b))},
             "coverage":classes,"mean_abs":dict(zip(keys,[v/n for v in errors])),
             "shadow_by_distance":{k:{"samples":n,"signed_codes":sg/n,"mean_abs_codes":ma/n,"original_mean":oa/n,"renderer_mean":ob/n} for k,(n,sg,ma,oa,ob) in shadow_ranges.items() if n},
+            "atmosphere_by_distance": {
+                key: {"samples": int(values[0]), "transmittance_signed_codes": values[1] / values[0],
+                      "transmittance_mae_codes": values[2] / values[0],
+                      "fog_signed_rgb": [v / values[0] for v in values[3:6]],
+                      "fog_mae_rgb": [v / values[0] for v in values[6:9]]}
+                for key, values in atmosphere_ranges.items() if values[0]
+            },
             "ao_active_union":{"samples":ao_active[0],"mean_abs_codes":ao_active[1]/max(1,ao_active[0]),"original_active":ao_active[2],"renderer_active":ao_active[3],"signed_codes":ao_active[4]/max(1,ao_active[0])},
             "fog_points":sample,
             "sky_hdr_at_640_45":[pixel(a["hdr"],640,45),pixel(b["hdr"],640,45)],
