@@ -604,7 +604,10 @@ fn vertex(in: Vertex) -> Varyings {
         }
         factor *= area_fade;
     }
-    out.factors = vec4<f32>(factor, param.x, z, 0.0);
+    // The localized mesh variant exports the stream-out shadow fraction
+    // separately from the depth fade. Only its cubemap lobe uses it.
+    let cube_shadow = select(0.0, 0.8 * fract(p.local_diff.w), draw.swizzles.w == 2u);
+    out.factors = vec4<f32>(factor, param.x, z, cube_shadow);
     out.color0 = vec4<f32>(c0 * dyn.color0.rgb * color_scale * p.color0.rgb, a0 * dyn.color0.a * p.color0.a);
     out.color1 = vec4<f32>(c1 * dyn.color1.rgb * color_scale * p.color1.rgb, a1 * dyn.color1.a * p.color1.a);
     let texture_corner = select(corner, vec2<f32>(in.uv.x - 0.5, 0.5 - in.uv.y), draw.textures.z != 0u);
@@ -895,6 +898,14 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
         discard;
     }
 
+    if draw.swizzles.w == 2u {
+        // PS302 multiplies the material by the authored vertex color, then
+        // uses analyzer light plus a shadow-weighted cubemap lobe.
+        let shadow_ratio = read_look(look_texture).light[0].z;
+        let cube_weight = shadow_ratio * dyn.reserved[0].y * (1.0 - in.factors.w);
+        let light = custom_light(in) + cube_weight * cube_at(normalize(in.normal), 0.0);
+        return vec4<f32>(c0.rgb * in.vertex_color.rgb * light, alpha);
+    }
 
     // Custom shader 3: ambient light from the analyzer's table, between
     // its sky up and down by the height on screen (the game takes it per

@@ -5,7 +5,7 @@ the 85916 original Wii U capture. For the frozen viewer probe set
 BOTW_FIELD_HAZE_VIEWER=1 and provide BOTW_SPIRV_CROSS. All output stays local.
 Set BOTW_FIELD_HAZE_PARTICLES=1 to include the live per-particle inputs.
 Set BOTW_FIELD_HAZE_HDR=1 to save the draw's RGBA16F attachment for the A/B.
-Set BOTW_FIELD_HAZE_HISTORY=x,y;x,y to report per-fragment blend inputs.
+Set BOTW_FIELD_HAZE_ALPHA=1 with BOTW_FIELD_HAZE_HDR=1 to export summed alpha.
 """
 
 import hashlib
@@ -190,8 +190,13 @@ def inspect(replay, report, is_viewer):
         "alpha_blend": [str(blend.alphaBlend.source), str(blend.alphaBlend.destination)],
     }
     include_hdr = os.environ.get("BOTW_FIELD_HAZE_HDR") == "1"
+    include_alpha = os.environ.get("BOTW_FIELD_HAZE_ALPHA") == "1"
     if include_hdr:
         assert target_info.format.Name() == "R16G16B16A16_FLOAT"
+    if include_alpha:
+        assert include_hdr and target_state["color_blend"] == [
+            "BlendMultiplier.SrcAlpha", "BlendMultiplier.One",
+        ]
     include_particles = os.environ.get("BOTW_FIELD_HAZE_PARTICLES") == "1"
     ages = None
     if is_viewer:
@@ -199,21 +204,6 @@ def inspect(replay, report, is_viewer):
     elif include_particles:
         ages = native_particles(replay, pipe, action)
     meshes = projected_meshes(replay, pipe, action)
-    histories = {}
-    if coords := os.environ.get("BOTW_FIELD_HAZE_HISTORY"):
-        sub = rd.Subresource(0, 0, 0)
-        for coord in coords.split(";"):
-            x, y = map(int, coord.split(","))
-            assert 0 <= x < target_info.width and 0 <= y < target_info.height
-            fragments = replay.PixelHistory(priority_target, x, y, sub, rd.CompType.Typeless)
-            histories[coord] = [
-                {"primitive": f.primitiveID, "passed": f.Passed(),
-                 "discarded": f.shaderDiscarded, "depth_failed": f.depthTestFailed,
-                 "shader_rgba": list(f.shaderOut.col.floatValue),
-                 "before_rgba": list(f.preMod.col.floatValue),
-                 "after_rgba": list(f.postMod.col.floatValue)}
-                for f in fragments if f.eventId == event
-            ]
 
     def save_hdr(stem):
         replay.SetFrameEvent(event, True)
@@ -236,7 +226,7 @@ def inspect(replay, report, is_viewer):
             assert status == rd.ResultCode.Succeeded, status
         return hashlib.sha256(data).hexdigest()
 
-    def run_variant(source, stem=None):
+    def run_variant(source, stem=None, *, hdr_only=False):
         replacement, errors = replay.BuildTargetShader(
             "main", rd.ShaderEncoding.GLSL, source.encode(), rd.ShaderCompileFlags(), PIXEL)
         assert replacement != rd.ResourceId.Null(), errors
@@ -244,6 +234,8 @@ def inspect(replay, report, is_viewer):
         try:
             if stem and include_hdr:
                 save_hdr(stem)
+            if hdr_only:
+                return None
             return read(stem)
         finally:
             replay.RemoveReplacement(original)
@@ -253,22 +245,29 @@ def inspect(replay, report, is_viewer):
         save_hdr("field-haze-stock")
     stock = read("field-haze-stock")
     round_trip = None
-    if is_viewer:
+    off = DISCARD
+    if is_viewer or include_alpha:
         glsl = subprocess.check_output(
             [os.environ["BOTW_SPIRV_CROSS"], "-", "--version", "450", "--vulkan-semantics"],
             input=bytes(reflection.rawBytes)).decode("utf-8").replace("\r\n", "\n")
-        # ParticleMaterial binding 3 is DrawParams. The sixth UBO member is
-        # swizzles, and its w lane selects this program's effect light route.
-        uniform = re.search(
-            r"layout\(set = 3, binding = 3[^)]*\) uniform [^{]+\{[^}]*?\}\s*(\w+)\s*;", glsl)
-        assert uniform, "ParticleMaterial DrawParams block layout differs"
         main = "void main()\n{"
         assert glsl.count(main) == 1
-        off = glsl.replace(main, main + "\n    if (" + uniform[1] + "._m0._m5.w == 2u) discard;")
+        condition = "true"
+        if is_viewer:
+            # ParticleMaterial DrawParams, sixth UBO member (swizzles).
+            uniform = re.search(
+                r"layout\(set = 3, binding = 3[^)]*\) uniform [^{]+\{[^}]*?\}\s*(\w+)\s*;", glsl)
+            assert uniform, "ParticleMaterial DrawParams block layout differs"
+            condition = uniform[1] + "._m0._m5.w == 2u"
+            off = glsl.replace(main, main + f"\n    if ({condition}) discard;")
         round_trip = run_variant(glsl)
         assert round_trip == stock, (round_trip, stock)
-    else:
-        off = DISCARD
+        if include_alpha:
+            output = re.search(r"layout\(location = 0\) out vec4 (\w+);", glsl)
+            assert output, "the effect has no vec4 location-zero output"
+            isolated = glsl.replace(main, "void original_main()\n{")
+            isolated += f"\nvoid main() {{ original_main(); if ({condition}) {output[1]}.rgb = vec3(1); }}\n"
+            run_variant(isolated, "field-haze-alpha", hdr_only=True)
     dropout = run_variant(off, "field-haze-off")
     restored = read()
     assert restored == stock
@@ -278,7 +277,7 @@ def inspect(replay, report, is_viewer):
             "round_trip_sha": round_trip, "dropout_sha": dropout,
             "dropout_changes_display": dropout != stock,
             "restored_sha": restored, "particle_ages": ages, "projected_meshes": meshes,
-            "particle_target": target_state, "pixel_histories": histories}
+            "particle_target": target_state}
 
 
 if __name__ == "__main__":

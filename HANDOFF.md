@@ -62,9 +62,13 @@ ages and about 91% of mean crop influence at 85916. Its thresholded
 coverage IoU is 0.475 and the native hotspot is still missing. The
 fixed-pose control inverts the emitter offset. A scoped LCG seed
 now matches all 40 particle random vectors and scales. The matching
-particles still differ by 4.90 m on average in current XZ, almost
-exactly the native advection from their birth positions. Inspect the
-native stream-out inputs and the frozen warmup's wind history next.
+particles differ by 4.90 m in current XZ without wind. The measured
+endpoint wind reduces that to 3.17 m, and a fitted equivalent
+historical wind gives 0.33 m and restores the main hotspot.
+ReducedBuffer replay isolates the remaining excess as summed
+fragment alpha (0.03936 versus 0.01538 mean in the crop). The
+localized cube-light formula is connected. Trace the UV0 wind
+phase, UV1 random rotation, and screen-depth collision next.
 
 The hillside [clear/rain checkpoint](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
 isolates ad hoc fog B as the clear far-distance transmission

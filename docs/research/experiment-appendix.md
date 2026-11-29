@@ -519,6 +519,54 @@ half-pixel (276,234), however, mean linear RGB contribution is 0.1685
 native and 0.1524 viewer. A global light scale would also dim a
 location whose magnitude is already close.
 
+`BOTW_FIELD_HAZE_ALPHA=1` also replays with an instrumented fragment
+shader that preserves alpha, discard and depth, and outputs white
+RGB for the haze draw. With `SrcAlpha + One` blending, subtracting
+the dropout attachment gives the accumulated fragment alpha. The
+compiled GLSL round trip is pixel-identical in both replays. Mean
+sum alpha in the crop is 0.01538 (native) versus 0.03936 (viewer).
+For the 12,169 pixels where both summed alphas exceed 0.01, the
+viewer-to-native ratio of the alpha-weighted luminance inputs is
+(0.918, 0.932, 0.802) by RGB. The haze is too extensive and opaque
+even though its RGB per unit alpha is lower.
+
+| Half pixel | Native and viewer sum alpha | Native and viewer mean linear RGB contribution |
+|---|---|---|
+| (276,234) | 0.18982 / 0.19946 | 0.16850 / 0.15245 |
+| (296,236) | 0.00002 / 0.17603 | 0.00002 / 0.13471 |
+| (405,245) | 0.00821 / 0.13928 | 0.00729 / 0.11373 |
+| (357,229) | 0.09534 / 0.03799 | 0.08460 / 0.02896 |
+
+The native localized haze PS302 uses analyzer light plus the PS10
+cubemap, with no fog color lerp in this pass. The viewer now
+multiplies by primitive vertex RGB, applies the weather shadow ratio,
+and scales the cube lobe by `1−0.8·fract(stream_out_position.w)`.
+It uses the live viewer cubemap at LOD 0. The CPU stream-out shadow
+fraction is still an approximation: 33 of 40 native fractions are
+zero, versus approximately 0.999 for all 40 in this viewer control.
+The Vulkan A/B shows unchanged summed alpha and only a small
+half-HDR RGB MAE change (0.02176 to 0.02155).
+
+Two native UV operations still absent in the generic viewer path
+can move alpha spatially. UV1 rotates the centered primitive UV
+by `−2π·Random.x` before applying the 1.1 scale. UV0 uses different
+random components for U and V and adds the emitter's wind-history
+translation. At E13504 that translation is (+1.45174, +2.79847)
+before wrapping. `cus2[0x008/0x00C]` accumulates crosswind and
+away-wind over the emitter lifetime with the `0.05·step` update.
+See [custom block 2](eft-custom-blocks.md#5-cus2-0x020-bytes-f).
+The 198-tick age match does not reconstruct that longer UV history.
+
+A second independent alpha-placement discrepancy is vertical
+motion. With the matched wind, current Y differs by 0.644 m
+on average. From each native birth Y, integrating
+`y += v; v = 0.97*v − 0.0006` for `age+1` ticks predicts a
+2.2 µm median absolute native Y error. Only 7 native particles
+deviate by more than 0.15 m, versus 26 in the viewer. This suggests
+the viewer's height-field approximation is activating its per-step
+collision more often. Birth projection and the stream-out collision
+test should be controlled independently.
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·
