@@ -121,7 +121,7 @@ view-dependent modules. Native hardware performance needs separate measurements.
 | 3. Indirect light | Three stock Wii U frames confirm per-mip history blending. The viewer's opt-in two-face publisher passes an offscreen Vulkan readback and feeds CubeMean. | Resolve native cold initialization, recentering and mip filtering. Compare ambient and reflection color after motion and across scenes. | Lifecycle and color parity |
 | 4. Atmosphere and day/night | Snow uses the wind-driven moisture path. A snow-night A/B verifies the YFog inputs. The hillside clear B strength and shape reduce far-cohort transmission error from 20.09 to 1.56 codes in replay. | Match the humidity state and transitions. Verify nearby projected haze and the remaining palette transitions. | Runtime input parity |
 | 5. Weather | The wet/dry endpoints and separate snowfall draw are observed. The verified noise mip chain and cover fixture improve rain wetness. A shared class-4 probe isolates the material flag and normal inputs. Rain and snow are visible in fixed screenshots with emitter warmup. | Match grass depth, cover and drying history. Compare precipitation timing, density and coverage. | Transition and emitter parity |
-| 6. Materials and PBR | Terrain MRT layout and authored `MaterialCmb` mips are verified. The native E12706 lobe replay is exact. The two Tarrey locator audits each match 64 variant-102 records. Hybrid Vulkan controls use live locators, authored radiance and terrain ray checks in both HDR lobes. | Restore temporal intensity and runtime draw eligibility. Add non-terrain blockers, the sphere LUT source and remaining light variants. Link remains paused. | Runtime light-record investigation |
+| 6. Materials and PBR | Terrain MRT layout and authored `MaterialCmb` mips are verified. The dual-UV rock uses native BC1 mips and its authored sampler. The normal comparison covers 12,831 clear and 12,504 rain receivers with 0.281° P90 error in both. E12706's local-light lobe replay is exact. Hybrid Vulkan controls use live locators, authored radiance and terrain ray checks in both HDR lobes. | Measure material-family coverage for all six frames. Restore local-light temporal intensity and draw eligibility, then verify non-terrain blockers and additional light variants. Link remains paused. | Material coverage and runtime light-record investigation |
 | 7. Specific effects | Rain and snow share `FieldHaze_Plus`. The hillside rain test verifies its camera offset, center-depth fade and per-particle oscillator. The revised vertex program lowers expanded depth MAE from 69.2 cm to 3.0 cm and the class-4 alpha MAE from 0.01182 to 0.00817. | Match the rest of the haze's silhouette and scene-depth inputs. Verify native RayCheck scene selection, precipitation coverage, the ground-impact rain writer and airborne vegetation. [Haze vertex and alpha A/B](experiment-appendix.md#per-particle-opacity-and-camera-offset) | Emitter and coverage investigation |
 
 The current `LightPrePass` work belongs to item 6. Its E12706 CPU
@@ -172,11 +172,10 @@ layer, through distinct shader variants.
   eligible volumes and wider variant coverage remain open.
   [Paired LightPrePass readbacks](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)
 
-Prioritize shared field lighting in item 6 and the live inputs affecting
-shadows and AO in items 1 and 2. Follow with the visible night-fog, rain,
-and snow differences in items 4 and 5. Schedule the item 3 lifecycle work
-using the size of ambient-color and motion differences. Keep item 7
-focused on representative effects.
+Use the three-pair visual queue to choose the next experiment. Recheck
+the full frame after each change and record deferred differences alongside
+the measurements. Use matched pass readbacks to diagnose the selected
+difference.
 
 Update this table at each milestone. In progress updates, give the item
 number, verified change, outstanding acceptance condition, and next step.
@@ -209,6 +208,23 @@ The [paired readbacks](wiiu-fixed-camera-baselines.md) and
 document the masks, settings and error units. In the existing final-image
 comparisons, all three pairs still have visible differences. The remaining
 pair in the baseline set, rain / post-rain, is a separate drying check.
+
+#### Current visual priorities
+
+The 2026-11-30 check used fresh Vulkan stock screenshots for the three
+fixed camera pairs. The displayed game references contain the HUD and
+player. The visual priorities below refer to the environment pass.
+
+| Pair | Next high-impact comparison | Deferred differences and evidence |
+| --- | --- | --- |
+| Snowy slope night / day | Use the registered cloud offset in 142924 as a control for the live phase. The foreground snow's 8-bit RGB MAE drops from 65.73 to 7.14 with this single override. | Ground-cover density and short-grass tint remain distinct in daylight. Night low haze and precipitation remain open. Live cloud offset transport and the adjoining camera view still need verification. [Snowy daylight control](wiiu-fixed-camera-baselines.md#snowy-daylight-cloud-phase-priority) |
+| Hillside clear / rain | Compare coverage and lighting of the foreground ground cover, then check whether the hill and tree contrast changes with the atmosphere inputs held fixed. | Rain haze and near-rain HDR coverage remain open. The dual-UV rock now has P90 normal error of 0.281° in clear and rain. Keep the roughly 5% unmatched native rock writes, other variants and final lighting differences in the follow-up. [Rock sampler comparison](wiiu-fixed-camera-baselines.md#authored-fmat-sampler) |
+| Village clear day / clear night | Use a nighttime A/B to measure the window emission and local-light pools on the buildings and ground. Use the existing LightPrePass calculation as the control for light color and intensity. | Daytime grass contact and AO input coverage remain open. Some window and prop-light contrast is independent of the projected shadow comparison. [Two-layer local lighting](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188) |
+
+Once a difference has little remaining visible impact, keep its failing
+case and measurements with the corresponding row and move on to the next
+largest visible difference. Pair acceptance is measured on both complete
+environment images.
 
 ## Baseline for repeated comparison
 

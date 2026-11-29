@@ -114,6 +114,8 @@ pub struct ObjectShading {
     pub gloss: Vec4,
     /// See [`ObjectParams::sheen`].
     pub sheen: Vec4,
+    pub dual_uv_x: Vec4,
+    pub dual_uv_y: Vec4,
 }
 
 /// See `object_material.wgsl`.
@@ -133,6 +135,10 @@ pub struct ObjectParams {
     /// The leaves' sheen and its fade (`const_value1`, `2`, `4`, `5`): the
     /// fade per metre and its offset, the sheen's exponent and strength.
     pub sheen: Vec4,
+    /// Affine rows for the second sample. The first row's w enables the blend.
+    pub dual_uv_x: Vec4,
+    /// The second row's w selects gloss from blue of the shared normal map.
+    pub dual_uv_y: Vec4,
 }
 
 impl From<&ObjectShading> for ObjectParams {
@@ -143,6 +149,8 @@ impl From<&ObjectShading> for ObjectParams {
             crown: shading.crown,
             gloss: shading.gloss,
             sheen: shading.sheen,
+            dual_uv_x: shading.dual_uv_x,
+            dual_uv_y: shading.dual_uv_y,
         }
     }
 }
@@ -227,6 +235,8 @@ impl ObjectShading {
             crown: Vec4::ZERO,
             gloss: Vec4::new(0.0, GLOSS_WITHOUT_MAP, 0.0, 0.0),
             sheen: Vec4::ZERO,
+            dual_uv_x: Vec4::ZERO,
+            dual_uv_y: Vec4::ZERO,
         }
     }
 

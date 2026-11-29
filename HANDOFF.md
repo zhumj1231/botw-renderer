@@ -3,8 +3,8 @@
 Work in the **botw-renderer** repository on `rendering_deep_dive`. The
 goal is to reproduce the Wii U rendering pipeline and image as closely as the
 evidence allows, measure the cost of the resulting passes, and keep the
-research reproducible. Use the hillside clear/rain pair as the first
-visual acceptance scene. The 3D map
+research reproducible. Use the [visual priority queue](docs/research/README.md#current-visual-priorities)
+to select the next high-impact difference. The 3D map
 project and the Unity port are downstream work. Read [CLAUDE.md](CLAUDE.md)
 for repository rules and [README.md](README.md) for general setup. Begin
 each module with the [research index](docs/research/README.md) and its
@@ -23,7 +23,7 @@ For shader-only questions, start with the
 [verified offline SPIR-V cache lookup](docs/research/wiiu-cemu-sessions.md#windows-vulkan-cache-cross-check).
 Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
-night/day. End-to-end acceptance remains 0/3. Advance hillside first.
+night/day. End-to-end acceptance remains 0/3.
 The [terrain-summary control](docs/research/wiiu-fixed-camera-baselines.md#independent-terrain-summary-depth-control)
 rebuilds the E6069 depth blocker within 6.53 mm using the viewer's bake.
 Both 6,400-triangle templates, in their unsorted and Morton orders,
@@ -211,6 +211,29 @@ trace the lighting terms. The raw Wii U replay and the previous renderer
 replay are local evidence on the previous machine. An existing capture can
 be privately transferred if needed, or a fresh zero-pack frame can be used
 with the event map as a reference for matching pipeline state.
+
+### Private capture bundle for another Windows machine
+
+Start with the six original JP v208 Vulkan captures for
+`4188`, `12902`, `78333`, `85916`, `133790`, and
+`142924` (4.36 GB total as of 2026-11-30). Include
+their `.presented.png` images for offline viewing,
+plus `142624` if reproducing the snow cloud-phase
+holdout. Preserve the capture filenames for the
+existing scripts. Bring the Tarrey and Dungeon087
+regional bakes separately to generate new viewer
+frames.
+
+On a different NVIDIA GPU, start by opening 4188
+(319 MiB) and reading its event list and RT3. Then
+try 142924 (863 MiB). Use the same RenderDoc version
+first. Vulkan replay depends on compatible GPU and
+driver features plus memory. Treat a renderer or
+original capture as portable for a machine only
+after it successfully replays there. If replay
+fails, use the staged PNGs and readbacks and create a
+local zero-pack capture when needed.
+[RenderDoc Vulkan portability](https://github.com/baldurk/renderdoc/blob/v1.x/docs/behind_scenes/vulkan_support.rst)
 
 ## Continue here
 

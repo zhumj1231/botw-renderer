@@ -4,6 +4,8 @@ Run with qrenderdoc --python. BOTW_WEATHER_ROOT contains the original capture.
 BOTW_FOG_OUT is the output directory. If the cloud-offset viewer capture is
 present there, compare its bound texture with the original at all mip levels.
 BOTW_SNOW_VIEWER_CAPTURE can select a different viewer capture in that folder.
+Set BOTW_SNOW_PHASE_HOLDOUT=1 to re-read the earlier snow frames and
+predict the 09:05 offset with the existing saturated-west drift equation.
 """
 
 import hashlib
@@ -29,10 +31,10 @@ def actions(items):
         yield from actions(item.children)
 
 
-def inspect(replay, native):
+def inspect(replay, native, native_event):
     textures = {texture.resourceId: texture for texture in replay.GetTextures()}
     if native:
-        event = 11337
+        event = native_event
     else:
         for draw in reversed(list(actions(replay.GetRootActions()))):
             if draw.numIndices != 3 or draw.instanceOffset != 4:
@@ -79,18 +81,50 @@ def inspect(replay, native):
     return result
 
 
-def read(path, native):
+def read(path, native, native_event=11337):
     capture = rd.OpenCaptureFile()
     controller = None
     try:
         assert capture.OpenFile(str(path), "", None) == rd.ResultCode.Succeeded, path
         status, controller = capture.OpenCapture(rd.ReplayOptions(), None)
         assert status == rd.ResultCode.Succeeded, status
-        return inspect(controller, native)
+        return inspect(controller, native, native_event)
     finally:
         if controller:
             controller.Shutdown()
         capture.Shutdown()
+
+
+def phase_holdout(original):
+    def float32(value):
+        return struct.unpack("<f", struct.pack("<f", value))[0]
+
+    root = NATIVE.parent
+    frames = {
+        133790: read(next(root.glob("*frame133790.rdc")), True, 11964),
+        142624: read(next(root.glob("*frame142624.rdc")), True, 11568),
+        142924: original,
+    }
+    k1 = float32(float32(0.3) * float32(0.001))
+    west_step = -float32(k1 * 1.75)
+    controls = []
+    for start, end in ((142624, 142924), (133790, 142624)):
+        x, y = map(float32, frames[start]["cloud_shadow_offset"])
+        for _ in range(end - start):
+            x = float32(x + west_step)
+            if x < -1.0:
+                x = float32(x + 1.0)
+        observed = frames[end]["cloud_shadow_offset"]
+        delta = [a - b for a, b in zip((x, y), observed)]
+        controls.append({
+            "start": start,
+            "end": end,
+            "ticks_assumed_from_capture_ids": end - start,
+            "predicted_offset": [x, y],
+            "observed_offset": observed,
+            "periodic_error": [d - round(d) for d in delta],
+        })
+    return {"frames": frames, "west_step_uv_per_tick": west_step, "controls": controls}
 
 
 with (OUT / "snow-cloud-projector.log").open("w", buffering=1) as log:
@@ -98,6 +132,8 @@ with (OUT / "snow-cloud-projector.log").open("w", buffering=1) as log:
     try:
         original = read(NATIVE, native=True)
         details = {"original": original}
+        if os.environ.get("BOTW_SNOW_PHASE_HOLDOUT") == "1":
+            details["phase_holdout"] = phase_holdout(original)
         if VIEWER.exists():
             viewer = read(VIEWER, native=False)
             details["viewer"] = viewer

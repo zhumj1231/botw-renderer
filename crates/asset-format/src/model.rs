@@ -153,6 +153,14 @@ pub struct MaterialInfo {
     /// `tex_srt0` when it has its six values: mode, scale x/y, rotation,
     /// translation x/y.
     pub tex_srt0: Option<[f32; 6]>,
+    /// Second sample of the same albedo and normal/gloss maps. Both
+    /// coordinates come from UV0, with the second transformed by this SRT.
+    /// Vertex RGB tints albedo and vertex alpha weights the first sample.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dual_uv_srt: Option<TextureSrt>,
+    /// GX2 sampler words shared by the four dual-UV sample sites.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dual_uv_sampler: Option<[u32; 3]>,
     /// The colour without an albedo texture (`Material::albedo_constant`).
     pub albedo_constant: Option<[f32; 3]>,
     /// Malice (`Material::is_malice`): the game supplies its colour.
@@ -685,6 +693,13 @@ mod tests {
                 cull_back: false,
             },
             tex_srt0: Some([0.0, 2.0, 2.0, 0.5, 0.1, 0.2]),
+            dual_uv_srt: Some(TextureSrt {
+                mode: 0,
+                scale: [8.0; 2],
+                rotation: 0.0,
+                translation: [0.0; 2],
+            }),
+            dual_uv_sampler: Some([0x0202_1280, 0x000d_0000, 0x8000_0000]),
             transmission: true,
             casts_shadows: true,
             look: MaterialLook {

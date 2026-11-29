@@ -523,6 +523,7 @@ struct CpuMaterial {
     alpha: AlphaMode,
     double_sided: bool,
     uv_transform: bevy::math::Affine2,
+    dual_uv_matrix: Option<[f32; 6]>,
     casts_shadows: bool,
     /// Drawn into the environment's cube map (`cubemap.rs`).
     in_cube_map: bool,
@@ -543,8 +544,8 @@ struct CpuFace {
     images: [usize; 6],
 }
 
-/// The FMAT sampler's wrap/filter/LOD state; unsupported modes fail loading.
-fn face_sampler(words: [u32; 3]) -> Result<(bevy::image::ImageSampler, f32), String> {
+/// The FMAT sampler's wrap/filter/LOD state and shader-side LOD bias.
+fn fmat_sampler(words: [u32; 3]) -> Result<(bevy::image::ImageSampler, f32), String> {
     use bevy::image::{
         ImageAddressMode as Address, ImageFilterMode as Filter, ImageSampler,
         ImageSamplerDescriptor,
@@ -553,17 +554,17 @@ fn face_sampler(words: [u32; 3]) -> Result<(bevy::image::ImageSampler, f32), Str
         0 => Ok(Address::Repeat),
         1 => Ok(Address::MirrorRepeat),
         2 => Ok(Address::ClampToEdge),
-        _ => Err(format!("unsupported face sampler wrap {value}")),
+        _ => Err(format!("unsupported FMAT sampler wrap {value}")),
     };
     let filter = |value| match value {
         0 => Ok(Filter::Nearest),
         1 => Ok(Filter::Linear),
-        _ => Err(format!("unsupported face sampler filter {value}")),
+        _ => Err(format!("unsupported FMAT sampler filter {value}")),
     };
     let mip = match (words[0] >> 17) & 3 {
         1 => Filter::Nearest,
         2 => Filter::Linear,
-        value => return Err(format!("unsupported face sampler mip filter {value}")),
+        value => return Err(format!("unsupported FMAT sampler mip filter {value}")),
     };
     let sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: wrap(words[0] & 7)?,
@@ -632,14 +633,22 @@ impl CpuFolder {
                 uv_transform: m.uv_transform,
                 ..default()
             };
-            let handle = materials.add(ObjectMaterial {
-                base,
-                extension: shading.for_material(
-                    &m.look,
-                    image(m.gloss_map).as_ref(),
-                    image(m.translucency_map).as_ref(),
-                ),
-            });
+            let mut extension = shading.for_material(
+                &m.look,
+                image(m.gloss_map).as_ref(),
+                image(m.translucency_map).as_ref(),
+            );
+            if let Some([a, b, c, d, x, y]) = m.dual_uv_matrix
+                && m.albedo.is_some()
+                && m.normal.is_some()
+                && m.gloss_map.is_some()
+            {
+                extension.dual_uv_x = Vec4::new(a, c, x, 1.0);
+                // The bake aliases both roles when it preserves the BC1 normal/gloss map.
+                let shared_normal_gloss = if m.normal == m.gloss_map { 1.0 } else { 0.0 };
+                extension.dual_uv_y = Vec4::new(b, d, y, shared_normal_gloss);
+            }
+            let handle = materials.add(ObjectMaterial { base, extension });
             if exposure != DynamicExposure::None {
                 dynamic.add(handle.clone(), emissive_color, exposure);
             }
@@ -724,7 +733,7 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&Texture>) -> CpuFo
         point_light_locators: HashMap::new(),
         sky: HashMap::new(),
     };
-    let mut image_cache: HashMap<String, Option<(usize, Swizzle)>> = HashMap::new();
+    let mut image_cache = ImageCache::new();
     let mut layer_cache: HashMap<u32, Option<usize>> = HashMap::new();
     for unit in units {
         let model = match Model::read(&dir.join(format!("{unit}.glb"))) {
@@ -738,6 +747,15 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&Texture>) -> CpuFo
         for material in &model.materials {
             let info = &material.info;
             let textures = &info.textures;
+            // The object shader currently uses the same unbiased sampler for
+            // both UVs and both maps. Preserve legacy sampling for other states.
+            let authored = info.dual_uv_sampler.filter(|words| {
+                words[0] & (7 << 19) == 0
+                    && words[1] >> 20 == 0
+                    && (words[1] & 1023) <= ((words[1] >> 10) & 1023)
+                    && words[2] == 0x8000_0000
+                    && fmat_sampler(*words).is_ok()
+            });
             // Rocks and cliffs sample a layer of the terrain's material array.
             let albedo = match info.terrain_layer {
                 Some(layer) => *layer_cache.entry(layer).or_insert_with(|| {
@@ -745,13 +763,20 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&Texture>) -> CpuFo
                     folder.images.push(image);
                     Some(folder.images.len() - 1)
                 }),
-                None => texture(dir, &textures.albedo, &mut image_cache, &mut folder.images),
+                None => texture(
+                    dir, &textures.albedo, authored, &mut image_cache, &mut folder.images,
+                ),
             };
+            let mut sample = |name: &Option<String>| {
+                texture(dir, name, authored, &mut image_cache, &mut folder.images)
+            };
+            let normal = sample(&textures.normal);
+            let gloss = sample(&textures.gloss);
             let mut map =
-                |name: &Option<String>| texture(dir, name, &mut image_cache, &mut folder.images);
+                |name: &Option<String>| texture(dir, name, None, &mut image_cache, &mut folder.images);
             let mut cpu = cpu_material(info, albedo);
-            cpu.normal = map(&textures.normal);
-            cpu.gloss_map = map(&textures.gloss);
+            cpu.normal = normal;
+            cpu.gloss_map = gloss;
             cpu.translucency_map = map(&textures.translucency);
             cpu.metal_roughness = map(&textures.metal_roughness);
             cpu.emissive = map(&textures.emissive);
@@ -766,7 +791,7 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&Texture>) -> CpuFo
             cpu.xlu = info.xlu.as_ref().map(|look| {
                 let slots = crate::model_water::SLOTS.map(|slot| {
                     let name = look.sampler(slot).map(str::to_owned);
-                    swizzled_texture(dir, &name, &mut image_cache, &mut folder.images)
+                    swizzled_texture(dir, &name, None, &mut image_cache, &mut folder.images)
                 });
                 (look.clone(), slots)
             });
@@ -827,14 +852,17 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&Texture>) -> CpuFo
     folder
 }
 
-/// The folder's KTX2 file `name` as a GPU image, read once per folder.
+type ImageCache = HashMap<(String, Option<[u32; 3]>), Option<(usize, Swizzle)>>;
+
+/// The folder's KTX2 file `name` with its requested sampler.
 fn texture(
     dir: &Path,
     name: &Option<String>,
-    cache: &mut HashMap<String, Option<(usize, Swizzle)>>,
+    sampler: Option<[u32; 3]>,
+    cache: &mut ImageCache,
     images: &mut Vec<Image>,
 ) -> Option<usize> {
-    swizzled_texture(dir, name, cache, images).map(|(i, _)| i)
+    swizzled_texture(dir, name, sampler, cache, images).map(|(i, _)| i)
 }
 
 /// [`texture`] with the game's component selection of the texture (which
@@ -842,16 +870,21 @@ fn texture(
 fn swizzled_texture(
     dir: &Path,
     name: &Option<String>,
-    cache: &mut HashMap<String, Option<(usize, Swizzle)>>,
+    sampler: Option<[u32; 3]>,
+    cache: &mut ImageCache,
     images: &mut Vec<Image>,
 ) -> Option<(usize, Swizzle)> {
     let name = name.as_ref()?;
-    *cache.entry(name.clone()).or_insert_with(|| {
+    *cache.entry((name.clone(), sampler)).or_insert_with(|| {
         let path = dir.join(format!("{name}.ktx2"));
         let texture = Texture::read(&path)
             .inspect_err(|e| warn!("texture {}: {e}", path.display()))
             .ok()?;
-        images.push(gpu_image(&texture, true)?);
+        let mut image = gpu_image(&texture, true)?;
+        if let Some(words) = sampler {
+            image.sampler = fmat_sampler(words).ok()?.0;
+        }
+        images.push(image);
         Some((images.len() - 1, texture.swizzle))
     })
 }
@@ -918,6 +951,7 @@ fn cpu_material(info: &MaterialInfo, albedo: Option<usize>) -> CpuMaterial {
     };
     // tex_srt0: mode, scale x/y, rotation, translation x/y.
     let uv_transform = match info.tex_srt0 {
+        _ if info.dual_uv_srt.is_some() => bevy::math::Affine2::IDENTITY,
         Some([_, sx, sy, rotation, tx, ty]) => bevy::math::Affine2::from_scale_angle_translation(
             Vec2::new(sx, sy),
             rotation,
@@ -952,6 +986,10 @@ fn cpu_material(info: &MaterialInfo, albedo: Option<usize>) -> CpuMaterial {
         alpha,
         double_sided: !info.render_state.cull_back,
         uv_transform,
+        dual_uv_matrix: info.dual_uv_srt.and_then(|srt| {
+            srt.matrix_from_sin_cos(srt.rotation.sin_cos())
+                .filter(|m| m.iter().all(|v| v.is_finite()))
+        }),
         casts_shadows: info.casts_shadows,
         in_cube_map: info.in_cube_map,
         look: info.look.into(),
@@ -1136,7 +1174,7 @@ pub fn load_skinned_folder(dir: &Path, units: &[String]) -> Result<CpuSkinnedFol
         units: HashMap::new(),
         skeletons: HashMap::new(),
     };
-    let mut image_cache: HashMap<String, Option<(usize, Swizzle)>> = HashMap::new();
+    let mut image_cache = ImageCache::new();
     for unit in units {
         let path = dir.join(format!("{unit}.glb"));
         let model = Model::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1145,7 +1183,7 @@ pub fn load_skinned_folder(dir: &Path, units: &[String]) -> Result<CpuSkinnedFol
             let info = &material.info;
             let textures = &info.textures;
             let mut map =
-                |name: &Option<String>| texture(dir, name, &mut image_cache, &mut folder.images);
+                |name: &Option<String>| texture(dir, name, None, &mut image_cache, &mut folder.images);
             let mut cpu = cpu_material(info, map(&textures.albedo));
             cpu.normal = map(&textures.normal);
             cpu.metal_roughness = map(&textures.metal_roughness);
@@ -1159,12 +1197,13 @@ pub fn load_skinned_folder(dir: &Path, units: &[String]) -> Result<CpuSkinnedFol
                     let (source, swizzle) = swizzled_texture(
                         dir,
                         &Some(layer.texture.clone()),
+                        None,
                         &mut image_cache,
                         &mut folder.images,
                     )
                     .ok_or_else(|| format!("layered face texture {} missing", layer.texture))?;
                     let mut image = folder.images[source].clone();
-                    let (sampler, bias) = face_sampler(layer.sampler)?;
+                    let (sampler, bias) = fmat_sampler(layer.sampler)?;
                     image.sampler = sampler;
                     folder.images.push(image);
                     indices[i] = folder.images.len() - 1;
@@ -1455,7 +1494,7 @@ mod tests {
             (832 << 10) | (0xfc0 << 20),
             0,
         ];
-        let (ImageSampler::Descriptor(sampler), bias) = face_sampler(words).unwrap() else {
+        let (ImageSampler::Descriptor(sampler), bias) = fmat_sampler(words).unwrap() else {
             panic!("face must have an explicit sampler")
         };
         assert_eq!(sampler.address_mode_u, ImageAddressMode::MirrorRepeat);
@@ -1466,7 +1505,7 @@ mod tests {
         assert_eq!(sampler.lod_max_clamp, 13.0);
         assert_eq!(sampler.anisotropy_clamp, 1);
         assert_eq!(bias, -1.0);
-        assert!(face_sampler([words[0] | 7, words[1], 0]).is_err());
+        assert!(fmat_sampler([words[0] | 7, words[1], 0]).is_err());
     }
 
     #[test]

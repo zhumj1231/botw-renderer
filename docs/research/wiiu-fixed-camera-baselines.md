@@ -1024,6 +1024,44 @@ includes HUD and actors in the native image. This setting
 reduces the far fog residual in the rain sample. The pair
 still has visible foreground and atmosphere differences.
 
+#### Snowy daylight cloud phase priority
+
+Run `render_fixed_baselines.ps1 -Frame 142924` in
+stock and registered modes. Use the same Vulkan
+release build, assets, camera, clear weather and
+09:05 clock. Registered mode applies the measured
+`--cloud-shadow-offset -0.717248672,-0.063380493`.
+Compare both PNGs with the local 142924 presented
+image. In the sun-facing snow ROI (x=240–499,
+y=270–689), RGB MAE is 65.73 with the stock phase
+and 7.14 with the registered phase, in 8-bit codes.
+Over the whole image, including the original game's
+HUD and player, MAE is 36.85 and 11.47. The ROI
+excludes the HUD and player.
+
+The snow slope is mostly blue-shadowed with the
+stock phase. The registered phase restores the
+large sunlit foreground. The remaining daylight differences
+include white foreground foliage and smaller
+terrain-lighting differences. The snow-night
+receiver and its localized haze and particles
+require their own comparison.
+
+Run `validate_snow_cloud_projector.py` with
+`BOTW_SNOW_PHASE_HOLDOUT=1` to read native E11964
+(133790), E11568 (142624), and E11337 (142924). Seed
+the phase at 142624 and advance 300 ticks using the
+saturated westward branch of the existing wind equation
+(`k1 = 0.3 × 0.001`, `Δu = −1.75 × k1`). The result
+is within 5.8e-9 cycles in U and 1.6e-9 in V of the
+held-out 142924 capture. Rendering the predicted
+offset produces identical RGB pixels to the
+registered 142924 image. The westward saturated
+step and capture-ID delta are test inputs. The
+earlier 133790-to-142624 check has a 0.00210-cycle
+residual, about four such ticks. Absolute cold-start
+phase and preceding wind history remain open.
+
 #### Snowy daylight ad hoc surface fog
 
 In 142924 the native pre-shading pass binds ad hoc surface fog
@@ -1952,6 +1990,291 @@ points to the pre-shading values for that residual.
 It does not resolve the much larger normal mismatch
 outside the full-match cohort.
 
+##### Material writer at the distant hillside probe
+
+For both anchors the final RT3 bytes already exist at E6,
+before the first recorded color-target use at E2247. A
+search for the first event whose bytes equal the final
+value therefore cannot attribute either pixel. PixelHistory
+reports a passing E3414 fragment (primitive 1989, 7,080
+indices) at (782,214) even though its pre- and post-draw
+bytes are identical. The native and viewer depths there
+are 209.68921 and 209.68915 m. The nearer control at
+(1098,574) has no passing RT3 history entry in this replay.
+
+E3414 renders class-4 material with two interpolated UV pairs and four
+2D bindings. PS3 and PS5 share one BC1 sRGB albedo, and
+PS4 and PS6 share one BC1 UNORM normal/gloss map. The
+same image is sampled at distinct coordinates in each pair.
+E3414 therefore distinguishes a field-material variant
+from the terrain-array path described above. Its fragment
+SPIR-V SHA-256 is
+`db31470fad5a8412c6b98effcb370f0f3f31f9588a2f86d2a701886880d3280a`.
+
+For `DebugPixel(782,214)`, select primitive 1989. Record
+the two sample positions from Sem0, tint and weight from
+Sem5, base normal `N = Sem3.xyz`, and tangent
+`T = Sem4.xyz`. In this probe Sem5.w is 0.6.
+
+```text
+t = 1 - Sem5.w
+unpack(c) = (xy, sqrt(1 - saturate(dot(xy,xy))))
+    where xy = (255*c.rg - 128) / 127
+q = normalize(lerp(unpack(PS4), unpack(PS6), t))
+B = cross(N,T) * Sem4.w
+RT3.rgb = (N*q.z + T*q.x + B*q.y) * 0.5 + 0.5
+RT3.a = (4 * floor(63.75 * lerp(PS4.b,PS6.b,t)) + 1) / 255
+RT1.rgb = Sem5.rgb * lerp(PS3.rgb,PS5.rgb,t)
+```
+
+The offline substitution of traced varying and sampled
+values reproduces RT3 `[59,205,201,29]`. Floating-point
+normal RGB agrees with the native debug output within
+2.4e-8 before quantization.
+
+The draw's entire 7,080-index sequence matches the baked
+`FldObj_CliffDeathMt_D_10` mesh `Wall__Mt_Rock_DeathMt_Wall`.
+Its source is `Model/FldObj_CliffDeathMt_D-07.sbfres` (the
+file's numeric suffix differs from its internal model
+name). Read the FMAT selected by the shape's material
+index. `Mt_Rock_DeathMt_Wall` enables texcoords 0 and 1,
+maps both from source channel 0, and selects SRT -1 and 1
+respectively. Logical texture slots 0/1 select texcoord 0,
+and slots 2/3 select texcoord 1. The authored
+`tex_srt1` is `[0,8,8,0,0,0]` in mode/scale/rotation/
+translation order.
+
+At E3414 read the first eight floats of VS constant block
+0 as two rows of four. They are `[8,-0,0,8]` and
+`[0,-7,0,0]`. The mode-0 `TextureSrt` conversion
+reproduces these coefficients, so Sem0 is
+`(u,v,8*u,8*v-7)` from the single authored UV. Sem5
+comes from packed RGBA8 vertex color. At (782,214) the
+transformed coordinates reproduce the traced second UV
+within 2e-6 texture-coordinate units.
+
+The pre-change GLB carries POSITION, NORMAL, TEXCOORD_0
+and TANGENT but omits vertex color and the second SRT.
+The revised model bake matches the authored coordinate,
+sampler and combiner options. It preserves `COLOR_0`
+and records `dual_uv_srt` in material extras when all
+three baked maps exist. A model-only smoke bake of
+`FldObj_CliffDeathMt_D_10` and `_D_11` wrote 1,575 and
+1,623 colors, respectively, with alpha in [0.4, 0.6].
+Both wrote mode 0, scale (8,8), zero rotation and
+translation. The class-4 label is shared with
+terrain-array fragments.
+
+The 78333 RT3 draw inventory gives this variant wider
+scope than the single probe. Take the resource in color
+slot 3 at E3414, intersect its RenderDoc `GetUsage` events
+with draw actions, then require the same resource in slot
+3 and hash each bound fragment program. Of 1,527 draws
+with a bound fragment program, 64 share E3414's exact
+SPIR-V hash, with 304,182 submitted indices across E3343
+to E3544. These are draw and index counts. Pixel
+coverage, per-draw FMAT selection and rainy-frame
+coverage require separate verification.
+
+The independent object material evaluates the second
+coordinate in the normal prepass and main shading pass.
+It decodes each tangent normal before blending, and the
+main pass also blends albedo and gloss. The first
+implementation used derived BC5 normal and BC4 gloss
+maps. The current bake can share a BC1 UNORM map for
+both roles, using its RG and B in the same samples. The
+split-texture bakes still load. The normal prepass uses
+Bevy's packing. For nonzero rotations, the independent
+SRT conversion currently uses host sin/cos.
+
+Run the 78333 stock baseline twice with the same Vulkan
+release executable and camera. For the second run,
+substitute only the smoke-baked `FldObj_CliffDeathMt_D_10`
+GLB. In that capture, the material parameter storage
+contains both affine rows and the enable flag for normal
+prepass E20811/E20812 and main HDR E23642/E23643.
+The A/B compares the old GLB against the new vertex
+color and second sample together. The two screenshots
+differ by more than one 8-bit code in at least one
+channel on 19,004 pixels. Those differences fall within
+x=413–1279, y=148–314. At (782,214), both screenshots
+give RGB [153,121,110] and the two independent prepass
+readbacks have the same packed normal.
+
+To match the geometry, export `GetPostVSData` for native
+E3414 and each of the six instances of viewer E20811.
+Use each draw's viewport transform on clip-space XY
+and compare triangle centroids in index order. Instance
+2 of E20811 matches E3414, with median component
+differences of 0.000061 px in X, 0.000198 px in Y and
+0.000076 m in clip W. Select primitive 1989 in
+`DebugPixel(782,214)`. The first UV agrees within
+6e-8, interpolated tint and weight within 6e-8.
+Rotate the viewer's world-space basis into native view
+space before comparing normals and tangents.
+
+The matched shader trace gives a linear albedo RGB
+absolute error below 0.00020. Repacking the trace as
+native RT3 gives [55,204,200,29] against [59,205,201,29].
+The split-texture normal is about 1.97 degrees off before
+quantization. The native first normal-map sample has
+RG (0.350423,0.446021), and the viewer has
+(0.325460,0.437369). The second samples differ by at
+most 0.000306.
+
+For the BC1 follow-up, use `bake --only models` with an
+isolated actor manifest containing the target mesh unit.
+The new GLB names the same linear BC1 texture for both
+normal and gloss. Run the 78333 stock comparison with
+that single GLB and its additional KTX2 texture. The
+512×512 normal/gloss resource in viewer E20377 and
+E23208 matches all 10 native E3414 mip hashes. The
+viewer sampler defaults are held constant. At primitive
+1989, the first normal-map sample's absolute R error
+drops from 0.024964 to 0.000931. The traced normal
+angle drops from 1.96567 to 0.09150 degrees. Repacking
+normal and gloss gives all four native bytes
+`[59,205,201,29]`. The native combined descriptors
+use Repeat, linear min/mag, nearest mip, and no
+anisotropy. The initial BC1 viewer run uses Repeat,
+linear mip and 8× anisotropy.
+
+The trace and the visible prepass receiver differ at
+this pixel. Direct attachment and depth reads at
+E20810/E20811/E20812 show identical values. E18679
+already put reverse depth 0.00476896390 in the buffer.
+The rock's debug fragment depth is 0.00476890570,
+about 2.56 mm farther away at this camera distance.
+`PixelHistory` reports a pass for E20811 but its
+reported pre/post color values differ from both direct
+reads. Use the direct buffer values for visibility at
+this location.
+
+##### Visible BC1 rock receivers in frame 78333
+
+For the BC1 run, the corresponding viewer geometry is
+E20377 instance 2. In the captured Vulkan command the
+7080-index draw at E20377 and the 1770-index draw at
+E20378 are subcommands 0 and 1 of
+`vkCmdDrawIndexedIndirectCount` at E20376. Read the
+viewer depth and normal after the parent call ends at
+E20379. The first subcommand alone yields identical
+attachments to the pre-call read at this replay
+boundary. At E20378 and E20379 the same 21,245 depth
+texels change within the projected comparison region.
+The 1770-index batch contains no instance with vertices
+matching the native rock's projected XYZ values.
+
+Use `GetPostVSData` for native E3414 instance 0 and
+viewer E20377 instance 2. Rasterize each indexed
+triangle at pixel centers with its capture's viewport
+transform. Select the front-face winding of the
+verified primitive 1989. Interpolate NDC Z linearly
+in screen space and choose the nearest triangle per
+capture (smaller native D32, larger viewer reverse D32).
+Require the same triangle ID, each minimum
+barycentric component above 0.03, and each measured
+depth within 8e-8 of its rasterized value. The
+result is a measurement cohort with an explicit
+depth tolerance in NDC units.
+
+Use native reads before and after E3414 (E3413 and
+E3414) and after the G-buffer draws at E6925. Require
+a changed depth at E3414 and the same normal and
+matching depth at E6925. Use viewer reads at E20376
+and E20379 and require a changed depth across the
+batch. The projected region contains 124,471 pixels.
+13,563 pixels meet the native write and persistence
+tests. 12,831 of these also meet the viewer depth
+and write criteria (94.6%). Decode native RGB8 and
+viewer RGB10 as signed normals, rotate the viewer
+normal to the native view basis and compare direction.
+Median angular error is 2.57 degrees, P90 is 10.86
+degrees and P99 is 21.01 degrees. The readback
+comparison is in
+[`compare_receiver_normals.py`](../../tools/research/compare_receiver_normals.py).
+It takes a JSON manifest containing the capture basis,
+thresholds, triangle streams and raw attachments. The
+triangle stream records little-endian float4 tuples
+of screen X, screen Y, NDC Z and clip W in index order.
+
+The anchor at (782,214) still retains its pre-draw
+viewer depth even after the full indirect call. Its
+earlier competing draw is a terrain quadrant. In
+the BC1 run, the incoming 6912-index tile's post-VS
+positions reconstruct to a 62.5 m square on the
+terrain grid near X=2937.5–3000, Z=−1687.5–−1625.
+Its world height at the anchor gives the existing
+reverse-depth lead described above. The anchor is
+outside the verified two-renderer write cohort.
+
+The anchor's viewer UV derivatives give isotropic LODs
+1.207 and 4.207 at the 512-square normal map. Decode
+the BC1 blocks, apply Repeat and four-tap bilinear
+interpolation at each fixed mip, then compare RGB against
+the native shader trace. Mips 1 and 4 are the closest of
+levels 0–5 for the two UVs, within 0.00265 and 0.00175
+in normalized RGB. This indicates nearest-mip selection
+for this probe. The integer BC1 decode and hardware
+interpolation precision need a GPU control for tighter
+numeric agreement.
+
+The rainy capture has the same rock in E2020. Its
+fragment SPIR-V hash equals clear E3414 and all three
+projected vertices of primitive 1989 match exactly.
+Compare both draws' direct depth transitions with
+their last RT3 color-target use (clear E6925, rain
+E5432). Of 16,356 pixels that write the same depth
+in both frames and retain that depth and normal to
+the last RT3 writer, all 16,356 have identical packed
+RT3 bytes. For these receivers, weather-dependent
+response can be traced downstream of this
+normal/gloss write.
+
+##### Authored FMAT sampler
+
+All four FMAT sampler bindings for these sample sites
+have the words `02021280 000d0000 80000000`. Their
+decoded state matches the native E3414 descriptors.
+The bake records a shared sampler when the four
+states agree. The independent texture cache includes
+that state in its key. Older GLBs without the sampler
+metadata continue to use the default viewer sampler.
+[Latte sampler word layout](https://github.com/decaf-emu/decaf-emu/blob/master/src/libgpu/latte/latte_registers_sq.h#L304)
+
+The sampler-only A/B uses the same BC1 bytes and
+the same SRT and vertex colors. At E22202 instance
+4, the Vulkan descriptors confirm linear min/mag,
+nearest mip, no anisotropy and max LOD 13. Read
+depth and normal across E22201–E22204. The two
+manifests share all 12,831 verified rock pixels.
+Use `compare_receiver_normals.py <variant> --against
+<control>` to measure that intersection.
+
+| 78333 rock normal error | Default sampler | Authored sampler |
+| --- | ---: | ---: |
+| Median | 2.573° | 0.177° |
+| P90 | 10.863° | 0.281° |
+| P99 | 21.012° | 0.361° |
+
+Whole-image RGB MAE for 78333 is 12.552 and 12.545
+8-bit codes, respectively, including the original HUD.
+The material fix affects only this rock batch in the
+test, so the visible-frame score changes little.
+
+The 85916 rain run uses the same baked GLB and
+`--warm-precipitation`. Viewer E18467 instance 2
+uses the authored descriptor. Read E18466–E18469
+around the complete indirect batch. Of 13,211
+native writes retained through E5432, 12,504 also
+match the viewer geometry and recorded depth write.
+Their median/P90/P99 normal error is
+0.177°/0.281°/0.360°. The full presented comparison
+with HUD and player included is 9.148 RGB MAE in
+8-bit codes. Ground cover, distant illumination
+and atmospheric differences remain visible in the
+overall scene.
+
 #### Field composition with matched G-buffer receivers
 
 Used `validate_day_night_stages.py` with
@@ -2268,6 +2591,22 @@ viewer draw. In five sampled locations the highest passing alpha was
 maximum alpha ranged from 0.0374 to 0.1556. These are different sampling
 locations. Trace the simulation positions and interpolated alpha,
 then compare the half-depth and HDR routes at the same locations.
+
+The 2026-11-30 stock run with `--weather snow
+--freeze-animation --warm-precipitation` logs
+Camera ELink starting `FieldRain01` before
+`FieldSnow`. Both are then warmed (460 rain and
+225 snow particles), and the image contains rain
+streaks. Use `RUST_LOG=warn,render::effects::run=info,render::effects::elink=debug`
+to repeat the trace. The freeze/warmup path needs a
+settled snow selection before its particle render
+can be used for acceptance. For this run the live
+FieldHaze_Plus probe changes the snow-night ROI
+(x=710–959, y=340–509) RGB MAE from 16.24 to
+16.17 codes, while full-image MAE rises from 14.78
+to 17.15. The warmup also changes particle draws
+that can share the RNG. This is an exploratory
+appearance check with no asset or runtime default change.
 
 #### LightPrePass two-layer draw in frame 4188
 

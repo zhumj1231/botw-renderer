@@ -365,12 +365,14 @@ fn bake_model(
             }
         };
         mesh.material = index;
-        // Only the translucent G-buffer programs read the vertex colours.
+        // The translucent G-buffer and dual-UV programs read vertex colors.
         // Skinned models also keep UV1 for layered face shader paths which
         // are not represented by the ordinary maps' `second_uv` flags.
         let info = &baked.materials[index as usize].info;
         if info.xlu.is_none() {
-            mesh.colors.clear();
+            if info.dual_uv_srt.is_none() {
+                mesh.colors.clear();
+            }
             if !skinned && !info.second_uv.any() {
                 mesh.uvs1.clear();
             }
@@ -826,6 +828,7 @@ fn bake_material(
         emission(material, find_texture, textures, &mut info)?;
         return Ok(info);
     }
+    let dual_uv = if skinned { None } else { dual_uv_srt(material) };
     let albedo = material.sampler_texture("_a0").map(str::to_owned);
     let mask = material.sampler_texture("_ms0").map(str::to_owned);
     if let Some(a) = &albedo {
@@ -843,6 +846,19 @@ fn bake_material(
     }
     if let Some(n) = material.sampler_texture("_n0") {
         info.textures.normal = match find_texture(n) {
+            Some(image)
+                if dual_uv.is_some()
+                    && info.textures.albedo.is_some()
+                    && image.format == (gx2::Format::Bc1 { srgb: false })
+                    && image.component_select[..3] == [0, 1, 2]
+                    && image.layers == 1
+                    && image.width.is_multiple_of(4)
+                    && image.height.is_multiple_of(4) =>
+            {
+                let raw = textures.get(&format!("{n}.normal-gloss"), || game_texture(&image))?;
+                info.textures.gloss = raw.clone();
+                raw
+            }
             Some(image) if matches!(image.format, gx2::Format::Bc5 { .. }) => {
                 textures.get(n, || game_texture(&image))?
             }
@@ -854,12 +870,22 @@ fn bake_material(
     // slot `_s0` where it holds the normal map (the characters' comes from
     // their specular masks).
     if !skinned
+        && info.textures.gloss.is_none()
         && material.shader_option("uking_grossy_color") == Some("402")
         && let Some(("_n0", n)) = material.slot_texture(1)
     {
         info.textures.gloss = textures.get(&format!("{n}.gloss"), || {
             gloss_map_texture(&find_texture(n)?)
         })?;
+    }
+    if info.textures.albedo.is_some()
+        && info.textures.normal.is_some()
+        && info.textures.gloss.is_some()
+    {
+        info.dual_uv_srt = dual_uv;
+        if dual_uv.is_some() {
+            info.dual_uv_sampler = dual_uv_sampler(material);
+        }
     }
     // Leaves lit through from behind: the texture of shader slot 2.
     if !skinned
@@ -891,6 +917,79 @@ fn bake_material(
     emission(material, find_texture, textures, &mut info)?;
     info.xlu = crate::xlu::look(material, find_texture, textures)?;
     Ok(info)
+}
+
+/// The same-image dual sample traced in Wii U hillside draw E3414.
+/// Match the authored combiner and routing, since shader sampler names
+/// such as `_n0` can bind a different material role.
+fn dual_uv_srt(material: &Material) -> Option<TextureSrt> {
+    if material.shading_model != "uking_mat"
+        || material.render_state.mode != 1
+        || material.render_state.alpha_test.is_some()
+        || material.sampler_texture("_ms0").is_some()
+    {
+        return None;
+    }
+    let opt = |key| material.shader_option(key);
+    let required = [
+        ("uking_texcoord0_mapping", "0"),
+        ("uking_texcoord0_srt", "-1"),
+        ("uking_texcoord0_offset_srt", "-1"),
+        ("uking_texcoord1_mapping", "0"),
+        ("uking_texcoord1_srt", "1"),
+        ("uking_texcoord1_offset_srt", "-1"),
+        ("uking_texture0_texcoord", "0"),
+        ("uking_texture1_texcoord", "0"),
+        ("uking_texture2_texcoord", "1"),
+        ("uking_texture3_texcoord", "1"),
+        ("uking_albedo_color", "204"),
+        ("uking_color4_calc_type", "4"),
+        ("uking_color4_A", "0"),
+        ("uking_color4_A_channel", "0"),
+        ("uking_color4_B", "2"),
+        ("uking_color4_B_channel", "0"),
+        ("uking_color4_C", "300"),
+        ("uking_color4_C_channel", "41"),
+        ("uking_grossy_color", "402"),
+        ("uking_enable_normalmap2", "1"),
+        ("uking_normalmap_blend_ratio", "300"),
+        ("uking_normalmap_blend_channel", "41"),
+        ("uking_normalmap_blend_method", "0"),
+    ];
+    let (first_albedo_sampler, albedo) = material.slot_texture(0)?;
+    let (first_normal_sampler, normal) = material.slot_texture(1)?;
+    if first_albedo_sampler != "_a0"
+        || first_normal_sampler != "_n0"
+        || material.slot_texture(2)?.1 != albedo
+        || material.slot_texture(3)?.1 != normal
+        || !required.iter().all(|(key, value)| opt(key) == Some(*value))
+    {
+        return None;
+    }
+    let &[mode, sx, sy, rotation, tx, ty] = material.shader_param("tex_srt1")? else {
+        return None;
+    };
+    if !matches!(mode, 0.0 | 1.0 | 2.0) {
+        return None;
+    }
+    Some(TextureSrt {
+        mode: mode as u32,
+        scale: [sx, sy],
+        rotation,
+        translation: [tx, ty],
+    })
+}
+
+fn dual_uv_sampler(material: &Material) -> Option<[u32; 3]> {
+    let words = |slot| {
+        let (name, _) = material.slot_texture(slot)?;
+        material
+            .samplers
+            .iter()
+            .find_map(|(sampler, words)| (sampler == name).then_some(*words))
+    };
+    let first = words(0)?;
+    (1..4).all(|slot| words(slot) == Some(first)).then_some(first)
 }
 
 /// The UV set (`uking_textureN_texcoord`: 0 first, 1 second; 6 and 7 are

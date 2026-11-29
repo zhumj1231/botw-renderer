@@ -8,6 +8,7 @@
 #import bevy_pbr::{
     mesh_functions,
     mesh_bindings::mesh,
+    mesh_view_bindings::view,
     pbr_bindings,
 }
 #import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d}
@@ -30,7 +31,7 @@
 #import botw::normal_map::{mapped_normal, pack_expand_receiver}
 #endif
 #ifdef MOTION_VECTOR_PREPASS
-#import bevy_pbr::{mesh_view_bindings::view, prepass_bindings}
+#import bevy_pbr::prepass_bindings
 #endif
 #endif
 #else
@@ -39,7 +40,7 @@
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, main_pass_post_lighting_processing},
     pbr_types::{PbrInput, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK},
-    mesh_view_bindings::{globals, view},
+    mesh_view_bindings::globals,
     view_transformations::{position_world_to_view, frag_coord_to_uv},
 }
 #import botw::clouds::cloud_shadow
@@ -50,6 +51,8 @@
 }
 #import botw::normal_map::mapped_normal
 #endif
+
+#import bevy_pbr::pbr_functions::calculate_tbn_mikktspace
 
 // Light left deep inside a crown, next to its centre: the game's crowns are
 // dark inside and bright on their rims (a fit, standing for the vertex
@@ -69,6 +72,8 @@ struct ObjectParams {
     gloss: vec4<f32>,
     // The leaves' sheen: its fade per metre and offset, exponent, strength.
     sheen: vec4<f32>,
+    dual_uv_x: vec4<f32>,
+    dual_uv_y: vec4<f32>,
 }
 
 #ifdef BINDLESS
@@ -120,6 +125,52 @@ fn dissolved(in: VertexOutput) -> bool {
 #endif
 }
 
+#ifdef VERTEX_UVS_A
+fn second_uv(uv: vec2<f32>, object: ObjectParams) -> vec2<f32> {
+    let p = vec3(uv, 1.0);
+    return vec2(dot(object.dual_uv_x.xyz, p), dot(object.dual_uv_y.xyz, p));
+}
+#endif
+
+fn dual_uv_normal_gloss(
+    in: VertexOutput, object: ObjectParams, world_normal: vec3<f32>, fallback: vec3<f32>,
+) -> vec4<f32> {
+#ifdef VERTEX_UVS_A
+#ifdef VERTEX_TANGENTS
+#ifdef VERTEX_COLORS
+#ifdef STANDARD_MATERIAL_NORMAL_MAP
+    let uv = second_uv(in.uv, object);
+    let mip = exp2(view.mip_bias);
+    let dx = dpdx(in.uv) * mip;
+    let dy = dpdy(in.uv) * mip;
+    let dx2 = dpdx(uv) * mip;
+    let dy2 = dpdy(uv) * mip;
+    if object.dual_uv_x.w > 0.5 {
+#ifdef BINDLESS
+        let slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
+        let normal_texture = bindless_textures_2d[material_indices[slot].normal_map_texture];
+        let normal_sampler = bindless_samplers_filtering[material_indices[slot].normal_map_sampler];
+#else
+        let normal_texture = pbr_bindings::normal_map_texture;
+        let normal_sampler = pbr_bindings::normal_map_sampler;
+#endif
+        let a = textureSampleGrad(normal_texture, normal_sampler, in.uv, dx, dy);
+        let b = textureSampleGrad(normal_texture, normal_sampler, uv, dx2, dy2);
+        let n0 = (255.0 * a.rg - vec2(128.0)) / 127.0;
+        let n1 = (255.0 * b.rg - vec2(128.0)) / 127.0;
+        let t0 = vec3(n0, sqrt(1.0 - saturate(dot(n0, n0))));
+        let t1 = vec3(n1, sqrt(1.0 - saturate(dot(n1, n1))));
+        let tangent_normal = normalize(mix(t1, t0, in.color.a));
+        let normal = calculate_tbn_mikktspace(world_normal, in.world_tangent) * tangent_normal;
+        let gloss = select(-1.0, mix(b.b, a.b, in.color.a), object.dual_uv_y.w > 0.5);
+        return vec4(normal, gloss);
+    }
+#endif
+#endif
+#endif
+#endif
+    return vec4(fallback, -1.0);
+}
 #ifdef PREPASS_PIPELINE
 
 // Match the forward cutout and the field object's mapped normal.
@@ -139,7 +190,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let object = params;
 #endif
     let pbr = pbr_input_from_standard_material(in, is_front);
-    let normal = normalize(mapped_normal(in, is_front, pbr));
+    let normal = normalize(dual_uv_normal_gloss(in, object, pbr.world_normal, mapped_normal(in, is_front, pbr)).xyz);
     out.normal = vec4(normal * 0.5 + vec3(0.5), 0.0);
     if object.leaf.x > 0.5 {
         // PS 8061 sets albedo bit 1 and clears the normal's low bit.
@@ -171,7 +222,7 @@ fn fragment(in: VertexOutput) {
 // The surface's gloss map and translucency map, read like its albedo and
 // normal map (the first UV set): x the gloss (the material's constant
 // without a map), y the translucency.
-fn surface_maps(in: VertexOutput, params: ObjectParams) -> vec2<f32> {
+fn surface_maps(in: VertexOutput, params: ObjectParams, shared_gloss: f32) -> vec2<f32> {
 #ifdef VERTEX_UVS_A
 #ifdef BINDLESS
     let slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
@@ -186,9 +237,19 @@ fn surface_maps(in: VertexOutput, params: ObjectParams) -> vec2<f32> {
     let map_sampler = pbr_bindings::base_color_sampler;
 #endif
     let uv = (uv_transform * vec3<f32>(in.uv, 1.0)).xy;
-    let gloss = textureSampleBias(gloss_texture, map_sampler, uv, view.mip_bias).r;
+    var gloss = textureSampleBias(gloss_texture, map_sampler, uv, view.mip_bias).r;
     let translucency = textureSampleBias(translucency_texture, map_sampler, uv, view.mip_bias).r;
-    return vec2<f32>(mix(params.gloss.y, gloss, params.gloss.x), translucency);
+#ifdef VERTEX_COLORS
+    let uv2 = second_uv(in.uv, params);
+    let mip = exp2(view.mip_bias);
+    let dx = dpdx(uv2) * mip;
+    let dy = dpdy(uv2) * mip;
+    if params.dual_uv_x.w > 0.5 && shared_gloss < 0.0 {
+        let secondary = textureSampleGrad(gloss_texture, map_sampler, uv2, dx, dy).r;
+        gloss = mix(secondary, gloss, in.color.a);
+    }
+#endif
+    return vec2<f32>(select(mix(params.gloss.y, gloss, params.gloss.x), shared_gloss, shared_gloss >= 0.0), translucency);
 #else
     return vec2<f32>(params.gloss.y, 0.0);
 #endif
@@ -253,9 +314,32 @@ fn fragment(
 #endif
 
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    pbr_input.N = mapped_normal(in, is_front, pbr_input);
+    let normal_gloss = dual_uv_normal_gloss(in, params, pbr_input.world_normal, mapped_normal(in, is_front, pbr_input));
+    pbr_input.N = normal_gloss.xyz;
+#ifdef VERTEX_UVS_A
+#ifdef VERTEX_COLORS
+    let uv2 = second_uv(in.uv, params);
+    let mip = exp2(view.mip_bias);
+    let dx = dpdx(uv2) * mip;
+    let dy = dpdy(uv2) * mip;
+    if params.dual_uv_x.w > 0.5 {
+#ifdef BINDLESS
+        let albedo_texture = bindless_textures_2d[material_indices[slot].base_color_texture];
+        let albedo_sampler = bindless_samplers_filtering[material_indices[slot].base_color_sampler];
+#else
+        let albedo_texture = pbr_bindings::base_color_texture;
+        let albedo_sampler = pbr_bindings::base_color_sampler;
+#endif
+        let albedo2 = textureSampleGrad(albedo_texture, albedo_sampler, uv2, dx, dy).rgb;
+        pbr_input.material.base_color = vec4(
+            mix(albedo2 * in.color.rgb, pbr_input.material.base_color.rgb, in.color.a),
+            pbr_input.material.base_color.a,
+        );
+    }
+#endif
+#endif
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
-    let maps = surface_maps(in, params);
+    let maps = surface_maps(in, params, normal_gloss.w);
     let world = in.world_position.xyz;
 #ifdef BINDLESS
     let look = read_look_at(bindless_textures_2d[indices.look], world);
