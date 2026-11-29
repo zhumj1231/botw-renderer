@@ -1207,8 +1207,59 @@ renderer pose. Keep the same YFog setting across the control runs.
 The baked Camera ELink selects `GameResident/FieldHaze_Lv02`
 through `FieldHaze_Lv07` in the Hebra snow-night run. These
 selectors execute, but the result still lacks the original's
-visible low billows. Match the contributing original draw
-before changing particle density or the VolumeMask path.
+visible low billows. Enabling the live VolumeMask path as well
+did not restore that feature on this pose.
+
+#### Snow-night localized FieldHaze_Plus
+
+Run `validate_snow_field_haze.py` in RenderDoc Python with
+`BOTW_NATIVE_FX_CAPTURE` set to the native 133790 capture,
+`BOTW_NATIVE_FX_REPORT` to a fresh local JSON path and
+`BOTW_NATIVE_FX_EFFECTS` to the baked `effects/files` directory.
+The report and display images are local. A discard replacement acts on
+the selected shader resource. The HDR prefix before the group and both
+HDR targets after restoration must be bitwise unchanged.
+
+| Original draw | Indices | Changed pixels in full HDR | Changed in shared ROI (350,330)–(1050,610) |
+|---|---:|---:|---:|
+| E13818 | 66 | 170,424 | 77,996 |
+| E13832 | 66 | 32,415 | 8,008 |
+| E13841 | 6 | 55,753 | 8,707 |
+| E13855 | 480 | 416,010 | 5,129 |
+
+E13818 removal clears the low billows immediately behind Link and
+to the right across the slope. Its exact index sequence matches
+`GameResident` primitive 1646662213 and the two texture mip 0 payloads
+match `948d72d1` (PS0, 200² BC4 UNORM) and `25b8d8c1` (PS1,
+128² BC3 sRGB). This combined fingerprint selects
+`GameResident::FieldHaze_Plus/Haze` among the examined baked emitters.
+The ordinary `FieldHaze_Lv01–07` uses different 24- or 15-index shapes.
+E13832 shares the 66-index template but uses another texture and
+binds the volume mask at PS9. E13855 is the 480-index VolumeMask
+candidate and has much smaller coverage in the low-haze ROI.
+
+E13818 draws 102 instances, with 200-frame lifetime in native Sem6.w.
+The emitter matrix translation in Sem0–2.w begins at
+(-3677.670654, 254.529678, -2803.502441), about 6.4 m horizontally
+from the camera. The same primitive, texture payloads and 102 instances
+occur in hillside rain frames 85916–85918, at a common emitter
+translation (3186.032715, 306.038391, -1651.186035). Snow daylight
+142924 uses the same asset and the snow-night translation (E13207).
+All measured sequences have 101 intervals of five units in sorted
+Sem7.w birth times. Match the effective emitter step and lifetime
+units before tuning density from those fields. No explicit map
+actor lies within 2.5 m horizontally of either anchor in the
+original B-2 or I-3 MapUnit. A nearby character, a generated
+location, and a scene-conditioned trigger remain possible.
+
+For a live simulation control, add
+`--field-haze-plus-probe -3677.6706543,254.5296783,-2803.5024414,54.330`
+to the registered snow-night viewer command. This uses the captured
+emitter anchor only. The effect library supplies the authored primitive
+and textures, and the viewer generates its own particles. Native trigger
+and anchor ownership remain open. The first Vulkan display still lacks
+comparable billows, so verify GPU coverage, depth fade and compositor
+routing before drawing conclusions about the simulation's density.
 
 #### LightPrePass two-layer draw in frame 4188
 
@@ -1458,6 +1509,16 @@ A normal `bake --only sky,models` run with the base and v208
 update writes 16 rig documents (114 records). All three selected
 lamp GLBs contain their original locator name and the verified
 model-space translation in `extras.pointLightLocators`.
+On the registered Tarrey day pose, `--locational-light-audit`
+reports 43 live placed locators and 43 unique enabled profiles
+from the three refreshed lamp GLBs. Comparing their transformed
+XYZ centers to the 64 native variant-102 draws finds 29 within
+2 mm in each frame. Their largest residuals are 0.313 mm by day
+and 0.958 mm by night, using the same viewer locator export for
+both native inventories. The E12702–E12710 sample has five
+matches with a maximum day residual of 0.283 mm. This cohort
+verifies world-transform composition and the profile join,
+with other models and native variant-102 lights still open.
 
 Use `BOTW_LIGHTPREPASS_INVENTORY_FRAME=4188` or `12902` to
 discover the packed target by format and additive blend state
@@ -1494,6 +1555,12 @@ The hybrid still uses the capture's RGB, sphere radius, range, world
 AABB, ray-check cube and lookup settings. Use it at the matched scene
 and camera to test the locator handoff. The camera-dependent volume and
 remaining CPU light inputs require separate validation.
+The Vulkan run resolves `IC_Po_OrangeRamp_E_00` at 0.273 mm
+from the fixture center. The live-location draw touches 2,112 primary
+and 8,226 secondary half-resolution texels. Final field HDR differs
+at 31,588 pixels from the zero-light control. Both disjoint additive
+outputs reach composition. Zero restores the prior primary and clears
+secondary, and removal restores the original HDR bitwise.
 
 The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the

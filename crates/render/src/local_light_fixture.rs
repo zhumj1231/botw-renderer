@@ -149,7 +149,7 @@ fn resolve_locator(
     environment: Res<Environment>,
     loading: Res<LoadingEnvironment>,
     placed: Query<(&PlacedObject, &GlobalTransform)>,
-    cameras: Query<&GlobalTransform, With<MainCamera>>,
+    cameras: Query<&GlobalTransform, MainCamera>,
     mut exit: MessageWriter<AppExit>,
 ) {
     const MATCH_TOLERANCE: f32 = 0.01;

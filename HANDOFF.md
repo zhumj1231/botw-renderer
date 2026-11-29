@@ -21,7 +21,9 @@ YFog interval in the controlled run. Keep the YFog flag opt-in because
 the Tarrey controls show a different height component. Use the
 [snow-night fog controls](docs/research/wiiu-fixed-camera-baselines.md#snow-night-global-fog-and-height-fog-controls)
 to trace that input alongside the remaining local mist and foreground
-grass differences. The independent baked turf probe supplies live
+grass differences. A native shader dropout and exact asset fingerprint
+identify the [low mist as FieldHaze_Plus](docs/research/wiiu-fixed-camera-baselines.md#snow-night-localized-fieldhaze_plus).
+The independent baked turf probe supplies live
 ground cover and has 4,335 versus 16,011 original foreground depth
 pixels. Match its density and albedo before enabling it by default.
 
@@ -31,6 +33,8 @@ in native E12706. The independent Vulkan fixture writes both lobes
 from the viewer's depth and normal, and both reach field HDR. The
 renderer uses its own reconstruction footprint. The bake preserves
 model-space `IC_Po_` locators and authored `LocationalLightRig` data.
+The live viewer locator audit matches 29 of 64 native variant-102
+centers in each Tarrey frame to within 1 mm.
 Continue with record generation, far/near coverage and the runtime
 intensity path. Item 1's native cascade matrix writer is
 `0x03b0f8d8`. Use the six-view

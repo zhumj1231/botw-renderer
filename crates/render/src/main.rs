@@ -100,6 +100,7 @@ usage: render [options]
   --local-light-fixture <json>  replay one captured sphere light with --terrain-deferred
   --local-light-fixture-locator <actor>/<prefix>  use the corresponding live locator in the capture fixture
   --locational-light-audit <json>  list authored light rigs and live model locators with --screenshot
+  --field-haze-plus-probe x,y,z,yaw  spawn the baked emitter at an explicit world transform
   --screenshot <png>  once the world has loaded, save a frame and exit
   --freeze-animation keep the scene clock at startup time (requires --screenshot)
   --renderdoc      capture the same offscreen frame when launched by RenderDoc
@@ -127,6 +128,7 @@ struct Args {
     local_light_fixture: Option<PathBuf>,
     local_light_fixture_locator: Option<local_light_fixture::LocatorSelector>,
     locational_light_audit: Option<PathBuf>,
+    field_haze_plus_probe: Option<Transform>,
     assets: PathBuf,
     place: Option<String>,
     /// Start camera: x, y, z, yaw, pitch (degrees).
@@ -187,6 +189,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         local_light_fixture: None,
         local_light_fixture_locator: None,
         locational_light_audit: None,
+        field_haze_plus_probe: None,
         screenshot: None,
         freeze_animation: false,
         renderdoc: false,
@@ -210,6 +213,20 @@ fn parse_args() -> Result<Option<Args>, String> {
                     parts
                         .try_into()
                         .map_err(|_| "--camera needs x,y,z,yaw,pitch".to_string())?,
+                );
+            }
+            "--field-haze-plus-probe" => {
+                let text = value()?;
+                let parts: Vec<f32> = text.split(',').map(parse_number).collect::<Result<_, _>>()?;
+                let [x, y, z, yaw] = parts.as_slice() else {
+                    return Err("--field-haze-plus-probe needs x,y,z,yaw".into());
+                };
+                if parts.iter().any(|value| !value.is_finite()) {
+                    return Err("--field-haze-plus-probe needs finite values".into());
+                }
+                args.field_haze_plus_probe = Some(
+                    Transform::from_xyz(*x, *y, *z)
+                        .with_rotation(Quat::from_rotation_y(yaw.to_radians())),
                 );
             }
             "--projection" => args.projection = parse_projection(&value()?)?,
@@ -632,6 +649,9 @@ fn main() -> AppExit {
     }
     if let Some(path) = args.locational_light_audit.clone() {
         locational_light_audit::install(&mut app, path);
+    }
+    if let Some(transform) = args.field_haze_plus_probe {
+        effects::install_field_haze_plus_probe(&mut app, transform);
     }
     if let Some(path) = args.screenshot.clone() {
         app.add_plugins(capture::CapturePlugin {

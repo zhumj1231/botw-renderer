@@ -166,6 +166,18 @@ impl EffectSet {
     }
 }
 
+/// A controlled spawn transform for the baked localized field-haze emitter.
+/// Native gameplay activation is independent of this screenshot diagnostic.
+pub(crate) fn install_field_haze_plus_probe(app: &mut App, transform: Transform) {
+    app.add_systems(Startup, move |mut commands: Commands| {
+        commands.spawn((
+            EffectSet::new(asset_format::effects::RESIDENT, "FieldHaze_Plus"),
+            transform,
+        ));
+        info!("FieldHaze_Plus probe at {}", transform.translation);
+    });
+}
+
 /// The entity an effect belongs to: it goes when its owner does.
 #[derive(Component)]
 pub struct EffectOwner(pub Entity);
