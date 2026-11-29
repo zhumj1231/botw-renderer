@@ -23,7 +23,7 @@ use super::draw::{
 };
 use super::gpu::{EmitterDynamic, ParticleAttr};
 use super::random::SeadRandom;
-use super::sim::{EmitterSetSim, SetParams, StreamOutEnv};
+use super::sim::{EmitterSetSim, EmitterView, SetParams, StreamOutEnv};
 use super::{EffectData, EffectLibrary, EffectSet};
 use crate::camera::MainView;
 use crate::deferred_light::CubeMean;
@@ -97,6 +97,7 @@ pub struct SetRun {
     mask_frame_remainder: f32,
     tracks_wind_uv: bool,
     wind_uv: Vec2,
+    warm_report: Option<PathBuf>,
 }
 
 /// One emitter's draw entity.
@@ -237,6 +238,12 @@ pub fn run_sets(
                 let warmup = field_haze_probe.and_then(|probe| probe.warm_time).unwrap_or(warmup);
                 let mut remaining = warmup;
                 let mut warm_env = env.clone();
+                if let Some(probe) = field_haze_probe {
+                    warm_env.disable_depth_collision = probe.warm_collision == super::WarmCollision::Disabled;
+                    if probe.warm_collision == super::WarmCollision::ViewRay {
+                        warm_env.collision_view = Some((eye, camera_rotation * -Vec3::Z));
+                    }
+                }
                 if let Some([open, sheltered, x, z]) =
                     field_haze_probe.and_then(|probe| probe.warm_wind)
                 {
@@ -261,6 +268,11 @@ pub fn run_sets(
                 mask_frame_remainder: 0.0,
                 tracks_wind_uv,
                 wind_uv: field_haze_probe.and_then(|probe| probe.warm_uv_wind).unwrap_or_default(),
+                warm_report: if field_haze_probe.is_some() && warmup.is_some() {
+                    std::env::var_os("BOTW_FIELD_HAZE_WARM_REPORT").map(PathBuf::from)
+                } else {
+                    None
+                },
             });
             continue;
         };
@@ -309,6 +321,13 @@ pub fn run_sets(
                     && settings.draws(v.emitter.params.custom_shader)
             })
             .collect();
+        if let [view] = views.as_slice()
+            && let Some(path) = run.warm_report.take()
+        {
+            if let Err(error) = std::fs::write(&path, warm_particle_report(view).to_string()) {
+                warn!("Writing warm field haze report {path:?} failed: {error}");
+            }
+        }
         emitter_count += views.len();
         let Some(file) = library.get(&set.file) else {
             continue;
@@ -573,6 +592,36 @@ fn extra_for(p: &fx::EmitterParams, dynamic: &EmitterDynamic, eye: Vec3, camera:
     extra
 }
 
+/// The post-warmup CPU data uploaded to the particle draw. Match the
+/// schema of the GPU replay report so either can drive the same comparison.
+fn warm_particle_report(view: &EmitterView<'_>) -> serde_json::Value {
+    let frame = view.dynamic.frame.x;
+    let mut live = Vec::new();
+    for particle in view.particles {
+        let age = frame - particle.local_vec.w;
+        if age < 0.0 || age >= particle.local_pos.w as i32 as f32 {
+            continue;
+        }
+        let birth_matrix: Vec<_> = particle.emt_mat.iter().flat_map(|row| row.to_array()).collect();
+        live.push(serde_json::json!({
+            "age": age,
+            "position": particle.local_pos.truncate().to_array(),
+            "velocity": particle.local_vec.truncate().to_array(),
+            "scale": particle.scale.to_array(),
+            "random": particle.random.to_array(),
+            "birth_matrix": birth_matrix,
+        }));
+    }
+    serde_json::json!({
+        "particle_ages": {
+            "frame": frame,
+            "uploaded_count": view.particles.len(),
+            "accepted_by_age": live.len(),
+            "live_particles": live,
+        }
+    })
+}
+
 /// Pixel programs ported on their own (BotW's custom shaders compile a
 /// different program per use; the standard combiner path covers the rest):
 /// 0 the standard path, 1 the cloud program (`ps_991ea4f8496e`:
@@ -642,5 +691,7 @@ fn stream_out_env(
         // traced writer: 0.
         drift: [0.0, 0.0],
         ground: Some(Arc::new(move |x, z| heights.height_at(x, z))),
+        disable_depth_collision: false,
+        collision_view: None,
     }
 }

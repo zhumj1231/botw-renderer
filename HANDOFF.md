@@ -66,9 +66,16 @@ particles differ by 4.90 m in current XZ without wind. The measured
 endpoint wind reduces that to 3.17 m, and a fitted equivalent
 historical wind gives 0.33 m and restores the main hotspot.
 ReducedBuffer replay isolates the remaining excess as summed
-fragment alpha (0.03936 versus 0.01538 mean in the crop). The
-localized cube-light formula is connected. Trace the UV0 wind
-phase, UV1 random rotation, and screen-depth collision next.
+fragment alpha. The localized cube-light formula and native UV
+operations are connected. Both hillside frames now match all 40
+haze RNG and age records in the CPU report. The rain collision
+A/B reduces mean Y error from 0.644 to 0.117 m when the per-step
+collision is disabled, with the crop RGB MAE falling from 16.17
+to 10.78. View-ray terrain gating improves Y but has little image
+impact. The native gate uses the full scene depth at stream-out
+E12526 VS6. For the full baseline, also trace clear foreground
+contact AO and rain's sparse near-streak coverage in the bottom
+240 rows.
 
 The hillside [clear/rain checkpoint](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
 isolates ad hoc fog B as the clear far-distance transmission

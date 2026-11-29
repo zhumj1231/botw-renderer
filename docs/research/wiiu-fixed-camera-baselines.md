@@ -510,6 +510,16 @@ The earlier shader replays hold the other atmosphere inputs
 fixed. This full render propagates the moisture through all
 of its consumers.
 
+The original 78333 presented PNG compared with the two viewer
+PNG controls gives whole-image RGB MAE 12.53 at default moisture
+and 15.17 at the native B-strength-derived moisture. These
+raw metrics include HUD and actor differences. In the foreground
+box `[640,1184) × [544,672)` the same switch changes MAE from
+21.54 to 21.29. The saved common class-4 and depth cohort reports
+10,171 native AO-active samples versus 5,861 viewer samples in a
+union of 13,616. This keeps foreground contact coverage open even
+after the far-fog buffer improves.
+
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse
 range 0.00333333 m⁻¹. The viewer clear control binds RGB

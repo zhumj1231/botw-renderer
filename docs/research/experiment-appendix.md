@@ -614,8 +614,8 @@ births are separated by 14 LCG advances. This predicts a viewer
 seed of `0x8c8e4823` at a 199-tick unit-step warmup. The clear
 viewer control spawned and warmed 40 particles, and saved a
 screenshot and Vulkan capture. Replay did not return its
-particle buffer report, so the clear viewer RNG match is still
-unverified. The isolated native mean crop alpha is 0.00375. The original
+particle buffer report. The later CPU verification is recorded below.
+The isolated native mean crop alpha is 0.00375. The original
 clear-vs-rain haze difference can now be validated with the same
 tool by setting `BOTW_FIELD_HAZE_NATIVE_EVENT=15763` for 78333.
 
@@ -623,6 +623,65 @@ The frozen rain controls verify both zero and explicitly imported
 cus2 states. A separate live capture was saved with no phase
 override, but its replay did not yield a buffer report. Live cus2
 accumulation is implemented and still needs runtime readback.
+
+### Particle collision in camera depth
+
+Native stream-out draw E12526 binds the 1280×720 D32 scene at VS6.
+Its gate is `0 < particle_view_depth − surface_view_depth < 1 m`.
+In this projection both depths come from
+`25000 / (25000 − 24999 · d)`, where `d` is the corresponding
+hardware depth. The shader gathers nearby depth after the gate
+to estimate the normal. FieldHaze_Plus uses FCSF flags `0x2f`,
+which select the Y-only response. At a hit the simulation adds
+`0.01·normal.y` to Y position and `0.0005·normal.y` to Y velocity.
+The view-axis gap controls eligibility.
+
+The existing viewer approximates the gate with the vertical
+difference between terrain and particle. With the seeded rain
+UV and wind control above, set `BOTW_FIELD_HAZE_WARM_COLLISION=off`
+to disable the per-step response or `view-ray` to check a
+one-metre camera-depth segment in the viewer terrain and sample
+its normal at the hit. The terrain ray shares the same birth
+projection. It does not include earlier screen occluders, props,
+or the native depth gather. Both switches are scoped to frozen
+haze warmup.
+
+`BOTW_FIELD_HAZE_WARM_REPORT=<path.json>` writes the live particle
+records directly after CPU warmup using the comparison tool's
+schema. Use it with `compare_field_haze_particles.py` against a
+native report. This checks positions and seeds when RenderDoc
+cannot replay that viewer capture. Screenshots from the same run
+still need comparison for the final image.
+
+The report is written after the frozen draw updates the emitter
+clock. Reading immediately after warmup gives frame 197 rather
+than the frame 198 published by the draw. The earlier and later
+reports have identical positions. The adjusted CPU report matches
+all fields of the 40 saved GPU particle records exactly.
+
+The three 85916 runs share the same 40 RNG states, birth conditions,
+historical-equivalent wind, UV phase and 0.327 m mean XZ error.
+Final RGB MAE uses the original presented PNG. The depth-matched
+crop retains the 5,832 half pixels with at most 5 cm depth error
+and scores their four corresponding full-resolution pixels.
+
+| Per-step collision | Mean Y error | Whole RGB MAE | Crop RGB MAE | Depth-matched crop RGB MAE |
+|---|---:|---:|---:|---:|
+| Vertical heightfield | 0.644 m | 9.568 | 16.165 | 12.499 |
+| Off | 0.117 m | 8.860 | 10.782 | 9.503 |
+| Terrain view-ray segment | 0.339 m | 9.567 | 16.162 | 12.498 |
+
+Disabling collision is a causal control for the visual error.
+The terrain view ray lowers the position error without materially
+improving this image. The paired reference still calls for
+screen-depth semantics, including camera visibility and the
+closest opaque surface. [Collision A/B](../../captures/research-figures/hillside-haze-collision-controls.png)
+
+The 78333 clear CPU report verifies that `0x8c8e4823` and a
+199-tick unit-step warmup match all 40 original age and RNG records.
+Without a clear-weather wind or collision calibration its mean
+position errors are still 1.376 m in XZ and 1.321 m in Y.
+This checks the cross-weather particle cohort.
 
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·

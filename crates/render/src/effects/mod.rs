@@ -178,6 +178,14 @@ pub(crate) struct FieldHazePlusProbe {
     lcg_seed: Option<u32>,
     warm_wind: Option<[f32; 4]>,
     warm_uv_wind: Option<Vec2>,
+    warm_collision: WarmCollision,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WarmCollision {
+    Heightfield,
+    Disabled,
+    ViewRay,
 }
 
 impl FieldHazePlusProbe {
@@ -198,6 +206,7 @@ impl FieldHazePlusProbe {
                 }),
             warm_wind: if warm { Self::warm_wind_override() } else { None },
             warm_uv_wind: if warm { Self::warm_uv_wind_override() } else { None },
+            warm_collision: if warm { Self::warm_collision_mode() } else { WarmCollision::Heightfield },
         }
     }
 
@@ -228,6 +237,18 @@ impl FieldHazePlusProbe {
         }
         warn!("BOTW_FIELD_HAZE_UV_WIND needs the two finite cus2 accumulators");
         None
+    }
+
+    fn warm_collision_mode() -> WarmCollision {
+        match std::env::var("BOTW_FIELD_HAZE_WARM_COLLISION").as_deref() {
+            Ok("off") => WarmCollision::Disabled,
+            Ok("view-ray") => WarmCollision::ViewRay,
+            Ok(value) => {
+                warn!("Unknown BOTW_FIELD_HAZE_WARM_COLLISION {value:?}, using heightfield");
+                WarmCollision::Heightfield
+            }
+            Err(_) => WarmCollision::Heightfield,
+        }
     }
 }
 

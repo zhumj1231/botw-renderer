@@ -70,6 +70,35 @@ pub struct StreamOutEnv {
     // SI-EFX-31: the program collides with the scene's depth buffer
     // (`sysCustomShaderTextureSampler0`); the CPU has the terrain only.
     pub ground: Option<Arc<dyn Fn(f32, f32) -> Option<f32> + Send + Sync>>,
+    /// Isolate per-step collision without disabling particle birth projection.
+    pub disable_depth_collision: bool,
+    /// Camera eye and normalized forward for the terrain view-depth control.
+    pub collision_view: Option<(Vec3, Vec3)>,
+}
+
+fn depth_collision(env: &StreamOutEnv, at: Vec3) -> Option<(f32, Vec3)> {
+    let ground = env.ground.as_ref()?;
+    if let Some((eye, forward)) = env.collision_view {
+        let to_particle = at - eye;
+        let direction = to_particle.try_normalize()?;
+        let alignment = direction.dot(forward);
+        if alignment <= 0.0 {
+            return None;
+        }
+        let length = to_particle.dot(forward).min(1.0) / alignment;
+        let start = at - direction * length;
+        let hit = crate::local_light_occlusion::trace_heightfield(start, direction, length, |xz| {
+            ground(xz.x, xz.y)
+        })?;
+        // If the segment starts under terrain, the surface is already
+        // more than one view-space metre in front of the particle.
+        if hit > 0.0 && hit < length {
+            return Some(((length - hit) * alignment, start + direction * hit));
+        }
+        return None;
+    }
+    let depth = ground(at.x, at.z)? - at.y;
+    (depth > 0.0 && depth < 1.0).then_some((depth, at))
 }
 
 /// The frame: `sysEmitterDynamicUniformBlock` 0x020, 0x02C, 0x040, 0x080.
@@ -494,20 +523,20 @@ pub(super) fn run(
     }
     // FCSF 0x4: collision with what is drawn, pushed out along its normal.
     if custom & 0x4 != 0
+        && !env.disable_depth_collision
         && let (Some(ground), Some(at)) = (&env.ground, world_point(out.truncate()))
-        && let Some(h) = ground(at.x, at.z)
+        && let Some((depth, hit)) = depth_collision(env, at)
     {
-        // SI-EFX-31: the depth along the view ray and the normal of the
-        // depth buffer are the terrain's height difference and normal.
-        let depth = h - at.y;
-        if depth > 0.0 && 1.0 > depth {
+        // SI-EFX-31: only terrain is available here. Native FCSF uses
+        // the closest rasterized surface and its depth-derived normal.
+        if let Some(h) = ground(hit.x, hit.z) {
             let e = 0.5;
-            let hx = |x: f32| ground(x, at.z).unwrap_or(h);
-            let hz = |z: f32| ground(at.x, z).unwrap_or(h);
+            let hx = |x: f32| ground(x, hit.z).unwrap_or(h);
+            let hz = |z: f32| ground(hit.x, z).unwrap_or(h);
             let normal = Vec3::new(
-                hx(at.x - e) - hx(at.x + e),
+                hx(hit.x - e) - hx(hit.x + e),
                 2.0 * e,
-                hz(at.z - e) - hz(at.z + e),
+                hz(hit.z - e) - hz(hit.z + e),
             )
             .normalize();
             let local = if flags & FOLLOW_CURRENT != 0 {
@@ -554,6 +583,22 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_view_ray_collision_uses_view_depth() {
+        let mut env = StreamOutEnv {
+            ground: Some(Arc::new(|_, _| Some(0.0))),
+            ..StreamOutEnv::default()
+        };
+        let deep = Vec3::new(0.0, -0.6, -6.0);
+        assert_eq!(depth_collision(&env, deep), Some((0.6, deep)));
+
+        env.collision_view = Some((Vec3::Y * 2.0, -Vec3::Z));
+        assert!(depth_collision(&env, deep).is_none());
+        let (depth, hit) = depth_collision(&env, Vec3::new(0.0, -0.2, -6.0)).unwrap();
+        assert!((depth - 6.0 / 11.0).abs() < 1e-4);
+        assert!(hit.y.abs() < 1e-4);
+    }
 
     fn program() -> Program {
         Program {
