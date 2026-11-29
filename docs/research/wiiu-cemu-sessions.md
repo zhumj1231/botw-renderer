@@ -89,6 +89,28 @@ absence as evidence, and do not substitute a guessed shader. Tell the user
 which program is missing and ask them to trigger it by playing, naming the
 scene, time of day, weather and effect that should use it.
 
+## Windows Vulkan cache cross-check
+
+The Windows Wii U JP v208 session uses title ID `00050000101c9300`.
+Its `shaderCache/precompiled/00050000101c9300_spirv.bin` was read
+directly as a Cemu V3 FileCache. At the time of inspection it was
+60,719,934 bytes and held 2,457 SPIR-V modules, comprising 1,515 VS
+and 942 FS modules. The separate transferable shader bank was
+4,139,524 bytes. The stable Vulkan pipeline cache was 1,717,461 bytes.
+
+In zero-pack frame 85916 E13504, RenderDoc reports
+`shader_38bb1acf00f51080_000000000000384b` for the
+`FieldHaze_Plus` fragment shader. Cache key
+`38bb1acf00f51080:0000000000878b29` yielded a 19,224-byte module
+with the same SHA-256 as the actual draw:
+`feef994b4a450ef8af9e2759ed522f75891960008e1a7629a811e24848e1ff4f`.
+This validates offline lookup for one known shader. Cache keys encode
+the stage and shader hashes. Use the draw ID and byte digest to link
+records. Draw resources, render state and ordering still come from
+capture evidence.
+See the [Vulkan module cache implementation](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/HW/Latte/Renderer/Vulkan/RendererShaderVk.cpp#L268)
+and [FileCache payload reader](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cemu/FileCache/FileCache.cpp#L491).
+
 ## Recover cached shaders before repeating the route
 
 Cemu 2.6's cache readers call both translated and raw shader dump functions

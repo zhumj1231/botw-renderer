@@ -141,11 +141,24 @@ A second comparison addresses the rain low-haze layer. The viewer drew
 100 live particles at the measured anchor, versus 102 native instances.
 Whole-frame screenshots also differ elsewhere because each launches a
 separate simulation. Reading the attachment immediately before and
-after each draw isolated the effect. Native frame 85916 E13504 changed
-66,144 pixels in a 640×368 HDR allocation. The viewer draw E22732
-changed zero pixels in its 1280×720 HDR attachment. These are different
-target grids. The comparison establishes a missing contribution, and the
-counts are not an equal-area error metric.
+after native E13504 showed changes to 66,144 pixels in a 640×368 HDR
+allocation. The same direct readback around the viewer draw E22732 was
+inconclusive: even a solid shader replacement that visibly wrote in
+Pixel History gave identical immediate attachment reads. Pixel History
+confirms that viewer fragments passed depth testing and blended small
+amounts at sampled pixels. Native and viewer use different target grids.
+Use per-fragment alpha and blend readbacks to localize the difference
+before counting coverage on a common grid.
+
+The first alpha A/B targeted the cloud program. Forcing its color and
+soft-depth factors left all 12 passing fragments unchanged. The generic
+combiner was active. Forcing its `color0.a` to 1 raised peak alpha from
+0.03538 to 0.42482 across those same fragments. Forcing `color1.a` to
+1 reduced the peak to 0.01685, and forcing generic soft depth to 1
+left it unchanged. This isolates `color0.a` for further study. The
+forced value is a diagnostic. The [offline cache match](wiiu-cemu-sessions.md#windows-vulkan-cache-cross-check)
+now supplies a byte-verified native module for tracing the original
+alpha program.
 
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
