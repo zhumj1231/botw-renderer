@@ -470,6 +470,55 @@ and the age ramp spans 16 ticks. These inputs describe the current
 simulation step. The age-dependent position residual contains
 the preceding wind history as well.
 
+### Wind warmup and the remaining light contribution
+
+Keep the exact 40-particle age and RNG cohort. Supply the captured
+endpoint with `BOTW_FIELD_HAZE_WARM_WIND=1.51217198,1.66771424,0.98472655,0.17410791`.
+The control takes mapped open and sheltered speeds followed by world
+direction XZ. It applies during the selected haze emitter's warmup.
+An additional diagnostic uses the least-squares constant wind
+`1.51217198,2.537589,0.999932,0.011660`.
+
+| 85916 control | Mean XZ error | Mean Y error | Crop RGB influence | Coverage IoU | Hotspot peak | Whole-frame RGB MAE |
+|---|---:|---:|---:|---:|---:|---:|
+| Native effect influence | — | — | 6.493 | 1.000 | 56 | — |
+| Matched cohort, no warm wind | 4.898 m | 1.358 m | 5.044 | 0.508 | 9 | 9.575 |
+| Captured endpoint constant | 3.174 m | 1.115 m | 7.795 | 0.668 | 25 | 9.622 |
+| Equivalent historical constant | 0.327 m | 0.644 m | 15.602 | 0.780 | 59 | 9.402 |
+
+Crop influence is the mean absolute display RGB delta versus the
+same replay with haze discarded. Whole-frame MAE compares stock
+display RGB with the original presented screenshot, including
+HUD and actors. The three viewer frames all give approximately
+9.179 codes with haze discarded. More accurate motion recovers
+the hotspot but the effect is now too strong across the crop.
+[Wind warmup A/B](../../captures/research-figures/hillside-haze-wind-controls.png)
+
+For offline wind estimation, the local XZ offset is accumulated
+from the world increment `β = 0.125*s*min((s/8)^1.5,1)*direction`
+at each tick. Each increment is rotated into the birth basis and
+weighted by `(1−0.05*Random.x) / |SRT column Y|` and by the 16-tick
+age ramp. Holding the endpoint wind over the lifetime predicts a
+3.156 m error and predicts the youngest native particle's motion
+within about 22 µm. Fitting two or three constant segments to
+alternating particle ages and testing on the other ages gives
+0.070–0.074 m and 0.0116–0.0121 m planar error, respectively. On
+all samples the three fitted breakpoints measured backwards from
+capture are 0, 29 and 139 ticks. The world-X-relative direction
+angles are +6.62°, approximately zero and approximately zero,
+with equivalent sheltered speeds 1.845, 2.716 and 2.535. These
+parameters summarize one capture's history.
+
+`BOTW_FIELD_HAZE_HDR=1` saves the RGBA16F stock and dropout draws.
+In matching half-resolution crop `[150,500) × [210,300)`, average
+linear RGB contribution is (0.01421, 0.01632, 0.01035) in native
+E13504 and (0.03322, 0.03866, 0.02118) with equivalent viewer wind.
+The alpha attachment is unchanged in both replays. The brightness
+excess is therefore present before upsampling and tone mapping. At
+half-pixel (276,234), however, mean linear RGB contribution is 0.1685
+native and 0.1524 viewer. A global light scale would also dim a
+location whose magnitude is already close.
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·

@@ -230,7 +230,16 @@ pub fn run_sets(
                 let step = field_haze_probe.map_or(1, |probe| probe.warm_step);
                 let warmup = field_haze_probe.and_then(|probe| probe.warm_time).unwrap_or(warmup);
                 let mut remaining = warmup;
-                sim.set_stream_out_env(env.clone());
+                let mut warm_env = env.clone();
+                if let Some([open, sheltered, x, z]) =
+                    field_haze_probe.and_then(|probe| probe.warm_wind)
+                {
+                    warm_env.wind_speed = open;
+                    warm_env.sheltered_wind_speed = sheltered;
+                    warm_env.wind_direction = Vec3::new(x, 0.0, z);
+                    info!("{} warmup uses mapped wind {open}, {sheltered}, direction ({x}, {z})", set.set);
+                }
+                sim.set_stream_out_env(warm_env);
                 while remaining > 0 {
                     let advance = step.min(remaining);
                     sim.step(advance as f32, eye);

@@ -4,6 +4,8 @@ Set BOTW_NATIVE_FX_CAPTURE and BOTW_NATIVE_FX_REPORT. By default this uses
 the 85916 original Wii U capture. For the frozen viewer probe set
 BOTW_FIELD_HAZE_VIEWER=1 and provide BOTW_SPIRV_CROSS. All output stays local.
 Set BOTW_FIELD_HAZE_PARTICLES=1 to include the live per-particle inputs.
+Set BOTW_FIELD_HAZE_HDR=1 to save the draw's RGBA16F attachment for the A/B.
+Set BOTW_FIELD_HAZE_HISTORY=x,y;x,y to report per-fragment blend inputs.
 """
 
 import hashlib
@@ -187,6 +189,9 @@ def inspect(replay, report, is_viewer):
         "color_blend": [str(blend.colorBlend.source), str(blend.colorBlend.destination)],
         "alpha_blend": [str(blend.alphaBlend.source), str(blend.alphaBlend.destination)],
     }
+    include_hdr = os.environ.get("BOTW_FIELD_HAZE_HDR") == "1"
+    if include_hdr:
+        assert target_info.format.Name() == "R16G16B16A16_FLOAT"
     include_particles = os.environ.get("BOTW_FIELD_HAZE_PARTICLES") == "1"
     ages = None
     if is_viewer:
@@ -194,6 +199,27 @@ def inspect(replay, report, is_viewer):
     elif include_particles:
         ages = native_particles(replay, pipe, action)
     meshes = projected_meshes(replay, pipe, action)
+    histories = {}
+    if coords := os.environ.get("BOTW_FIELD_HAZE_HISTORY"):
+        sub = rd.Subresource(0, 0, 0)
+        for coord in coords.split(";"):
+            x, y = map(int, coord.split(","))
+            assert 0 <= x < target_info.width and 0 <= y < target_info.height
+            fragments = replay.PixelHistory(priority_target, x, y, sub, rd.CompType.Typeless)
+            histories[coord] = [
+                {"primitive": f.primitiveID, "passed": f.Passed(),
+                 "discarded": f.shaderDiscarded, "depth_failed": f.depthTestFailed,
+                 "shader_rgba": list(f.shaderOut.col.floatValue),
+                 "before_rgba": list(f.preMod.col.floatValue),
+                 "after_rgba": list(f.postMod.col.floatValue)}
+                for f in fragments if f.eventId == event
+            ]
+
+    def save_hdr(stem):
+        replay.SetFrameEvent(event, True)
+        raw = replay.GetTextureData(priority_target, rd.Subresource(0, 0, 0))
+        assert len(raw) == target_info.width * target_info.height * 8
+        report.with_name(stem + ".rgba16f").write_bytes(bytes(raw))
 
     def read(stem=None):
         replay.SetFrameEvent(final_event, True)
@@ -216,11 +242,15 @@ def inspect(replay, report, is_viewer):
         assert replacement != rd.ResourceId.Null(), errors
         replay.ReplaceResource(original, replacement)
         try:
+            if stem and include_hdr:
+                save_hdr(stem)
             return read(stem)
         finally:
             replay.RemoveReplacement(original)
             replay.FreeTargetResource(replacement)
 
+    if include_hdr:
+        save_hdr("field-haze-stock")
     stock = read("field-haze-stock")
     round_trip = None
     if is_viewer:
@@ -248,7 +278,7 @@ def inspect(replay, report, is_viewer):
             "round_trip_sha": round_trip, "dropout_sha": dropout,
             "dropout_changes_display": dropout != stock,
             "restored_sha": restored, "particle_ages": ages, "projected_meshes": meshes,
-            "particle_target": target_state}
+            "particle_target": target_state, "pixel_histories": histories}
 
 
 if __name__ == "__main__":

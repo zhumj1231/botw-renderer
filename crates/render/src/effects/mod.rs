@@ -176,6 +176,7 @@ pub(crate) struct FieldHazePlusProbe {
     ground_projection: bool,
     reduced: bool,
     lcg_seed: Option<u32>,
+    warm_wind: Option<[f32; 4]>,
 }
 
 impl FieldHazePlusProbe {
@@ -194,7 +195,25 @@ impl FieldHazePlusProbe {
                         .inspect_err(|_| warn!("BOTW_FIELD_HAZE_LCG_SEED needs a hexadecimal u32"))
                         .ok()
                 }),
+            warm_wind: if warm { Self::warm_wind_override() } else { None },
         }
+    }
+
+    fn warm_wind_override() -> Option<[f32; 4]> {
+        let value = std::env::var("BOTW_FIELD_HAZE_WARM_WIND").ok()?;
+        let values: Vec<f32> = value
+            .split(',')
+            .map(str::parse)
+            .collect::<Result<_, _>>()
+            .unwrap_or_default();
+        if let [open, sheltered, x, z] = values.as_slice()
+            && values.iter().all(|v| v.is_finite())
+            && *open >= 0.0 && *sheltered >= 0.0
+        {
+            return Some([*open, *sheltered, *x, *z]);
+        }
+        warn!("BOTW_FIELD_HAZE_WARM_WIND needs open,sheltered,x,z");
+        None
     }
 }
 

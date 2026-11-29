@@ -83,6 +83,7 @@ def compare(native, viewer):
         "scale_max_abs_error": max(abs(x - y) for n, v in pairs for x, y in zip(n["scale"], v["scale"])),
         "current_position_error_m": stats([math.dist(n["position"], v["position"]) for n, v in pairs]),
         "current_xz_error_m": stats([math.dist(xz(n["position"]), xz(v["position"])) for n, v in pairs]),
+        "current_y_error_m": stats([abs(n["position"][1] - v["position"][1]) for n, v in pairs]),
     }
 
 
