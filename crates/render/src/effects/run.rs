@@ -266,14 +266,35 @@ pub fn run_sets(
                 let turn_per_tick = warm_precipitation.as_deref()
                     .filter(|options| camera_precipitation && options.wind.is_some())
                     .map_or(0.0, |options| options.wind_turn_per_tick);
+                let haze_wind_history = if field_haze_probe.is_some() {
+                    super::read_haze_wind_history()
+                } else {
+                    Vec::new()
+                };
+                if !haze_wind_history.is_empty() {
+                    info!(
+                        "{} warmup uses {} mapped wind intervals",
+                        set.set,
+                        haze_wind_history.len()
+                    );
+                }
                 sim.set_stream_out_env(warm_env.clone());
                 while remaining > 0 {
                     let advance = step.min(remaining);
-                    if turn_per_tick != 0.0 {
-                        let ticks_before_capture = (remaining - advance) as f32;
+                    let ticks_before_capture = remaining - advance;
+                    if let Some((_, [open, sheltered, x, z])) = haze_wind_history
+                        .iter()
+                        .rfind(|(ticks, _)| *ticks <= ticks_before_capture)
+                    {
+                        let mut tick_env = warm_env.clone();
+                        tick_env.wind_speed = *open;
+                        tick_env.sheltered_wind_speed = *sheltered;
+                        tick_env.wind_direction = Vec3::new(*x, 0.0, *z);
+                        sim.set_stream_out_env(tick_env);
+                    } else if turn_per_tick != 0.0 {
                         let end = warm_env.wind_direction.xz();
                         let direction =
-                            Vec2::from_angle(-turn_per_tick * ticks_before_capture).rotate(end);
+                            Vec2::from_angle(-turn_per_tick * ticks_before_capture as f32).rotate(end);
                         let mut tick_env = warm_env.clone();
                         tick_env.wind_direction = Vec3::new(direction.x, 0.0, direction.y);
                         sim.set_stream_out_env(tick_env);

@@ -711,6 +711,67 @@ does not reproduce the original collision result. The shared
 scene-depth coverage differences should be addressed before
 enabling this gate in live simulation.
 
+#### Combined rain control and a tighter advection test
+
+At the 85916 pose, combine the measured `--air-moisture 50.63931`,
+the near-rain seed, endpoint wind and turn controls, and the
+198-tick `FieldHaze_Plus` ReducedBuffer control with the measured UV
+phase and `BOTW_FIELD_HAZE_WARM_COLLISION=off`. Use the player ELink
+asset bake and warmup recipe above. Full presented RGB MAE falls
+from 9.1627 on stock to 8.6689 UNORM8 codes in this combined run.
+Over the lateral foreground crop `[80,530) × [480,660)` the
+MAE falls from 7.2854 to 6.7561. The stock and combined screenshots
+are local outputs. RenderDoc replay of this combined capture did
+not produce an alpha report, so the image A/B alone does not
+attribute the gain to a particular effect.
+
+Keep those settings and replace the haze's constant warmup wind
+with three piecewise constant intervals. Set
+`BOTW_FIELD_HAZE_WARM_WIND_HISTORY` to the following single line,
+using a unit-tick warmup. Each entry is
+`ticks_before_capture:open,sheltered,x,z`:
+
+```text
+0:1.51217198,1.905541637,0.994192401,0.107617238;29:1.51217198,2.716800286,0.999999975,-0.000223369;139:1.51217198,2.529755113,0.999999978,0.000211249
+```
+
+The fit subtracts the constant-wind displacement from the
+independent collision-off positions, then fits the native minus
+viewer residual from the derived births. For each particle and
+interval, sum `min(age/16, 1)` over that interval's covered ticks,
+rotate the wind into the local birth basis and weight by
+`(1 - 0.05*Random.x) / length(birth_basis.y)`. Fit each interval's
+two horizontal increments by least squares. Fit on alternating
+ages and score the other half. The two holdouts give 10.34 and
+10.89 mm mean XZ error under this fixed interval schedule.
+
+The independent runtime confirms 40 exact RNG matches, and all
+ages stay aligned. Mean horizontal position error drops from
+0.32659 m to 0.01066 m. Mean Y error stays at 0.11707 m. Presented
+RGB MAE changes only from 8.6689 to 8.6900. Keep this fit as a
+motion isolation tool. It gives the renderer independent particle
+positions for studying residual texture alpha and scene-depth
+coverage. It is not an observation of the original WindMgr's full
+history. [Local step-wind control](../../captures/research-figures/hillside-rain-segmented-ab.png)
+
+The E13504 fragment module was retrieved offline from the Cemu
+cache using its byte-verified SHA-256. The draw bindings give
+`soft_range = 3 m` and the following coverage expression. Names
+`SemN` are vertex outputs. `a0` and `a1` are texture opacity
+samples at the separate UVs:
+
+```text
+sceneZ = 1 + 24999 * sample(halfNLD, Sem3.xy / Sem3.w)
+particleZ = 25000 / (25000 - 24999 * Sem3.z / Sem3.w)
+alpha = Sem4.x * saturate(Sem1.w * Sem0.w * a0 * a1)
+        * saturate((sceneZ - particleZ) / 3)
+```
+
+Compare those two alpha factors independently using common
+fragments. The surface depth here is the ReducedBuffer half
+NLD. The FCSF collision pass above reads a separate full
+camera-depth buffer.
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·

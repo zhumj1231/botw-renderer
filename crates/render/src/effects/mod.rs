@@ -286,6 +286,13 @@ fn read_lcg_seed(variable: &str) -> Option<u32> {
 
 fn read_warm_wind(variable: &str) -> Option<[f32; 4]> {
     let value = std::env::var(variable).ok()?;
+    parse_warm_wind(&value).or_else(|| {
+        warn!("{variable} needs open,sheltered,x,z");
+        None
+    })
+}
+
+fn parse_warm_wind(value: &str) -> Option<[f32; 4]> {
     let values: Vec<f32> = value
         .split(',')
         .map(str::parse)
@@ -298,8 +305,30 @@ fn read_warm_wind(variable: &str) -> Option<[f32; 4]> {
     {
         return Some([*open, *sheltered, *x, *z]);
     }
-    warn!("{variable} needs open,sheltered,x,z");
     None
+}
+
+/// Frozen haze control. Times count backwards from the captured frame.
+fn read_haze_wind_history() -> Vec<(i32, [f32; 4])> {
+    const VARIABLE: &str = "BOTW_FIELD_HAZE_WARM_WIND_HISTORY";
+    let Ok(value) = std::env::var(VARIABLE) else {
+        return Vec::new();
+    };
+    let segments: Option<Vec<_>> = value
+        .split(';')
+        .map(|segment| {
+            let (ticks, wind) = segment.split_once(':')?;
+            Some((ticks.parse::<i32>().ok()?, parse_warm_wind(wind)?))
+        })
+        .collect();
+    if let Some(segments) = segments
+        && segments.first().is_some_and(|(ticks, _)| *ticks == 0)
+        && segments.windows(2).all(|pair| pair[0].0 < pair[1].0)
+    {
+        return segments;
+    }
+    warn!("{VARIABLE} needs sorted ticks:open,sheltered,x,z entries starting at tick 0");
+    Vec::new()
 }
 
 pub(crate) fn install_field_haze_plus_probe(
