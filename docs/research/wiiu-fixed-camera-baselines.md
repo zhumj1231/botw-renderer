@@ -1074,6 +1074,17 @@ registered pair: 4188/12902, 78333/85916 and 133790/142924.
 This isolates those height inputs from the day/night and
 clear/rain differences at the tested camera poses.
 
+The full R16 atlas mip chain can also be checked without an
+offset fit. Export mips 0–3 with `BOTW_SUMMARY_ATLAS_MIPS=0,1,2,3`
+and run [`check_height_atlas_mips.py`](../../tools/research/check_height_atlas_mips.py)
+on the scene's atlas prefix. In frames 4188, 85916 and 142924,
+all eight layers match at every mip step. The reduced code is
+`(a + b + c + d + 2) // 4` for the four adjacent uint16 values
+accumulated in uint32. This is exact for 2,752,512 reduced texels
+per scene, 8,257,536 total. It identifies the mip reduction rule.
+The base-level atlas contents still depend on source-tile upload
+and residency.
+
 The bake supplies a 256² height tile in this region. A separate
 fitted bilinear phase gives 3.106 codes MAE on the same holdout,
 compared with 11.309 for the stock 255-interval coordinates.

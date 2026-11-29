@@ -10,6 +10,7 @@ BOTW_SUMMARY_EXPORT_HEIGHT=1 writes raw 160x160 little-endian B codes locally.
 BOTW_SUMMARY_EXPORT_RGBA16=1 writes the original RGBA16 texels locally.
 BOTW_SUMMARY_RASTER_BOUNDS=1 checks the submitted writer instances.
 BOTW_SUMMARY_EXPORT_ATLAS=1 writes resident height atlas mips 1 and 2 locally.
+BOTW_SUMMARY_ATLAS_MIPS overrides the exported mips as comma-separated integers.
 """
 
 import ctypes
@@ -319,10 +320,13 @@ def capture_inputs(scene):
                    and not str(update.usage).endswith("_Resource")]
         writers, atlases = inspect_writers(replay, updates, scene["name"])
         if os.environ.get("BOTW_SUMMARY_EXPORT_ATLAS") == "1":
+            mips = sorted(set(map(int, os.environ.get("BOTW_SUMMARY_ATLAS_MIPS", "1,2").split(","))))
+            if not mips or mips[0] < 0:
+                raise ValueError("height atlas mip indices must be non-negative")
             replay.SetFrameEvent(event, True)
             for index, atlas in enumerate(atlases):
                 assert atlas.format.Name() == "R16_UNORM"
-                for mip in (1, 2):
+                for mip in mips:
                     if mip >= atlas.mips:
                         continue
                     for layer in range(atlas.arraysize):
