@@ -424,33 +424,33 @@ def preshading_bindings(replay, pipe, frame, native):
 
 
 def preshading_adhoc_ab(replay, pipe, frame, event, read, stock):
-    """Patch two captured Look coefficients in the viewer Pre-Shading replay."""
-    amplitude, exponent = {
-        4188: (0.1620297, 0.7777424),
-        12902: (0.2815956, 1.351659),
-        133790: (0.800000011920929, 3.8400001525878906),
-    }[frame]
-    source = subprocess.check_output(
-        [os.environ.get("BOTW_SPIRV_CROSS", "spirv-cross"), "-", "--vulkan-semantics"],
-        input=bytes(pipe.GetShaderReflection(stage).rawBytes)).decode("utf-8")
+    """Patch captured coefficients in the viewer's pre-shading reads."""
+    source = preshading_glsl(pipe)
     original = pipe.GetShader(stage)
     targets = {key: pipe.GetOutputTargets()[index] for index, key in enumerate(("shadow", "fog"))}
     pattern = r"(\b(_\d+\._m4)\[(_\d+)\] = texelFetch\(_\d+, ivec2\(16 \+ \3, 0\), 0\);)"
     if height_ab:
         pattern = r"(\b(_\d+\._m3)\[(_\d+)\] = texelFetch\(_\d+, ivec2\(12 \+ \3, 0\), 0\);)"
-        assert frame == 133790, "Height-fog A/B uses the measured snow-night record"
-        height = (0.0832901597, 0.2181591392, 0.1880617142, 0.4051044285)
+        height = {
+            78333: (0.509078, 1.089541, 0.663298, 0.460440),
+            133790: (0.0832901597, 0.2181591392, 0.1880617142, 0.4051044285),
+        }[frame]
+        cases = (("round_trip", None, None), ("height_alpha_only", height[3], None),
+                 ("height_rgba", height[3], height), ("height_range_only", None, (20.0, 160.0)))
+    else:
+        amplitude, exponent = {
+            4188: (0.1620297, 0.7777424),
+            12902: (0.2815956, 1.351659),
+            133790: (0.800000011920929, 3.8400001525878906),
+        }[frame]
+        cases = (("round_trip", None, None), ("amplitude_only", amplitude, None),
+                 ("both", amplitude, exponent))
 
     def sample():
         replay.SetFrameEvent(event, True)
         return {key: read(binding) for key, binding in targets.items()}
 
     results = {}
-    cases = (("round_trip", None, None), ("amplitude_only", amplitude, None),
-             ("both", amplitude, exponent))
-    if height_ab:
-        cases = (("round_trip", None, None), ("height_alpha_only", height[3], None),
-                 ("height_rgba", height[3], height), ("height_range_only", None, (20.0, 160.0)))
     for label, amp, exp in cases:
         shader_source = source
         if amp is not None or label == "height_range_only":
@@ -835,6 +835,7 @@ def pixel(image,x,y):
 def compare(a,b):
     errors=[0.]*7
     adhoc_errors = {label: [0.0] * 2 for label in b.get("adhoc_ab", {})}
+    adhoc_far_errors = {label: [0.0] * 4 for label in adhoc_errors}
     wetness_cases = {label: [0, 0, 0] for label in b.get("wetness_ab", {})}
     height_totals = [0.0] * 8
     wet_native = wet_renderer = wet_error = wet_active_union = wet_error_active = 0
@@ -908,10 +909,15 @@ def compare(a,b):
                 for i, value in enumerate(values):
                     height_totals[i] += value
             for label, images in b.get("adhoc_ab", {}).items():
-                adhoc_errors[label][0] += abs(pixel(images["shadow"], x, y)[2] - as_[2])
+                trans_error = abs(pixel(images["shadow"], x, y)[2] - as_[2])
                 original_fog = pixel(a["fog"], x, y)[:3]
-                adhoc_errors[label][1] += sum(abs(v - u) for u, v in
-                                             zip(original_fog, pixel(images["fog"], x, y)[:3])) / 3
+                fog_error = [abs(v - u) for u, v in
+                             zip(original_fog, pixel(images["fog"], x, y)[:3])]
+                adhoc_errors[label][0] += trans_error
+                adhoc_errors[label][1] += sum(fog_error) / 3
+                if distance_band == "over_120m":
+                    for k, value in enumerate((trans_error, *fog_error)):
+                        adhoc_far_errors[label][k] += value
             for j, value in enumerate((1, tx, abs(tx), *fog_signed, *map(abs, fog_signed))):
                 atmosphere_ranges[distance_band][j] += value
             wet_native += as_[1] > 0
@@ -975,6 +981,13 @@ def compare(a,b):
     if adhoc_errors:
         report["adhoc_ab"] = {label: {"transmittance_mae_codes": tx / n, "fog_rgb_mae": fog / n}
                               for label, (tx, fog) in adhoc_errors.items()}
+        far_count = shadow_ranges["over_120m"][0]
+        if far_count:
+            report["adhoc_ab_over_120m"] = {
+                label: {"samples": far_count, "transmittance_mae_codes": tx / far_count,
+                        "fog_rgb_mae": [value / far_count for value in rgb]}
+                for label, (tx, *rgb) in adhoc_far_errors.items()
+            }
     if wetness_cases:
         report["wetness_ab"] = {
             label: {"active_native": wet_native, "active_renderer": active,

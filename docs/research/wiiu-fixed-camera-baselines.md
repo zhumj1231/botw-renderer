@@ -236,6 +236,7 @@ pixels. Substituting explicit LOD 1 for the implicit read
 differs by 46.66 UNORM8 codes MAE. Explicit LOD 5 and 6
 give 15.75 and 16.08 codes MAE. The pulse therefore cannot
 be replaced by a fixed read at one of those levels.
+[Vulkan sampling and LOD rules](https://docs.vulkan.org/spec/latest/chapters/textures.html)
 
 The smaller authored levels in `Model/SystemModel.Tex2.sbfres`
 begin at the FTEX image pointer. Reading the conventional separate
@@ -249,6 +250,18 @@ samples, wetness MAE decreases from 28.878 to 27.264 codes.
 The native cover fixture is active in both cases. The normal
 viewer uses the existing level-0 model while the receiver
 derivatives and cover-gate differences are being measured.
+
+A second isolation exports the cover height, receiver world Y,
+normal Y and the material flag. On 53,329 samples with the
+packed heights in range, substituting only the original flag
+reduces gate MAE from 0.18320 to 0.05809 in normalized units.
+The flags disagree on 19.23% of those samples. Substituting
+only normal Y gives 0.15768, only receiver Y gives 0.18754 and
+only cover height gives 0.19473. With depth within 2 cm
+(9,042 samples), normal and flag both matter: gate MAE 0.09547
+falls to 0.05196 with the normal or 0.05761 with the flag.
+Class 4 contains both native terrain (flag 1) and grass (flag 0).
+Locate the writers before changing terrain's constant flag.
 
 ### Camera precipitation in fixed screenshots
 
@@ -272,6 +285,19 @@ ticks. Both produce visible precipitation in the captured screenshot.
 The warmup keeps unrelated scene animation paused. Compare the
 visible footprint and draw ordering with the native triplets
 before using the sampled particle placements as a parity measure.
+
+### Hillside clear far-fog control
+
+Run `validate_day_night_stages.py` with
+`BOTW_STAGE_HEIGHT_FOG_AB=1` for 78333. The viewer replay
+independently replaces the height-fog alpha, RGBA, and 20–160 m
+range with measured native inputs. The GLSL round trip and stock
+restoration pass. All three variations leave the recorded errors
+identical in 788 matched pixels beyond 120 m. Transmission is
+20.09 UNORM8 codes MAE and Fog RGB is (0.05271, 0.04607, 0.01937)
+MAE in linear units. Trace the distance and ad hoc fog terms for
+this hillside view. The YFog parameter discrepancy is observable
+in uniforms but does not explain this distant cohort.
 
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse
@@ -1712,6 +1738,10 @@ comes from the model profile (13), and the viewer computes an
 uncapped range of 6.582806 m. Both runs produced Vulkan captures.
 The static authored case deliberately omits temporal intensity
 state. The ray cube, AABB, cap and sphere LUT remain fixture inputs.
+The two additive GPU replays pass their lobe comparisons and
+stock restoration. The matched case again affects 2,112 primary,
+8,226 secondary and 31,588 HDR pixels. The authored case affects
+2,564, 9,306 and 36,811 pixels respectively.
 
 Use `BOTW_LIGHTPREPASS_INVENTORY_FRAME=4188` or `12902` to
 discover the packed target by format and additive blend state

@@ -749,14 +749,25 @@ The scanned instanced draws in these frames use neither the
 
 Within each near/far triplet in frame 85917, the Vulkan pipeline,
 viewport, scissor, vertex-buffer bindings and fragment constants
-are unchanged. Only VS block 10 (`sysEmitterPluginUniformBlock`)
-and block 11 (`sysCustomShaderReservedUniformBlockParam`) differ.
+are unchanged. The full-bound-range digests differ only for
+VS blocks 10 (`sysEmitterPluginUniformBlock`) and 11
+(`sysCustomShaderReservedUniformBlockParam`).
 The three draws reuse the same bound particle data with different
 vertex parameters. Their different screen footprints therefore do
-not imply three separately allocated particle arrays. The changed
-parameter values and the emitter's CPU draw loop still need tracing.
-Use `BOTW_RAIN_DRAW_STATE=1` with the candidate event list to repeat
-the state check.
+not imply three separately allocated particle arrays. The EP04
+writer at `0x03b68820` issues three draws for `extra_draws=2`.
+Direct uniform readback shows that the only changes inside the
+first 0xC0 bytes of VS block 10 are the first three floats.
+For the near triplet E15012/14/16 they are
+`(0,0,0), (2.3,1,6), (4.6,2,12)` m. For the far triplet
+E15029/31/33 they are `(0,0,0), (18,15,23), (36,30,46)` m.
+The first 0x64 bytes of VS block 11 are identical within each
+triplet. The shader applies these offsets before the camera-centered
+wrap. The viewer already instances those three copies within each
+emitter draw. The next comparison is their visible coverage.
+Use `BOTW_RAIN_DRAW_STATE=1` and
+`BOTW_RAIN_UNIFORM_VALUES=1` with the six event IDs to repeat
+the uniform comparison.
 
 The sparse E14941 and
 E14954 shader matches `Leaf_ptcl`, `Flower`, and dragonfly

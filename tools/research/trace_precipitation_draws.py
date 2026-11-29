@@ -5,6 +5,7 @@ Run with qrenderdoc --python. Set BOTW_RAIN_CAPTURE, BOTW_RAIN_DRAWS
 Alternatively, set BOTW_RAIN_CANDIDATES to a comma-separated event list
 to trace shader identities and output bindings without color readback.
 BOTW_RAIN_DRAW_STATE=1 also captures bound-state and uniform digests.
+BOTW_RAIN_UNIFORM_VALUES=1 additionally records the EP04 and CSDP vertex words.
 """
 import hashlib
 import json
@@ -65,6 +66,11 @@ def inspect(replay, pairs):
 def identify(replay, events):
     names = {resource.resourceId: resource.name for resource in replay.GetResources()}
     detailed = os.environ.get("BOTW_RAIN_DRAW_STATE") == "1"
+    include_uniform_values = os.environ.get("BOTW_RAIN_UNIFORM_VALUES") == "1"
+    vertex_blocks = {
+        "uniformBlockVS10_var": ("sysEmitterPluginUniformBlock", 0xc0),
+        "uniformBlockVS11_var": ("sysCustomShaderReservedUniformBlockParam", 0x64),
+    }
     rows = []
     for event in events:
         replay.SetFrameEvent(event, detailed)
@@ -88,6 +94,8 @@ def identify(replay, events):
             row["viewport"] = [viewport.x, viewport.y, viewport.width, viewport.height]
             row["scissor"] = [scissor.x, scissor.y, scissor.width, scissor.height]
             row["uniforms"] = {}
+            if include_uniform_values:
+                row["vertex_uniform_words"] = {}
             for stage in (rd.ShaderStage.Vertex, rd.ShaderStage.Pixel):
                 reflection = pipe.GetShaderReflection(stage)
                 block_bytes = {}
@@ -99,7 +107,16 @@ def identify(replay, events):
                     data = replay.GetBufferData(descriptor.resource, descriptor.byteOffset,
                                                 descriptor.byteSize)
                     block_bytes[name] = hashlib.sha256(bytes(data)).hexdigest()
+                    if (include_uniform_values and stage == rd.ShaderStage.Vertex
+                            and name in vertex_blocks):
+                        block_name, size = vertex_blocks[name]
+                        assert len(data) >= size, (event, name, len(data), size)
+                        row["vertex_uniform_words"][block_name] = [
+                            f"{value:08x}" for value, in struct.iter_unpack("<I", data[:size])
+                        ]
                 row["uniforms"][str(stage)] = block_bytes
+            if include_uniform_values:
+                assert len(row["vertex_uniform_words"]) == len(vertex_blocks), event
         rows.append(row)
     return rows
 
