@@ -286,6 +286,95 @@ from 21.07 to 27.32 codes. A closer wet count alone therefore
 does not establish pixel-level parity. Preserve the opt-in
 switch while matching grass depth and placement.
 
+#### Sky-cover impact on the rain final image
+
+The baseline screenshot command uses
+`--terrain-deferred --freeze-animation --warm-precipitation`. During the
+first cover A/B at 85916, changing the texture and corner coincided
+with raw final-image RGB MAE changing from 14.27 to 9.16 display codes.
+A viewer-map fixture round trip differed from stock by 0.014 codes
+in that run. Later fixed-pose repetitions with the same executable and
+identical arguments independently reproduced both whole-frame brightness
+states (14.27 and 9.12 codes MAE). The initial image-level improvement
+therefore remains confounded. The controlled E10343 wetness replays
+above establish the contribution of the cover map to that buffer.
+
+For an image-level isolation, lock `--air-moisture 20` in all shots.
+This is a control value, not the measured native humidity. The viewer
+with the new full-resolution precipitation map renders identical RGB
+in two repetitions. Against that image, the re-encoded viewer quarter
+fixture differs by 0.0145 display codes MAE. Comparing the viewer and
+original quarter fixtures directly, within the same binary and locked
+atmosphere, changes mean RGB by 1.553 codes. The raw final-image error
+against the original increases from 22.90 to 23.82 codes in this
+control. It includes the original-only character and HUD. The wetness
+buffer improvement does not independently account for the prior
+whole-frame brightness change.
+
+With the clock fixed, the old air-moisture update snapped only on its
+first valid input and could keep startup climate values for the whole
+shot. The fixed-clock update now snaps to the currently resolved
+target without retaining history from early frames. The interactive
+chase still uses elapsed time. Without any moisture override or cover
+fixture, two new clear renders and three rainy renders match each other
+bit for bit within each condition at the registered camera pose. Raw RGB
+MAE against the original presented image is 12.61 codes on clear and
+9.14 on rain. HUD and actors are included in those numbers. The remaining
+differences in cloud pattern, vegetation and low haze are visible in the
+[side-by-side pair](../../captures/research-figures/hillside-fixed-pair-sky-cover.png).
+
+Use [`export_native_sky_cover.py`](../../tools/research/export_native_sky_cover.py)
+with the 85916 original capture and `BOTW_RAIN_COVER_EVENT=10343`.
+RenderDoc usage separates two textures. The 96×96 R16_UNORM
+`tex_3d1ac000_fmt0005` is read by the field fragment shader at E10343
+and is byte-identical to the quarter fixture. The unblurred 192×192
+R16_UNORM `tex_3d193900_fmt0005` is read by the rain vertex shaders at
+E13902/13904/13906 and E13925/13927/13929. The six additive HDR draws
+change 6,077 / 5,397 / 3,176 and 1,342 / 922 / 745 pixels respectively
+per draw. Comparing before and after each triplet gives 14,614 and
+2,990 changed HDR texels. The first batch reaches rows 0–715 and the
+second ends at row 381. Use `trace_precipitation_draws.py` with
+`BOTW_RAIN_DRAWS=13899:13902,13902:13904,13904:13906,13922:13925,13925:13927,13927:13929`
+for individual draws or `BOTW_RAIN_DRAWS=13899:13906,13922:13929` for
+the triplets.
+
+In the independent Vulkan baseline runner, hold the stock 85916 settings
+and toggle `-WarmPrecipitation`. It changes 12,088 display pixels by
+at least two RGB codes in any channel. The counts in 120-row bands
+are 2,296 / 3,400 / 4,224 / 1,933 / 235 / 0. Native values above are
+HDR attachment changes and cannot be compared numerically to this
+display threshold. The viewer's visible footprint is concentrated
+higher in the image. The next check should compare the two viewer
+draws at the same pre-display HDR checkpoint.
+
+| Wii U capture | 2×2 box and 5-tap binomial MAE (R16_UNORM codes) | 2×2 box and 9-tap Gaussian MAE (R16_UNORM codes) |
+| --- | ---: | ---: |
+| Hillside rain 85916 (fit) | 36.52 | 0.48 |
+| Snow snowfall 123839 (independent map) | 45.24 | 0.56 |
+
+Use [`compare_sky_cover_filter.py`](../../tools/research/compare_sky_cover_filter.py)
+with the two exported R16 files. The Gaussian uses sigma 1.75
+quarter-map texels and clamped edges in each pass. Trimming 10 texels from every side gives 0.46 and 0.53 codes
+MAE. Frames 85917 and 85918 have the same two texture hashes as 85916,
+so their results are repeat checks. The Wii U threshold path and the
+viewer use world XZ, but the view-dependent producer centre and
+terrain source can still differ. The native archive offers several
+shader variants. The weights above describe the measured approximation,
+and the originating Wii U shader invocation remains unobserved.
+
+The viewer now uploads the 192² unblurred map alongside the 96² receiver
+map in the existing look texture. Each packed entry holds two source
+rows as split high and fractional heights. This fits in unused
+columns of the same uploaded rows and leaves the volume mask layout
+intact. The full map retains 144 KiB of CPU height data. The nine-tap
+filter adds 73,728 weighted taps whenever the asynchronous map rebuilds.
+The uploaded row count and texture size stay the same. The
+precipitation Vertex Shader reads the full map for the
+custom-3 top-down gate; older quarter-only fixtures retain their
+quarter-map gate for comparison. The receiver uses the nine-tap
+approximation above. These changes do not resolve the producer centre
+or terrain LOD residual.
+
 ### Camera precipitation in fixed screenshots
 
 Keep the registered camera, clock and preset for 85916 and

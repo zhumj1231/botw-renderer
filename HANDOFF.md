@@ -39,7 +39,16 @@ separates the depth-of-sky quarter map, cover gate and noise pulse.
 The native PS0 mip chain comes from the Tex2 image pointer. Re-run
 `bake --only sky` before the opt-in `BOTW_RENDERER_WETNESS_MIPS=1`
 control. Use separate native and viewer replay processes for large
-captures and compare their stage snapshots offline.
+captures and compare their stage snapshots offline. Both sky-cover
+resolutions are live. Airborne precipitation uses the 192² unblurred
+producer and wetness uses the 96² receiver map. The new separable
+receiver filter is checked against separate original rain and snow maps.
+For fixed-time screenshots, air moisture tracks the resolved weather
+inputs as the world loads. The hillside clear and rain repeats are
+stable in the tested settings. See the
+[sky-cover and repeatability audit](docs/research/wiiu-fixed-camera-baselines.md#sky-cover-impact-on-the-rain-final-image)
+before comparing final images. The sky-cover centre, source terrain LOD
+and low rain haze remain open.
 
 The hillside [clear/rain checkpoint](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
 isolates ad hoc fog B as the clear far-distance transmission

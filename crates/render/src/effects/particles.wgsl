@@ -20,7 +20,7 @@
 #import botw::look::{read_look_at, apply_haze}
 #import botw::deferred_light::{field_ambient, cube_at, cube, cube_mean, analyzed_light_share}
 #endif
-#import botw::look::{read_look, sky_cover}
+#import botw::look::{read_look, precipitation_cover}
 
 struct Particle {
     local_pos: vec4<f32>,
@@ -429,7 +429,7 @@ fn vertex(in: Vertex) -> Varyings {
     // under a roof (`cus1[0x20C]·(1 − depth) > y`).
     if draw.shape.y == 3u && (dyn.count.w & 0x400u) != 0u {
         let look = read_look(look_texture);
-        if sky_cover(look_texture, look, center) > center.y {
+        if precipitation_cover(look_texture, look, center) > center.y {
             return dead();
         }
     }

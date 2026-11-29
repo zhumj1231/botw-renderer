@@ -132,6 +132,8 @@ pub const LOOK_SKY_ROW: usize = 1 + LOOK_NOISE;
 /// rows [`LOOK_COVER_ROW`]… under the sky table (`LOOK_COVER` in
 /// `look.wgsl`).
 pub const LOOK_COVER: usize = 96;
+/// Side of the unblurred top-down depth map read by precipitation.
+pub const LOOK_COVER_FULL: usize = LOOK_COVER * 2;
 /// First row of the map of the sky's cover (`LOOK_COVER_ROW` in
 /// `look.wgsl`).
 pub const LOOK_COVER_ROW: usize = LOOK_SKY_ROW + LOOK_SKY;
@@ -158,7 +160,10 @@ pub struct LookSkyLut(pub Option<std::sync::Arc<Vec<[f32; 4]>>>);
 /// south (`sky_occlusion.rs`, which also fills [`Look::sky_occlusion`]);
 /// `None` without one (the rows stay 0: open).
 #[derive(Resource, Clone, Debug, Default)]
-pub struct LookCover(pub Option<std::sync::Arc<Vec<f32>>>);
+pub struct LookCover {
+    pub quarter: Option<Arc<Vec<f32>>>,
+    pub full: Option<Arc<Vec<f32>>>,
+}
 
 impl Default for LookNoise {
     fn default() -> Self {
@@ -286,8 +291,9 @@ pub struct Look {
     pub haze: [Vec4; 4],
     /// Texels 8–11: where the map of the sky's cover lies (`sky_occlusion.rs`,
     /// see [`LookCover`]): 8 its north-west corner (x in xy, z in zw, each as
-    /// a whole part and the rest, for precision), 9.x its side (m), 9.w 1
-    /// when there is a map.
+    /// a whole part and the rest, for precision), 9.x its side (m), 9.y
+    /// its height range (m), 9.z 1 when full depth is present and 9.w 1
+    /// when the quarter map is present.
     pub sky_occlusion: [Vec4; 4],
     /// Texels 12–15: the height fog (`fog.rs`).
     pub spare: [Vec4; 4],
@@ -423,15 +429,29 @@ fn write_sky(bytes: &mut [u8], sky: &[[f32; 4]]) {
 
 /// The cover's heights, each as its whole metres in red and the rest in
 /// green (half floats hold whole numbers exactly up to 2048).
-fn write_cover(bytes: &mut [u8], cover: Option<&[f32]>) {
+fn write_cover(bytes: &mut [u8], cover: &LookCover) {
     for i in 0..LOOK_COVER * LOOK_COVER {
         let (x, y) = (i % LOOK_COVER, i / LOOK_COVER);
-        let h = cover.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
+        let h = cover.quarter.as_ref().map_or(0.0, |map| map[i]);
         put(
             bytes,
             (LOOK_COVER_ROW + y) * LOOK_WIDTH + x,
             [h.floor(), h - h.floor(), 0.0, 0.0],
         );
+    }
+    // Pack two full-map rows into one cover row beside the quarter map.
+    // Red/green hold the even row and blue/alpha hold the odd row.
+    for z in 0..LOOK_COVER {
+        for x in 0..LOOK_COVER_FULL {
+            let i = (2 * z) * LOOK_COVER_FULL + x;
+            let (even, odd) = cover.full.as_ref()
+                .map_or((0.0, 0.0), |map| (map[i], map[i + LOOK_COVER_FULL]));
+            put(
+                bytes,
+                (LOOK_COVER_ROW + z) * LOOK_WIDTH + LOOK_COVER + x,
+                [even.floor(), even.fract(), odd.floor(), odd.fract()],
+            );
+        }
     }
 }
 
@@ -476,7 +496,7 @@ pub fn upload_look(
         take(&bytes, LOOK_SKY_ROW, LOOK_SKY);
     }
     if cover.is_changed() {
-        write_cover(&mut bytes, cover.0.as_deref().map(Vec::as_slice));
+        write_cover(&mut bytes, &cover);
         take(&bytes, LOOK_COVER_ROW, LOOK_COVER);
     }
     rows.0 = changed;
@@ -635,7 +655,19 @@ mod tests {
         let mut bytes = texel_bytes(&Look::default().texels(), &LookNoise::default());
         let mut cover = vec![0.0; LOOK_COVER * LOOK_COVER];
         cover[LOOK_COVER + 2] = 987.654;
-        write_cover(&mut bytes, Some(&cover));
+        let mut full = vec![0.0; LOOK_COVER_FULL * LOOK_COVER_FULL];
+        full[2 * LOOK_COVER_FULL + 3] = 345.25;
+        full[3 * LOOK_COVER_FULL + 3] = 678.5;
+        write_cover(&mut bytes, &LookCover {
+            quarter: Some(Arc::new(cover)),
+            full: Some(Arc::new(full)),
+        });
+        let full_at = ((LOOK_COVER_ROW + 1) * LOOK_WIDTH + LOOK_COVER + 3) * 8;
+        let packed: Vec<u8> = [345.0, 0.25, 678.0, 0.5]
+            .into_iter()
+            .flat_map(|v| f16_bits(v).to_le_bytes())
+            .collect();
+        assert_eq!(&bytes[full_at..full_at + 8], packed);
         let at = ((LOOK_COVER_ROW + 1) * LOOK_WIDTH + 2) * 8;
         assert_eq!(&bytes[at..at + 2], &f16_bits(987.0).to_le_bytes());
         let rest = f16_bits(0.654);

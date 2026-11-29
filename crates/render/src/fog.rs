@@ -803,8 +803,8 @@ impl Moisture {
         (self.percent / 100.0).clamp(0.0, 1.0)
     }
 
-    fn advance(&mut self, target: f32, frames: f32, initialize_still_scene: bool) {
-        self.percent = if initialize_still_scene {
+    fn advance(&mut self, target: f32, frames: f32, snap: bool) {
+        self.percent = if snap {
             target
         } else {
             // Native TempMgr starts at zero and bounds its chase per 30 Hz frame.
@@ -914,7 +914,6 @@ fn update_moisture(
     }
     let hour = (time_of_day.hours.max(0.0) as u32) % 24;
     let key = (time_of_day.day, hour, climate.current);
-    let first = moisture.rolled.is_none();
     if moisture.rolled != Some(key) {
         let mut r = moisture_roll(key.0, key.1, key.2);
         if defines.fog_type != 1 && (5..10).contains(&hour) {
@@ -929,19 +928,21 @@ fn update_moisture(
             wind.world_speed_for(defines.wind_power)
         })
     });
+    // Climate, wind and weather can arrive after the first frozen update.
+    // A stationary scene has no weather history to retain, so follow its
+    // resolved target while the virtual clock is held.
+    let fixed_clock = time_of_day.speed == 0.0;
+    if fixed_clock {
+        moisture.wet_hours = 0.0;
+        moisture.weather_added = 0.0;
+    }
     let target = moisture.target(
         &environment,
         &weather,
         time_of_day.speed.max(0.0) * time.delta_secs(),
         wind_speed,
     );
-    // A fixed-time screenshot has no prior weather history. Initialize it
-    // to the selected hour's target so readback stays deterministic.
-    moisture.advance(
-        target,
-        time.delta_secs() * 30.0,
-        first && time_of_day.speed == 0.0,
-    );
+    moisture.advance(target, time.delta_secs() * 30.0, fixed_clock);
 }
 
 #[cfg(test)]

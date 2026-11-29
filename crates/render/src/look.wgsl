@@ -38,6 +38,7 @@ const LOOK_SKY_ROW: i32 = 65;
 // Side of the map of the sky's cover and its first row (`LOOK_COVER`,
 // `LOOK_COVER_ROW` in look.rs).
 const LOOK_COVER: i32 = 96;
+const LOOK_COVER_FULL: i32 = LOOK_COVER * 2;
 const LOOK_COVER_ROW: i32 = LOOK_SKY_ROW + LOOK_SKY;
 // First row of the volume mask (`LOOK_MASK_ROW` in look.rs), drawn there
 // every frame by volume_mask.rs.
@@ -228,9 +229,14 @@ fn noise_texel(t: texture_2d<f32>, at: vec2<i32>) -> f32 {
 
 // A texel of the sky's cover; 0 m beyond the map, like the game's border
 // colour.
-fn cover_texel(t: texture_2d<f32>, at: vec2<i32>) -> f32 {
-    if any(at < vec2<i32>(0)) || any(at >= vec2<i32>(LOOK_COVER)) {
+fn cover_texel(t: texture_2d<f32>, at: vec2<i32>, full: bool) -> f32 {
+    let side = select(LOOK_COVER, LOOK_COVER_FULL, full);
+    if any(at < vec2<i32>(0)) || any(at >= vec2<i32>(side)) {
         return 0.0;
+    }
+    if full {
+        let h = textureLoad(t, vec2<i32>(LOOK_COVER + at.x, LOOK_COVER_ROW + at.y / 2), 0);
+        return select(h.r + h.g, h.b + h.a, at.y % 2 != 0);
     }
     let h = textureLoad(t, vec2<i32>(at.x, LOOK_COVER_ROW + at.y), 0);
     return h.r + h.g;
@@ -242,18 +248,29 @@ fn cover_texel(t: texture_2d<f32>, at: vec2<i32>) -> f32 {
 // filtered between the texels. 0 beyond the map and without one (the
 // game's white border and white stand-in).
 fn sky_cover(t: texture_2d<f32>, look: Look, world_position: vec3<f32>) -> f32 {
+    return sample_sky_cover(t, look, world_position, false);
+}
+
+// The precipitation vertex shaders use the unblurred full-resolution map.
+// Quarter-only screenshot fixtures keep using their supplied map.
+fn precipitation_cover(t: texture_2d<f32>, look: Look, world_position: vec3<f32>) -> f32 {
+    return sample_sky_cover(t, look, world_position, look.sky_occlusion[1].z > 0.5);
+}
+
+fn sample_sky_cover(t: texture_2d<f32>, look: Look, world_position: vec3<f32>, full: bool) -> f32 {
     let at = look.sky_occlusion;
     if at[1].w < 0.5 || textureDimensions(t).y < u32(LOOK_COVER_ROW + LOOK_COVER) {
         return 0.0;
     }
     let corner = vec2<f32>(at[0].x + at[0].y, at[0].z + at[0].w);
-    let p = (world_position.xz - corner) * (f32(LOOK_COVER) / at[1].x) - 0.5;
+    let side = f32(select(LOOK_COVER, LOOK_COVER_FULL, full));
+    let p = (world_position.xz - corner) * (side / at[1].x) - 0.5;
     let i = vec2<i32>(floor(p));
     let f = p - floor(p);
-    let a = cover_texel(t, i);
-    let b = cover_texel(t, i + vec2(1, 0));
-    let c = cover_texel(t, i + vec2(0, 1));
-    let d = cover_texel(t, i + vec2(1, 1));
+    let a = cover_texel(t, i, full);
+    let b = cover_texel(t, i + vec2(1, 0), full);
+    let c = cover_texel(t, i + vec2(0, 1), full);
+    let d = cover_texel(t, i + vec2(1, 1), full);
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 

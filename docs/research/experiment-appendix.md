@@ -112,6 +112,15 @@ remain more informative than the overall count.
 [Live grass control](../../captures/research-figures/rain-live-grass.png) ·
 [`validate_native_wetness_inputs.py`](../../tools/research/validate_native_wetness_inputs.py)
 
+An early final-image A/B attributed the bright state to the original
+quarter texture. Independent repeated screenshots with the same
+executable and arguments produced both brightness states. The same
+observation with air moisture held fixed reduces the quarter-texture
+delta to 1.55 display codes MAE. Keep the initial images as evidence of
+the confound rather than as an improvement over stock.
+[Initial confounded A/B](../../captures/research-figures/rain-quarter-cover-final.png) ·
+[Controlled rain cover comparison](wiiu-fixed-camera-baselines.md#sky-cover-impact-on-the-rain-final-image)
+
 ## A6. Material texture encoding and local-light occlusion
 
 The terrain `MaterialCmb` BC1 resource carries normal slopes and gloss.

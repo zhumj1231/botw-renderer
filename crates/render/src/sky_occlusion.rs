@@ -19,22 +19,25 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 
 use crate::heights::HeightSampler;
-use crate::look::{LOOK_COVER, Look, LookCover, LookSystems};
+use crate::look::{LOOK_COVER, LOOK_COVER_FULL, Look, LookCover, LookSystems};
 
 /// Side of the map (m), the game's `+0x780`.
 pub const SIDE: f32 = 192.0;
 /// Texels of the full map a side (the game's `+0x778`): a metre each.
-const TEXELS: usize = 192;
+const TEXELS: usize = LOOK_COVER_FULL;
 /// How far the centre moves at a time (m): the game's `+0x784`, 4 texels.
 const STEP: f32 = 4.0;
 /// Heights the map holds, from 0 up (the game's `+0x788`, `e39.w`): its
 /// camera looks down from `1 + RANGE` with its far plane at 0.
 const RANGE: f32 = 1000.0;
-/// The blur of the halved map, once across and once down. The game blurs
-/// with agl's Gaussian filter, variant 5 (`+0x794`), whose weights were not
-/// read: a stand-in of five binomial taps.
-// SI-LGT-14: sky-occlusion blur kernel, LOD, centre and heights are ours.
-const BLUR: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
+/// Separable Gaussian approximation (sigma 1.75 quarter-map texels).
+/// Agrees within 0.57 R16_UNORM codes MAE with Wii U rainy and snowy
+/// maps when started from the corresponding native full-resolution map.
+// SI-LGT-14: Exact agl variant, map centre, and source terrain LOD remain open.
+const BLUR: [f32; 9] = [
+    0.016880154, 0.052931346, 0.11973994, 0.19541357, 0.23006997,
+    0.19541357, 0.11973994, 0.052931346, 0.016880154,
+];
 
 pub struct SkyOcclusionPlugin {
     pub sampler: HeightSampler,
@@ -127,11 +130,11 @@ pub struct SkyCover {
     centre: Option<Vec2>,
     /// The covering models changed since the map was started.
     dirty: bool,
-    building: Option<Task<(Vec2, Vec<f32>)>>,
+    building: Option<Task<(Vec2, LookCover)>>,
 }
 
 impl SkyCover {
-    /// The map in the look texture is the one for the camera's place and
+    /// The maps in the look texture are the ones for the camera's place and
     /// the models there.
     pub fn is_settled(&self) -> bool {
         self.centre.is_some() && !self.dirty && self.building.is_none()
@@ -148,13 +151,13 @@ fn centre_for(at: Vec2) -> Vec2 {
 /// The look texels for a map around `centre` (see [`Look::sky_occlusion`]):
 /// the corner split into a whole part (a multiple of 4 m, exact in half
 /// precision) and the rest.
-fn cover_texels(centre: Vec2) -> [Vec4; 4] {
+fn cover_texels(centre: Vec2, has_full: bool) -> [Vec4; 4] {
     let corner = centre - SIDE * 0.5;
     let whole = (corner / 4.0).floor() * 4.0;
     let rest = corner - whole;
     [
         Vec4::new(whole.x, rest.x, whole.y, rest.y),
-        Vec4::new(SIDE, RANGE, 0.0, 1.0),
+        Vec4::new(SIDE, RANGE, if has_full { 1.0 } else { 0.0 }, 1.0),
         Vec4::ZERO,
         Vec4::ZERO,
     ]
@@ -175,8 +178,8 @@ fn update_cover(
         if cover.centre.is_none() {
             cover.centre = Some(fixture.centre);
             cover.dirty = false;
-            map.0 = Some(fixture.heights.clone());
-            look.sky_occlusion = cover_texels(fixture.centre);
+            map.quarter = Some(fixture.heights.clone());
+            look.sky_occlusion = cover_texels(fixture.centre, false);
         }
         return;
     }
@@ -189,8 +192,8 @@ fn update_cover(
         };
         cover.building = None;
         cover.centre = Some(centre);
-        map.0 = Some(Arc::new(heights));
-        look.sky_occlusion = cover_texels(centre);
+        *map = heights;
+        look.sky_occlusion = cover_texels(centre, true);
     }
     let Ok(camera) = cameras.single() else { return };
     let centre = centre_for(camera.translation().xz());
@@ -231,7 +234,7 @@ fn build_cover(
     centre: Vec2,
     terrain: &dyn Fn(f32, f32) -> Option<f32>,
     shapes: &[(Mat4, Arc<SkyShape>)],
-) -> Vec<f32> {
+) -> LookCover {
     let corner = centre - SIDE * 0.5;
     let texel = SIDE / TEXELS as f32;
     let mut full = vec![0.0f32; TEXELS * TEXELS];
@@ -260,7 +263,10 @@ fn build_cover(
         let at = |dx: usize, dz: usize| full[(z + dz) * TEXELS + x + dx];
         *h = 0.25 * (at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1));
     }
-    blur(&blur(&halved, half, (1, 0)), half, (0, 1))
+    LookCover {
+        quarter: Some(Arc::new(blur(&blur(&halved, half, (1, 0)), half, (0, 1)))),
+        full: Some(Arc::new(full)),
+    }
 }
 
 /// Raises the texels whose centres the triangle `a b c` covers (seen from
@@ -307,15 +313,18 @@ fn blur(map: &[f32], side: usize, step: (usize, usize)) -> Vec<f32> {
     (0..side * side)
         .map(|i| {
             let (x, z) = ((i % side) as i32, (i / side) as i32);
-            BLUR.iter()
-                .enumerate()
-                .map(|(k, w)| {
-                    let d = k as i32 - reach;
-                    let sx = (x + d * step.0 as i32).clamp(0, side as i32 - 1);
-                    let sz = (z + d * step.1 as i32).clamp(0, side as i32 - 1);
-                    w * map[sz as usize * side + sx as usize]
-                })
-                .sum()
+            let centre = map[i];
+            // Accumulate differences to preserve constant depth exactly.
+            centre
+                + BLUR.iter()
+                    .enumerate()
+                    .map(|(k, w)| {
+                        let d = k as i32 - reach;
+                        let sx = (x + d * step.0 as i32).clamp(0, side as i32 - 1);
+                        let sz = (z + d * step.1 as i32).clamp(0, side as i32 - 1);
+                        w * (map[sz as usize * side + sx as usize] - centre)
+                    })
+                    .sum::<f32>()
         })
         .collect()
 }
@@ -339,15 +348,19 @@ mod tests {
 
     #[test]
     fn corner_splits_exactly_for_half_floats() {
-        let [corner, size, ..] = cover_texels(Vec2::new(-4502.0, 3002.0));
+        let [corner, size, ..] = cover_texels(Vec2::new(-4502.0, 3002.0), true);
         // Corner -4598, 2906: multiples of 4 and the rest.
         assert_eq!(corner, Vec4::new(-4600.0, 2.0, 2904.0, 2.0));
-        assert_eq!(size, Vec4::new(SIDE, RANGE, 0.0, 1.0));
+        assert_eq!(size, Vec4::new(SIDE, RANGE, 1.0, 1.0));
     }
 
     #[test]
     fn open_ground_is_the_terrain_itself() {
-        let map = build_cover(Vec2::ZERO, &flat(120.0), &[]);
+        let maps = build_cover(Vec2::ZERO, &flat(120.0), &[]);
+        let full = maps.full.unwrap();
+        assert_eq!(full.len(), TEXELS * TEXELS);
+        assert!(full.iter().all(|&height| height == 120.0));
+        let map = maps.quarter.unwrap();
         assert_eq!(map.len(), LOOK_COVER * LOOK_COVER);
         assert!(map.iter().all(|&h| (h - 120.0).abs() < 1e-3));
     }
@@ -356,10 +369,10 @@ mod tests {
     fn heights_stay_within_the_cameras_range() {
         let below = build_cover(Vec2::ZERO, &flat(-30.0), &[]);
         let above = build_cover(Vec2::ZERO, &flat(1500.0), &[]);
-        assert!(below.iter().all(|&h| h == 0.0));
-        assert!(above.iter().all(|&h| h == RANGE));
+        assert!(below.quarter.unwrap().iter().all(|&h| h == 0.0));
+        assert!(above.quarter.unwrap().iter().all(|&h| h == RANGE));
         let none = build_cover(Vec2::ZERO, &|_, _| None, &[]);
-        assert!(none.iter().all(|&h| h == 0.0));
+        assert!(none.quarter.unwrap().iter().all(|&h| h == 0.0));
     }
 
     #[test]
@@ -372,7 +385,10 @@ mod tests {
             Vec3::new(-10.0, 108.0, 10.0),
         ];
         let roof = Arc::new(SkyShape::new(v, vec![[0, 1, 2], [0, 2, 3]]));
-        let map = build_cover(Vec2::ZERO, &flat(100.0), &[(Mat4::IDENTITY, roof)]);
+        let maps = build_cover(Vec2::ZERO, &flat(100.0), &[(Mat4::IDENTITY, roof)]);
+        let full = maps.full.unwrap();
+        assert_eq!(full[(TEXELS / 2) * TEXELS + TEXELS / 2 + 12], 100.0);
+        let map = maps.quarter.unwrap();
         let at = |x: f32, z: f32| {
             let i = ((x + SIDE * 0.5) / 2.0) as usize;
             let j = ((z + SIDE * 0.5) / 2.0) as usize;
@@ -398,10 +414,14 @@ mod tests {
             Quat::IDENTITY,
             Vec3::new(50.0, 20.0, -30.0),
         );
-        let map = build_cover(Vec2::ZERO, &flat(0.0), &[(placed, slab)]);
-        let i = ((50.0 + SIDE * 0.5) / 2.0) as usize;
-        let j = ((-30.0 + SIDE * 0.5) / 2.0) as usize;
-        assert!((map[j * LOOK_COVER + i] - 20.0).abs() < 1e-3);
-        assert_eq!(map[0], 0.0);
+        let maps = build_cover(Vec2::ZERO, &flat(0.0), &[(placed, slab)]);
+        let i = (50.0 + SIDE * 0.5) as usize;
+        let j = (-30.0 + SIDE * 0.5) as usize;
+        let full = maps.full.unwrap();
+        assert_eq!(full[j * TEXELS + i], 20.0);
+        let quarter = maps.quarter.unwrap();
+        let filtered = quarter[(j / 2) * LOOK_COVER + i / 2];
+        assert!(filtered > 0.0 && filtered < 20.0);
+        assert_eq!(quarter[0], 0.0);
     }
 }
