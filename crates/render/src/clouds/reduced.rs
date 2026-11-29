@@ -28,7 +28,7 @@ use bevy::ecs::system::{StaticSystemParam, SystemParamItem};
 use bevy::image::ImageSampler;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::MeshVertexBufferLayoutRef;
-use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey, MeshViewBindGroup};
 use bevy::prelude::*;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
@@ -40,11 +40,11 @@ use bevy::render::render_resource::binding_types::{
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::texture::GpuImage;
-use bevy::render::view::{Msaa, ViewDepthTexture, ViewUniform, ViewUniformOffset, ViewUniforms};
+use bevy::render::view::{ExtractedView, Msaa, ViewDepthTexture, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::{ShaderDefVal, ShaderRef};
 
-use crate::postfx::{PostFx, haze_live};
+use crate::postfx::{PostFx, haze_field, haze_live};
 use crate::volume_mask::VolumeMaskTextures;
 use bevy::render::texture::TextureCache;
 
@@ -591,6 +591,8 @@ fn draw_reduced_clouds(
             &Msaa,
             Option<&VolumeMaskTextures>,
             Option<&PostFx>,
+            &ExtractedView,
+            Option<&MeshViewBindGroup>,
         ),
         With<ReducedClouds>,
     >,
@@ -603,11 +605,12 @@ fn draw_reduced_clouds(
     globals: Res<GlobalsBuffer>,
     live_haze: Option<Res<haze_live::LiveHaze>>,
     haze_inputs: haze_live::Inputs,
+    mut field_haze: haze_field::ReducedFieldHaze,
     queue: Res<RenderQueue>,
     mut texture_cache: ResMut<TextureCache>,
     mut ctx: RenderContext,
 ) {
-    let (depth, view_offset, msaa, volume, postfx) = view.into_inner();
+    let (depth, view_offset, msaa, volume, postfx, extracted, view_groups) = view.into_inner();
     let (Some(frame), Some(buffers)) = (frame, buffers) else {
         return;
     };
@@ -687,6 +690,20 @@ fn draw_reduced_clouds(
             volume.unmerged_near_mask(),
             &color.texture_view,
             postfx.haze_palette,
+        );
+    }
+    if let Some(view_groups) = view_groups {
+        field_haze.draw(
+            encoder,
+            &device,
+            &queue,
+            &pipeline_cache,
+            extracted,
+            view_groups,
+            &images,
+            &half.texture_view,
+            &color.texture_view,
+            &buffers.planes,
         );
     }
     encoder.pop_debug_group();

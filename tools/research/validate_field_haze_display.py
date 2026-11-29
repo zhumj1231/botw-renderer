@@ -127,6 +127,15 @@ def inspect(replay, report, is_viewer):
     pipe = replay.GetPipelineState()
     original = pipe.GetShader(PIXEL)
     reflection = pipe.GetShaderReflection(PIXEL)
+    priority_target = pipe.GetOutputTargets()[0].resource
+    target_info = next(t for t in replay.GetTextures() if t.resourceId == priority_target)
+    blend = pipe.GetColorBlends()[0]
+    target_state = {
+        "dimensions": [target_info.width, target_info.height],
+        "format": target_info.format.Name(),
+        "color_blend": [str(blend.colorBlend.source), str(blend.colorBlend.destination)],
+        "alpha_blend": [str(blend.alphaBlend.source), str(blend.alphaBlend.destination)],
+    }
     ages = live_ages(replay, pipe) if is_viewer else None
     meshes = projected_meshes(replay, pipe, action)
 
@@ -179,7 +188,8 @@ def inspect(replay, report, is_viewer):
     assert dropout != stock and restored == stock
     return {"event": event, "display_event": final_event, "stock_sha": stock,
             "round_trip_sha": round_trip, "dropout_sha": dropout,
-            "restored_sha": restored, "particle_ages": ages, "projected_meshes": meshes}
+            "restored_sha": restored, "particle_ages": ages, "projected_meshes": meshes,
+            "particle_target": target_state}
 
 
 if __name__ == "__main__":

@@ -310,9 +310,22 @@ into full-resolution R11G11B10 HDR. Its PS `b4a729584b6188ea` uses
 the full and reduced normalized depth buffers to adjust the bilinear
 sample position, then blends `C_reduced + A_reduced * C_scene`.
 This is the same [ReducedBuffer composite](wiiu-sky-resources.md)
-already identified for clouds. The ground haze viewer diagnostic still
-draws at full resolution, so coverage and reconstruction should be
-isolated before turning the effect on in the baseline.
+already identified for clouds.
+
+Set `BOTW_FIELD_HAZE_REDUCED=1` for the 197-tick probe to route its
+existing particle draw into that buffer. The Vulkan capture reports
+640×360 RGBA16F at viewer E18788, RGB `SrcAlpha + One` and alpha
+`Zero + One`. The depth test and soft range read the existing half
+NLD. The fragment shader still uses the main view's PBR textures,
+LightAnalyzer approximation and atmosphere. The ages and post-VS
+mesh intersection counts are unchanged. The reduced and forward
+outputs are byte-identical with the probe's fragments discarded.
+With haze enabled, the reduced route gives 0.209 display codes MAE
+and 6,105 pixels changing by at least two codes in the crop, versus
+0.229 and 6,132 for the forward route. The hotspot remains at one
+code in both, while the original reaches 56. The half-resolution
+route is verified as a structural match and does not account for
+the missing dense haze in this crop.
 
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·

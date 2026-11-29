@@ -90,6 +90,10 @@ struct DrawParams {
 @group(#{MATERIAL_BIND_GROUP}) @binding(9) var smp2: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(10) var look_texture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(11) var cube_means: texture_2d<f32>;
+#ifdef BOTW_FIELD_HAZE_REDUCED
+@group(#{MATERIAL_BIND_GROUP}) @binding(12) var field_haze_depth: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(13) var<uniform> field_haze_planes: vec4<f32>;
+#endif
 
 // --- The static block ---
 
@@ -716,7 +720,11 @@ fn effect_texel(dir: vec3<f32>) -> vec3<f32> {
 // Rain and localized haze use effect texels 8 and 9. Rain interpolates
 // by its param track and the localized mesh interpolates by screen height.
 fn custom_light(in: Varyings) -> vec3<f32> {
+#ifdef BOTW_FIELD_HAZE_REDUCED
+    let screen_v = in.clip.y / f32(textureDimensions(field_haze_depth).y);
+#else
     let screen_v = in.clip.y / view.viewport.w;
+#endif
     let height_mix = 1.0 - saturate((1.0 - screen_v) * 0.7 + 0.15);
     if draw.swizzles.w != 0u {
         let forward = -view.world_from_view[2].xyz;
@@ -866,12 +874,21 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
     // Soft particles: the scene's depth behind (§8).
     var soft = 1.0;
     let soft_range = sf(0x5f4u);
+#ifdef BOTW_FIELD_HAZE_REDUCED
+    let depth = textureLoad(field_haze_depth, vec2<i32>(in.clip.xy), 0).r;
+    let scene_z = mix(field_haze_planes.x, field_haze_planes.y, depth);
+    if in.factors.z > scene_z { discard; }
+    if soft_range > 0.0 {
+        soft = saturate((scene_z - in.factors.z) / soft_range);
+    }
+#else
 #ifdef DEPTH_PREPASS
     if soft_range > 0.0 {
         let depth = prepass_utils::prepass_depth(in.clip, 0u);
         let scene_z = view.clip_from_view[3][2] / max(depth, 1e-7);
         soft = saturate((scene_z - in.factors.z) / soft_range);
     }
+#endif
 #endif
     var alpha = in.factors.x * saturate(a) * soft;
     if draw.shape.z != 0u && alpha <= bitcast<f32>(draw.combiner[4].w) {

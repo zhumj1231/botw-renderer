@@ -44,6 +44,7 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use crate::daynight::{Environment, Sky};
 use crate::{clouds::reduced::ReducedFrame, volume_mask::VolumeMaskTextures};
 
+pub(crate) mod haze_field;
 pub(crate) mod haze_live;
 mod haze_raster;
 mod overlay;

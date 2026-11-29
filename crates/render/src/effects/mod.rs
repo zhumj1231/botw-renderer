@@ -27,6 +27,7 @@ use bevy::prelude::*;
 pub use elink::CameraEffectSettings;
 pub use library::{EffectData, EffectLibrary};
 pub use run::EffectRuntime;
+pub(crate) use draw::ParticleMaterial;
 pub(crate) use run::{HazeDraws, HazeStage};
 
 use crate::camera::MainView;
@@ -173,6 +174,7 @@ pub(crate) struct FieldHazePlusProbe {
     warm_step: i32,
     warm_time: Option<i32>,
     ground_projection: bool,
+    reduced: bool,
 }
 
 /// Camera ELink emits these sets from the current weather branch.
@@ -199,6 +201,7 @@ pub(crate) fn install_field_haze_plus_probe(
                 warm_step,
                 warm_time,
                 ground_projection,
+                reduced: std::env::var_os("BOTW_FIELD_HAZE_REDUCED").is_some_and(|value| value == "1"),
             },
         ));
         info!("FieldHaze_Plus probe at {}", transform.translation);

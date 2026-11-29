@@ -113,6 +113,7 @@ pub struct EmitterDraw {
 pub(crate) enum HazeStage {
     Mask,
     Effect,
+    FieldHaze,
 }
 
 #[derive(Resource, Clone, Default, bevy::render::extract_resource::ExtractResource)]
@@ -399,11 +400,15 @@ pub fn run_sets(
             uploads
                 .0
                 .push((dynamic, dynamic_bytes(&view.dynamic, counts, &extra).into()));
-            let haze_stage = live_haze.0.and_then(|_| match p.pixel_program.get(..12) {
-                Some("47897e0ca792") => Some(HazeStage::Mask),
-                Some("e76f4107e1bc") => Some(HazeStage::Effect),
-                _ => None,
-            });
+            let haze_stage = if field_haze_probe.is_some_and(|probe| probe.reduced) {
+                Some(HazeStage::FieldHaze)
+            } else {
+                live_haze.0.and_then(|_| match p.pixel_program.get(..12) {
+                    Some("47897e0ca792") => Some(HazeStage::Mask),
+                    Some("e76f4107e1bc") => Some(HazeStage::Effect),
+                    _ => None,
+                })
+            };
             if let Some(stage) = haze_stage {
                 if let Some(material) = materials.get(&material) {
                     haze_draws.0.push((stage, mesh, material.clone()));

@@ -52,10 +52,10 @@ and low rain haze remain open. The
 [FieldHaze_Plus display dropout](docs/research/experiment-appendix.md#a7-precipitation-warmup-and-low-haze)
 shows that matching the 40 native ages is insufficient. The native
 haze uses the depth-aware ReducedBuffer composite at E13578. The
-viewer probe still uses full-resolution particle drawing and lacks
-the original near-camera placement. Keep the controlled probe opt-in
-while tracing the effect manager's trigger and testing the reduced
-route.
+viewer reproduces the reduced route for the controlled probe with
+`BOTW_FIELD_HAZE_REDUCED=1`. The matched A/B shows that its missing
+near-camera coverage persists through that composite. Trace the
+particle birth positions and the effect manager's trigger next.
 
 The hillside [clear/rain checkpoint](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
 isolates ad hoc fog B as the clear far-distance transmission
