@@ -611,11 +611,18 @@ rain E13504. It has 40 live ages
 3–198 in five-tick steps and the same newest emitter anchor.
 The oldest live LCG state is `0x34cb9f02` and all 39 adjacent
 births are separated by 14 LCG advances. This predicts a viewer
-seed of `0x8c8e4823` at a 199-tick unit-step warmup. That clear
-viewer seed has not yet been rendered. The isolated mean crop
-alpha is 0.00375. The original
+seed of `0x8c8e4823` at a 199-tick unit-step warmup. The clear
+viewer control spawned and warmed 40 particles, and saved a
+screenshot and Vulkan capture. Replay did not return its
+particle buffer report, so the clear viewer RNG match is still
+unverified. The isolated native mean crop alpha is 0.00375. The original
 clear-vs-rain haze difference can now be validated with the same
 tool by setting `BOTW_FIELD_HAZE_NATIVE_EVENT=15763` for 78333.
+
+The frozen rain controls verify both zero and explicitly imported
+cus2 states. A separate live capture was saved with no phase
+override, but its replay did not yield a buffer report. Live cus2
+accumulation is implemented and still needs runtime readback.
 
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
