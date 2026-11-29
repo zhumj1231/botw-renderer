@@ -772,6 +772,60 @@ fragments. The surface depth here is the ReducedBuffer half
 NLD. The FCSF collision pass above reads a separate full
 camera-depth buffer.
 
+The native alpha-only replay preserves the original fragment
+discard and writes white RGB. The second variant removes the
+soft factor from the exported alpha after that same discard.
+Use [the alpha decomposition tool](../../tools/research/validate_haze_soft_alpha.py)
+with the disassembled, byte-verified `field-haze-ps302.glsl`.
+Subtracting the haze dropout from each variant measures the
+two accumulated alpha fields under the unchanged blend state.
+The color target is 640×368 RGBA16F, including eight padding
+rows beyond the 640×360 view. The depth input is 640×360.
+The unmodified GLSL round trip and restored output match
+byte for byte. The full-alpha image also matches the earlier
+E13504 export byte for byte.
+
+In the main crop, full summed alpha averages 0.015376.
+Removing the soft factor on the same fragments raises it
+to 0.020671. The fade therefore removes 25.62% of their alpha.
+Among 18,119 pixels above 0.005 summed alpha, 8,513 lose
+more than 5%. At half pixel (276,234) the value stays 0.18982.
+At (405,245) it rises from 0.00821 to 0.00845. Thus the
+recovered depth fade varies strongly across the effect. The
+weighted alpha estimates retain FP16 accumulation rounding.
+[Native alpha decomposition](../../captures/research-figures/hillside-native-haze-soft-alpha.png)
+
+The short replay of independent E18788 recovers the same two
+fields for the combined control with constant wind and collision
+off. Its unmodified GLSL round trip and restoration also match
+byte for byte. This experiment uses the same viewport crop as
+the original. On 7,645 shared pixels with both accumulated
+alphas above 0.005, MAE is 0.01509 with the depth fade and
+0.01667 with both fades removed. The removal yields 0.02067
+mean alpha for the original and 0.01640 for the viewer. The
+viewer fade removes 36.68% of the viewer's same-fragment
+alpha, compared with 25.62% for the original.
+[Native and independent alpha decomposition](../../captures/research-figures/hillside-haze-alpha-factor-ab.png)
+
+Repeat the decomposition with the three fitted wind intervals.
+It gives 0.008085 mean full alpha, 0.014108 before the depth
+fade and 42.69% removal. Full and depthless alpha MAE on the
+7,237 shared active pixels are 0.01893 and 0.01788. Better
+horizontal motion does not improve either field here. The
+remaining mismatch includes the depth-independent footprint
+and the depth factor. [Segmented-wind alpha decomposition](../../captures/research-figures/hillside-haze-alpha-factor-segmented.png)
+
+A separate offline control compares all four half-resolution
+decimation corners from the viewer's full D32 against the
+native NLD bound at E13504. On 31,500 crop samples, the
+current upper-left corner gives the most matches within 5 cm
+(7,070 versus 5,797–6,197 for the other corners). Viewer
+depth lies over 3 m behind native at 4,578 pixels, versus
+4,406–4,730 for all four corner and min/max controls.
+At half pixel (296,236), all controls leave a 9.44–9.56 m
+gap. Check the underlying depth writers before changing the
+half-resolution reduction.
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·
