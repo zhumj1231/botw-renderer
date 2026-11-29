@@ -61,8 +61,8 @@ impl LocalLightCapture {
     pub fn read(path: &Path) -> Result<Self, String> {
         let json = fs::read(path).map_err(|error| error.to_string())?;
         let capture: Capture = serde_json::from_slice(&json).map_err(|error| error.to_string())?;
-        if (capture.native_frame, capture.native_draw) != (4188, 12706) {
-            return Err("expected frame 4188 draw 12706 sphere-light fixture".into());
+        if !matches!((capture.native_frame, capture.native_draw), (4188, 12706) | (12902, 11040)) {
+            return Err("expected a registered Tarrey sphere-light fixture".into());
         }
         let point = |slot| required_vector(&capture.point_light, "point_light", slot);
         let context = |slot| required_vector(&capture.context, "context", slot);

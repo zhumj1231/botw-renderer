@@ -2,7 +2,8 @@
 
 Run with qrenderdoc --python. BOTW_VIEWER_LIGHT_CAPTURE is a local RDC,
 BOTW_VIEWER_LIGHT_EVENTS is before:additive:compose, and
-BOTW_VIEWER_LIGHT_REPORT is the JSON report path.
+BOTW_VIEWER_LIGHT_REPORT is the JSON report path. Omit the event override
+for automatic discovery of the recorded-input fixture passes.
 Set BOTW_VIEWER_LIGHT_MODE=primary or both for a recorded-input fixture.
 """
 
@@ -17,6 +18,30 @@ import sys
 import traceback
 
 import renderdoc as rd
+
+
+def locate_fixture_events(replay):
+    stack = list(reversed(replay.GetRootActions()))
+    preshade = additive = None
+    while stack:
+        action = stack.pop()
+        stack.extend(reversed(action.children))
+        if not action.flags & rd.ActionFlags.Drawcall or action.numIndices != 3:
+            continue
+        if not action.outputs or action.outputs[0] == rd.ResourceId.Null():
+            continue
+        replay.SetFrameEvent(action.eventId, False)
+        shader = replay.GetPipelineState().GetShaderReflection(rd.ShaderStage.Pixel)
+        if shader is None:
+            continue
+        if shader.entryPoint == "preshade" and additive is None:
+            # Pre-Shading runs for both terrain and object stencil classes.
+            preshade = action.eventId
+        elif shader.entryPoint == "local_light_fixture" and preshade is not None:
+            additive = action.eventId
+        elif shader.entryPoint == "compose" and additive is not None:
+            return preshade, additive, action.eventId
+    raise ValueError("Could not locate fixture Pre-Shading, LightPrePass and compose draws.")
 
 
 def inspect(replay, before_event, additive_event, compose_event, mode):
@@ -162,7 +187,9 @@ try:
     assert capture.OpenFile(os.environ["BOTW_VIEWER_LIGHT_CAPTURE"], "", None) == rd.ResultCode.Succeeded
     result, replay = capture.OpenCapture(rd.ReplayOptions(), None)
     assert result == rd.ResultCode.Succeeded, result
-    events = list(map(int, os.environ["BOTW_VIEWER_LIGHT_EVENTS"].split(":")))
+    explicit_events = os.environ.get("BOTW_VIEWER_LIGHT_EVENTS")
+    events = (list(map(int, explicit_events.split(":"))) if explicit_events
+              else locate_fixture_events(replay))
     mode = os.environ.get("BOTW_VIEWER_LIGHT_MODE", "constant")
     assert mode in ("constant", "primary", "both", "composed")
     results = inspect(replay, *events, mode=mode)

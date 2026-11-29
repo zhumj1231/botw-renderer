@@ -1,4 +1,4 @@
-"""Read frame 4188's two Diffuse layers across the selected additive draw."""
+"""Read both Diffuse layers across the selected Tarrey additive draw."""
 import json
 import math
 import os
@@ -233,7 +233,7 @@ def light_uniforms(replay, events, shader):
     return rows
 
 
-def export_fixture(replay, out, inputs, record):
+def export_fixture(replay, out, inputs, record, frame):
     """Save the measured inputs locally for the independent shader harness."""
     slots = {
         "textureUnitPS2": ("ray_check_cube_r8.bin", (3, 3, 6), "R8_UNORM", 1),
@@ -273,7 +273,7 @@ def export_fixture(replay, out, inputs, record):
     vectors = [struct.unpack("<4f", struct.pack("<4I", *row))
                for row in record["all_remapped_words"]]
     export = {
-        "native_frame": 4188, "native_draw": 12706,
+        "native_frame": frame, "native_draw": record["event"],
         "point_light": {str(native): vectors[remapped]
                         for native, remapped in ((0, 9), (1, 11), (2, 12), (3, 5), (5, 3), (6, 0))},
         "context": {str(native): vectors[remapped]
@@ -284,8 +284,16 @@ def export_fixture(replay, out, inputs, record):
     (out / "lightprepass-fixture.json").write_text(json.dumps(export, indent=2), encoding="utf-8")
 
 
-def report(replay, out):
-    replay.SetFrameEvent(12706, True)
+# Before, selected, sample coordinate and neighboring draws of the same family.
+DRAW_CASES = {
+    4188: (12704, 12706, (429, 223), range(12702, 12711, 2)),
+    12902: (11038, 11040, (430, 223), range(11036, 11045, 2)),
+}
+
+
+def report(replay, out, frame):
+    previous, event, probe, neighbors = DRAW_CASES[frame]
+    replay.SetFrameEvent(event, True)
     pipe = replay.GetPipelineState()
     color = pipe.GetOutputTargets()
     assert color[0].resource == color[1].resource
@@ -316,30 +324,34 @@ def report(replay, out):
     resource_names = {item.resourceId: item.name for item in replay.GetResources()}
     shader_name = resource_names.get(shader)
     vertex_shader_name = resource_names.get(pipe.GetShader(rd.ShaderStage.Vertex))
+    assert shader_name == "shader_ab0a485b9ae1bb1e_00000000000ff259", shader_name
     shader_bytes = bytes(ref.rawBytes)
     if shader_bytes:
-        (out / "lightprepass-e12706-local.spv").write_bytes(shader_bytes)
+        (out / f"lightprepass-e{event}-local.spv").write_bytes(shader_bytes)
 
-    before = snapshot(replay, 12704, tex.resourceId, layers)
-    after = snapshot(replay, 12706, tex.resourceId, layers)
-    offset = (223 * tex.width + 429) * 4
+    before = snapshot(replay, previous, tex.resourceId, layers)
+    after = snapshot(replay, event, tex.resourceId, layers)
+    offset = (probe[1] * tex.width + probe[0]) * 4
     stats = {str(i): {**compare(a, b, tex.width, 360),
-                      "probe_xy": [429, 223],
+                      "probe_xy": probe,
                       "probe_rgb_before_after": [rgb(struct.unpack_from("<I", data, offset)[0])
                                                  for data in (a, b)]}
              for i, (a, b) in enumerate(zip(before, after))}
-    output = {"frame": 4188, "events": [12704, 12706], "blend_rgb": blend_rgb,
+    output = {"frame": frame, "events": [previous, event], "blend_rgb": blend_rgb,
               "pixel_shader": str(shader), "pixel_shader_name": shader_name,
               "vertex_shader_name": vertex_shader_name,
               "pixel_shader_inputs": bindings, "layers": stats}
     output["small_samplers"] = small_samplers
-    output["same_shader_uniforms"] = light_uniforms(replay, range(12702, 12711, 2), shader)
-    record = next(row for row in output["same_shader_uniforms"] if row["event"] == 12706)
+    output["same_shader_uniforms"] = light_uniforms(replay, neighbors, shader)
+    record = next(row for row in output["same_shader_uniforms"] if row["event"] == event)
     fixture_directory = os.environ.get("BOTW_LIGHTPREPASS_FIXTURE_OUT")
     if fixture_directory:
         # The replay must be at the only draw whose resources we intend to export.
-        replay.SetFrameEvent(12706, True)
-        export_fixture(replay, Path(fixture_directory), fixture_inputs, record)
+        replay.SetFrameEvent(event, True)
+        export_fixture(replay, Path(fixture_directory), fixture_inputs, record, frame)
+    if frame != 4188 and any(os.environ.get(flag) == "1" for flag in (
+            "BOTW_LIGHTPREPASS_AB", "BOTW_LIGHTPREPASS_SAMPLER_AB", "BOTW_LIGHTPREPASS_SECONDARY_AB")):
+        raise ValueError("Shader substitution controls are registered for frame 4188.")
     if os.environ.get("BOTW_LIGHTPREPASS_AB") == "1":
         output["shader_variant_ab"] = variant_ab(replay, shader, tex.resourceId, layers)
     if os.environ.get("BOTW_LIGHTPREPASS_SAMPLER_AB") == "1":
@@ -683,17 +695,17 @@ def variant_ab(replay, original, diffuse, layers):
 
 out = Path(os.environ["BOTW_FOG_OUT"])
 inventory_frame = os.environ.get("BOTW_LIGHTPREPASS_INVENTORY_FRAME")
-stem = "lightprepass-frame-" + inventory_frame if inventory_frame else "lightprepass-e12706"
+frame = int(inventory_frame or os.environ.get("BOTW_LIGHTPREPASS_DRAW_FRAME", "4188"))
+stem = f"lightprepass-frame-{frame}" if inventory_frame else f"lightprepass-e{DRAW_CASES[frame][1]}"
 with (out / (stem + ".log")).open("w", encoding="utf-8") as log:
     capture = rd.OpenCaptureFile()
     replay = None
     try:
-        frame = int(inventory_frame or 4188)
         path = next(Path(os.environ["BOTW_DAY_NIGHT_DIR"]).glob(f"*frame{frame}.rdc"))
         assert capture.OpenFile(str(path), "", None) == rd.ResultCode.Succeeded
         status, replay = capture.OpenCapture(rd.ReplayOptions(), None)
         assert status == rd.ResultCode.Succeeded, status
-        result = frame_inventory(replay, frame) if inventory_frame else report(replay, out)
+        result = frame_inventory(replay, frame) if inventory_frame else report(replay, out, frame)
         (out / (stem + ".json")).write_text(json.dumps(result, indent=2), encoding="utf-8")
         print("Compared both Diffuse layers", file=log)
     except Exception:

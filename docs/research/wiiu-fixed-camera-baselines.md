@@ -2705,6 +2705,50 @@ same sky ROI from 3.81 to 7.95. This is an input isolation with
 nighttime benefit. Recover the moisture history and compare the sky
 and terrain programs separately before changing live defaults.
 
+#### Night local-light replay at E11040
+
+With the native 12902 capture, set `BOTW_LIGHTPREPASS_DRAW_FRAME=12902`
+and `BOTW_LIGHTPREPASS_FIXTURE_OUT` before running
+`validate_lightprepass_draw.py`. Compare E11038 and E11040.
+The latter uses the same variant-102 fragment shader as 4188
+E12706. Its two R11G11B10 targets change 3,043 primary and
+7,458 secondary active texels. At (430,223), the final values
+are (32,32,21) and (1.15625,0.92969,0.46094).
+
+Use the 12902 camera with the fixture and matched scene bake, then
+select `TwnObj_Village_IchikaraLamp_A_06/IC_Po_OrangeRamp_E`
+using `--local-light-fixture-locator`. The resolved
+`IC_Po_OrangeRamp_E_00` is about 0.69 mm from the captured
+world center. Live position and camera rebuild the light range
+and screen attenuation, while the recorded radiance, ray-check
+cube and sphere LUT supply the remaining inputs.
+
+Replay the viewer with `validate_viewer_local_light.py` using
+`BOTW_VIEWER_LIGHT_MODE=composed`. Automatic discovery selects
+the final Pre-Shading material-class draw before LightPrePass.
+The first Pre-Shading draw still precedes a second stencil class and
+does not provide the complete primary baseline. In the tested run
+the correct events are E19620, E19634 and E19659. The zero shader
+restores the previous primary and clears the secondary target.
+Removing it restores HDR bytes exactly.
+
+| Coverage | Original E11040 | Viewer locator control |
+| --- | ---: | ---: |
+| Primary half-resolution texels | 3,043 | 2,965 |
+| Secondary half-resolution texels | 7,458 | 9,696 |
+| Full-resolution HDR pixels affected by one lamp | — | 50,042 |
+| Full-resolution HDR pixels affected by secondary only | — | 47,579 |
+
+Both viewer screenshots use the measured night moisture from
+the preceding section. Turning on E11040 reduces displayed RGB MAE
+from 29.01 to 25.08 in the lamp crop (x=808–924, y=410–504).
+The whole presented image, including the HUD and player, moves
+from 11.82 to 11.77. Wider night lighting still needs runtime
+light eligibility, temporal intensity and scene ray checks.
+Target formats, displacement and receiver coverage differ across
+the two pipelines. Use the layer counts and final-image check
+as separate measurements.
+
 #### LightPrePass two-layer draw in frame 4188
 
 Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`
