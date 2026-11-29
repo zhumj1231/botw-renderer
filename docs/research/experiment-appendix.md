@@ -189,10 +189,15 @@ counts suggested. E13504 submits 102 instances, each with lifetime 200.
 Its original vertex shader rejects ages outside `[0, life)`. The
 uploaded tick is 1835 and the birth clocks are spaced by five ticks.
 Only 40 of the 102 submitted instances are alive. The viewer probe
-reports 100 live particles after 200 unit steps. Test simulation cadence
-and alpha-age support before changing the material or fog strength.
+reports 100 live particles after 200 unit steps. The independent
+`--field-haze-warm-step 5` control gives 40 active particles, while
+camera-attached rain remains at 460 in both runs. The bright streak
+in the native foreground still does not appear in the same crop.
+Use the five-tick control to trace placement and contribution on
+matched screen locations before adjusting the material.
 
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
+[Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·
 [Effect and draw analysis](eft-shaders.md) ·
 [`trace_precipitation_draws.py`](../../tools/research/trace_precipitation_draws.py)

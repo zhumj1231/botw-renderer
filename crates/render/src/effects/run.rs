@@ -148,7 +148,7 @@ pub fn run_sets(
         &EffectSet,
         &GlobalTransform,
         Option<&mut SetRun>,
-        Has<super::FieldHazePlusProbe>,
+        Option<&super::FieldHazePlusProbe>,
         Has<super::CameraPrecipitation>,
     )>,
     draws: Query<&EmitterDraw>,
@@ -200,7 +200,9 @@ pub fn run_sets(
                 commands.entity(entity).despawn();
                 continue;
             };
-            let warmup = (field_haze_probe || (camera_precipitation && warm_precipitation.is_some())).then(|| {
+            let should_warm = field_haze_probe.is_some()
+                || (camera_precipitation && warm_precipitation.is_some());
+            let warmup = should_warm.then(|| {
                 file.file.sets[index]
                     .emitters
                     .iter()
@@ -221,13 +223,17 @@ pub fn run_sets(
             );
             if let Some(warmup) = warmup {
                 // The fixed-camera runner pauses virtual time. Give this diagnostic
-                // one authored lifetime of unit ticks before capturing the steady batch.
+                // one authored lifetime before capturing the steady batch.
+                let step = field_haze_probe.map_or(1, |probe| probe.0);
+                let mut remaining = warmup;
                 sim.set_stream_out_env(env.clone());
-                for _ in 0..warmup {
-                    sim.step(1.0, eye);
+                while remaining > 0 {
+                    let advance = step.min(remaining);
+                    sim.step(advance as f32, eye);
+                    remaining -= advance;
                 }
                 let count: usize = sim.views().iter().map(|view| view.particles.len()).sum();
-                info!("{} warmed for {warmup} ticks: {count} particles", set.set);
+                info!("{} warmed for {warmup} ticks at step {step}: {count} particles", set.set);
             }
             commands.entity(entity).insert(SetRun {
                 sim,
