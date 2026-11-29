@@ -1031,6 +1031,25 @@ of the snow gap. Runtime sampling retains its existing convention
 until the remaining source mip, LOD blend and height phase are
 validated together.
 
+#### Snow summary partial updates
+
+The debug inspector now probes all visible raster instances of each
+summary writer. In snow-day frame 142924, the first instance in each of
+E126, E129, E138 and E141 is outside the target. The active instances
+write four 16×16 rectangles. Their 20 checked fragments reduce to a
+single height sample from array layer 6, mip 2, with a 250 m source span
+and zero secondary weight. The uniform-derived result agrees within
+about one UNORM16 code.
+
+The active rectangles sit outside the camera-centered 64 m comparison
+patch. The frame's short-grass draw reads an already populated region
+of the summary. The live writer probes verify the outer update
+mechanism. They do not establish the cached inner patch's source LOD
+or its historical blend state. The texture repeats every 160 m, so
+selecting the camera-nearest wrapped texel also gives the wrong
+world copy for some outer patches. Use atlas layer contents and an
+initialization or recenter frame to trace the inner snow patch.
+
 #### Short-grass warmth before display mapping
 
 Run `validate_snow_turf.py` with `BOTW_SNOW_SHORT_SCATTER=1`

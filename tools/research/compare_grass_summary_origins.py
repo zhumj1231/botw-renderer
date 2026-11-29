@@ -88,7 +88,8 @@ def height(data, uv, model):
 
 def inspect_writers(replay, updates, label):
     textures = {texture.resourceId: texture for texture in replay.GetTextures()}
-    audit_bounds = os.environ.get("BOTW_SUMMARY_RASTER_BOUNDS") == "1"
+    audit_bounds = (os.environ.get("BOTW_SUMMARY_RASTER_BOUNDS") == "1"
+                    or os.environ.get("BOTW_SUMMARY_DEBUG_WRITERS") == "1")
     actions = {}
     if audit_bounds:
         actions = {action.eventId: action for action in all_draws(replay.GetRootActions())}
@@ -218,7 +219,7 @@ def debug_writers(replay, resource, writers):
         before, after = image(event - 1), image(event)
         changed = [i for i in range(160 * 160)
                    if before[i * 8 + 4:i * 8 + 6] != after[i * 8 + 4:i * 8 + 6]]
-        for x, y in writer_probe_points(replay, writer["viewport"]):
+        for x, y in writer_probe_points(writer["instance_bounds"]):
             i = y * 160 + x
             height_code, = struct.unpack_from("<H", after, i * 8 + 4)
             sem0, samples = trace_height_samples(replay, event, x, y)
@@ -250,13 +251,15 @@ def uv_transform(point, control):
     return [p * scale + shift for p, scale, shift in zip(point, control[:2], control[2:])]
 
 
-def writer_probe_points(replay, viewport):
-    bounds = projected_writer_bounds(replay, viewport, 0)
-    if bounds is None:
-        return []
-    left, top, right, bottom = bounds
-    return sorted({((left + right) // 2, (top + bottom) // 2),
-                   (left, top), (left, bottom), (right, top), (right, bottom)})
+def writer_probe_points(instance_bounds):
+    points = set()
+    for bounds in instance_bounds:
+        if bounds is None:
+            continue
+        left, top, right, bottom = bounds
+        points.update({((left + right) // 2, (top + bottom) // 2),
+                       (left, top), (left, bottom), (right, top), (right, bottom)})
+    return sorted(points)
 
 
 def projected_writer_bounds(replay, viewport, instance):
