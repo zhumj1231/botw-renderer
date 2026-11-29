@@ -407,8 +407,16 @@ The existing post-VS samples already locate some of the coverage
 loss before scene-depth and texture-alpha tests. Of 302 native near
 quads touching the viewport with positive vertex alpha, 10 have
 centres in the bottom 240 rows. The stock viewer has 2 of 314.
-Compare the per-copy post-VS screen distribution and age-matched
-emitter inputs before attributing the shortfall to depth or blending.
+The age-matched rerun still has 2 of 327. All 525 copy/slot
+quads with positive vertex alpha in both viewer variants
+have bit-identical clip positions. Age matching adds 22
+positive-alpha quads across the three copies.
+The age-matched pre-VS cohorts have median emitter-local Y of
+−15.965 m native and −15.985 m viewer. Their 10th and 90th
+percentiles differ by 0.605 m and 0.103 m, respectively.
+This measures the marginal height distribution across all 250
+records. Next compare joint XYZ after each EP04 wrap and count
+the particles rejected by the sky-cover gate before rasterization.
 
 | Wii U capture | 2×2 box and 5-tap binomial MAE (R16_UNORM codes) | 2×2 box and 9-tap Gaussian MAE (R16_UNORM codes) |
 | --- | ---: | ---: |
@@ -628,8 +636,10 @@ at 7.72994 m by reciprocal-W interpolation, matching the D32
 readback. Template selection and prefix length are required
 before tuning material or wind inputs.
 
-The JP v208 default seed is traceable without replay. Virtual
-table base `0x103381f8` resolves slot `+0xec` to
+The JP v208 default seed is traceable without replay.
+Run [the RPX verifier](../../tools/research/verify_grass_scatter_rpx.py)
+with the local update RPX and `--turf`. Virtual table base
+`0x103381f8` resolves slot `+0xec` to
 `0x03910b14`, which returns type 0. The shared constructor
 calls `sead::Random::init` at `0x03909c44` for the RNG at
 `sp+0x84`. If object seed `+0x60` is unset, the constructor

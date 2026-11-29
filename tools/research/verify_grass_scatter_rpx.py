@@ -1,4 +1,4 @@
-"""Confirm the JP v208 CPU grass-card writer and its four-vertex constants."""
+"""Confirm the JP v208 CPU DrawCross and DrawTurf writer inputs."""
 from __future__ import print_function
 
 import argparse
@@ -25,13 +25,17 @@ def parse_sections(blob):
     return sections
 
 
+def read_at(sections, fmt, address):
+    for header, data in sections:
+        base = header[3]
+        if base and base <= address and address + struct.calcsize(fmt) <= base + len(data):
+            return struct.unpack_from(fmt, data, address - base)
+    raise ValueError("address {:#x} outside loaded sections".format(address))
+
+
 def audit(sections):
     def at(fmt, address):
-        for header, data in sections:
-            base = header[3]
-            if base and base <= address and address + struct.calcsize(fmt) <= base + len(data):
-                return struct.unpack_from(fmt, data, address - base)
-        raise ValueError("address {:#x} outside loaded sections".format(address))
+        return read_at(sections, fmt, address)
 
     u = at(">4f", 0x1047CFE0)
     v = at(">4f", 0x1047CFF8)
@@ -83,8 +87,41 @@ def audit(sections):
             "virtual_methods": {hex(slot): hex(target) for slot, target in functions.items()}}
 
 
+def audit_turf(sections):
+    def words(address, count):
+        return read_at(sections, ">{}I".format(count), address)
+
+    # The three virtual slots identify the type query, packed writer and index writer.
+    table = 0x103381F8
+    assert words(table + 0xEC, 1) == (0x03910B14,)
+    assert words(table + 0x104, 3)[::2] == (0x0390B01C, 0x0390B630)
+    assert words(0x03910B14, 2) == (0x38600000, 0x4E800020)  # li r3,0; blr
+    seed, triangles, stride = words(0x10337F54, 3)
+    assert (seed, triangles, stride) == (0x01234567, 6400, 8)
+    # Type selects a 28-byte record. The unset object seed falls back to its first word.
+    assert words(0x03909C1C, 5) == (0x1C03001C, 0x809E0060, 0x3D801033, 0x398C7F54, 0x2C040000)
+    assert words(0x03909C38, 4) == (0x809F0000, 0x909E0060, 0x38610084, 0x4B7BAC99)
+    # Same RNG in the pre-call draw and in the writer's r8 argument.
+    assert words(0x0390A19C, 3) == (0x38610084, 0x3AE40100, 0x4B7BA7F9)
+    assert words(0x0390A1C0, 3) == (0x80170004, 0x7C0903A6, 0x39010084)
+    assert words(0x0390A1E0, 1) == (0x4E800421,)
+    return {
+        "default_seed": hex(seed),
+        "type": 0,
+        "triangles_per_template": triangles,
+        "vertex_stride_bytes": stride,
+        "rng_init_call": "0x03909c44",
+        "rng_pre_writer_draw": "0x0390a1a4",
+        "virtual_writer_call": "0x0390a1e0",
+        "vertex_writer": "0x0390b01c",
+    }
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rpx", help="Wii U JP v208 U-King.rpx from the local update dump")
-    with open(parser.parse_args().rpx, "rb") as stream:
-        print(json.dumps(audit(parse_sections(stream.read())), indent=2))
+    parser.add_argument("--turf", action="store_true", help="verify the DrawTurf constructor and default seed")
+    args = parser.parse_args()
+    audit_writer = audit_turf if args.turf else audit
+    with open(args.rpx, "rb") as stream:
+        print(json.dumps(audit_writer(parse_sections(stream.read())), indent=2))
