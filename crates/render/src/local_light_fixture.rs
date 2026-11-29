@@ -7,6 +7,12 @@ use bevy::prelude::*;
 use bevy::render::{extract_resource::ExtractResource, render_resource::*};
 use serde::Deserialize;
 
+use crate::camera::MainCamera;
+use crate::daynight::{Environment, LoadingEnvironment};
+use crate::locational_light_audit::{ProfileMatch, match_profile, matches_prefix};
+use crate::models::ModelLibrary;
+use crate::objects::{Objects, PlacedObject};
+
 #[derive(Deserialize)]
 struct Capture {
     native_frame: u32,
@@ -38,6 +44,7 @@ pub(crate) struct LocalLightParams {
 #[derive(Resource, Clone, ExtractResource)]
 pub(crate) struct LocalLightFixture {
     pub params: LocalLightParams,
+    pub ready: bool,
     pub ray_cube: Handle<Image>,
     pub sphere_lut: Handle<Image>,
 }
@@ -100,15 +107,110 @@ impl LocalLightCapture {
         })
     }
 
-    pub fn install(self, app: &mut App) {
+    pub fn install(self, app: &mut App, locator: Option<LocatorSelector>) {
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let fixture = LocalLightFixture {
             params: self.params,
+            ready: locator.is_none(),
             ray_cube: images.add(self.ray_cube),
             sphere_lut: images.add(self.sphere_lut),
         };
         app.insert_resource(fixture);
+        if let Some(locator) = locator {
+            app.insert_resource(locator).add_systems(Last, resolve_locator);
+        }
     }
+}
+
+/// A hybrid diagnostic selector. Spatial matching keeps the capture's ray cube and AABB valid.
+#[derive(Clone, Resource)]
+pub(crate) struct LocatorSelector {
+    actor: String,
+    prefix: String,
+}
+
+impl LocatorSelector {
+    pub(crate) fn parse(value: &str) -> Result<Self, String> {
+        let Some((actor, prefix)) = value.split_once('/') else {
+            return Err("expected --local-light-fixture-locator <actor>/<prefix>".into());
+        };
+        if actor.is_empty() || prefix.is_empty() || prefix.contains('/') {
+            return Err("expected nonempty actor and bone prefix".into());
+        }
+        Ok(Self { actor: actor.into(), prefix: prefix.into() })
+    }
+}
+
+fn resolve_locator(
+    selector: Res<LocatorSelector>,
+    mut fixture: ResMut<LocalLightFixture>,
+    objects: Res<Objects>,
+    models: Res<ModelLibrary>,
+    environment: Res<Environment>,
+    loading: Res<LoadingEnvironment>,
+    placed: Query<(&PlacedObject, &GlobalTransform)>,
+    cameras: Query<&GlobalTransform, With<MainCamera>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    const MATCH_TOLERANCE: f32 = 0.01;
+    if fixture.ready || !objects.is_settled() || loading.is_loading() {
+        return;
+    }
+    let Ok(camera) = cameras.single() else {
+        return;
+    };
+    let captured = fixture.params.light_world.truncate();
+    let mut matches = Vec::new();
+    for (actor, transform) in &placed {
+        if actor.0.as_ref() != selector.actor.as_str() {
+            continue;
+        }
+        for (_, model, locator) in models.point_light_locators(&actor.0) {
+            if !matches_prefix(&locator.name, &selector.prefix) {
+                continue;
+            }
+            let center = (transform.to_matrix()
+                * Mat4::from_cols_array(&locator.model_from_locator))
+                .w_axis
+                .truncate();
+            if center.distance(captured) <= MATCH_TOLERANCE
+                && matches!(
+                    match_profile(&environment.renderer.locational_lights, model, &locator.name),
+                    ProfileMatch::Matched { .. }
+                )
+            {
+                matches.push((model, locator.name.as_str(), center));
+            }
+        }
+    }
+    let [(model, locator, center)] = matches.as_slice() else {
+        error!(
+            "local-light hybrid fixture: {}/{} found {} uniquely profiled locators within {MATCH_TOLERANCE} m of capture center {captured}",
+            selector.actor, selector.prefix, matches.len(),
+        );
+        exit.write(AppExit::error());
+        return;
+    };
+    let view_center = camera.to_matrix().inverse().transform_point3(*center);
+    let range = fixture.params.gate_params.x;
+    if !view_center.is_finite() || view_center.z.abs() < 1e-4 || range <= 0.0 {
+        error!("local-light hybrid fixture: cannot derive screen attenuation for live camera and capture range");
+        exit.write(AppExit::error());
+        return;
+    }
+    // P[6].xy = Cview.xy / Cview.z and P[6].z = (Cview.z / P[0].x)^2.
+    fixture.params.screen_attenuation = Vec4::new(
+        view_center.x / view_center.z,
+        view_center.y / view_center.z,
+        (view_center.z / range).powi(2),
+        fixture.params.screen_attenuation.w,
+    );
+    fixture.params.light_world = center.extend(1.0);
+    fixture.ready = true;
+    info!(
+        "local-light hybrid fixture: {model}/{locator} at {center}, {:.6} m from capture center; captured range, RGB, bounds and textures retained",
+        center.distance(captured),
+    );
 }
 
 fn required_vector(

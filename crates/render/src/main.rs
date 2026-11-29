@@ -98,6 +98,7 @@ usage: render [options]
   --terrain-deferred  shade the main view's terrain through the experimental G-buffer
   --local-light-test  add synthetic two-layer lighting with --terrain-deferred
   --local-light-fixture <json>  replay one captured sphere light with --terrain-deferred
+  --local-light-fixture-locator <actor>/<prefix>  use the corresponding live locator in the capture fixture
   --locational-light-audit <json>  list authored light rigs and live model locators with --screenshot
   --screenshot <png>  once the world has loaded, save a frame and exit
   --freeze-animation keep the scene clock at startup time (requires --screenshot)
@@ -124,6 +125,7 @@ const FLY_SPEED: f32 = 60.0;
 struct Args {
     local_light_test: bool,
     local_light_fixture: Option<PathBuf>,
+    local_light_fixture_locator: Option<local_light_fixture::LocatorSelector>,
     locational_light_audit: Option<PathBuf>,
     assets: PathBuf,
     place: Option<String>,
@@ -183,6 +185,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         terrain_gbuffer: None,
         local_light_test: false,
         local_light_fixture: None,
+        local_light_fixture_locator: None,
         locational_light_audit: None,
         screenshot: None,
         freeze_animation: false,
@@ -251,6 +254,9 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--temporal-cubemap" => args.temporal_cubemap = true,
             "--local-light-test" => args.local_light_test = true,
             "--local-light-fixture" => args.local_light_fixture = Some(value()?.into()),
+            "--local-light-fixture-locator" => {
+                args.local_light_fixture_locator = Some(local_light_fixture::LocatorSelector::parse(&value()?)?);
+            }
             "--locational-light-audit" => args.locational_light_audit = Some(value()?.into()),
             "--terrain-gbuffer" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Preview),
             "--terrain-deferred" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Lighting),
@@ -294,6 +300,11 @@ fn parse_args() -> Result<Option<Args>, String> {
         if screenshot == audit {
             return Err("--locational-light-audit needs a separate output path".into());
         }
+    }
+    if args.local_light_fixture_locator.is_some()
+        && (args.local_light_fixture.is_none() || args.camera.is_none() || args.screenshot.is_none())
+    {
+        return Err("--local-light-fixture-locator requires --local-light-fixture, --camera and --screenshot".into());
     }
     if args.local_light_fixture.is_some() {
         if args.local_light_test {
@@ -608,7 +619,7 @@ fn main() -> AppExit {
         });
     app.add_plugins(plugins);
     if let Some(fixture) = local_light_fixture {
-        fixture.install(&mut app);
+        fixture.install(&mut app, args.local_light_fixture_locator.clone());
     }
     if let Some(fixture) = shadow_fixture {
         fixture.install(&mut app);

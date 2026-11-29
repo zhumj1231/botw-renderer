@@ -1477,6 +1477,24 @@ export the sampled cube, sphere LUT and relevant numeric
 uniforms for an independent shader test. Keep those files
 with the local captures.
 
+The hybrid fixture accepts
+`--local-light-fixture-locator <actor>/<bone-prefix>` together with
+`--local-light-fixture <json>`, `--camera` and `--screenshot`.
+For the E12706 control, use
+`TwnObj_Village_IchikaraLamp_A_06/IC_Po_OrangeRamp_E` with the
+registered 4188 camera and baked model and environment metadata.
+It requires exactly one live, uniquely profiled locator within 1 cm of the
+capture center. The locator supplies the world center, including instance
+scale. The live camera transforms it to view space, where the secondary
+screen falloff uses the observed relationships
+`P[6].xy = Cview.xy / Cview.z` and `P[6].z = (Cview.z / P[0].x)^2`.
+Across the two local inventories the maximum absolute errors are
+0.000312, 0.000049 and 0.00156 in those three components.
+The hybrid still uses the capture's RGB, sphere radius, range, world
+AABB, ray-check cube and lookup settings. Use it at the matched scene
+and camera to test the locator handoff. The camera-dependent volume and
+remaining CPU light inputs require separate validation.
+
 The allocation trace places `PreShading(Specular)` on the last
 slice of `PreShading(Diffuse)`. That name describes the
 attachment. Layer 1 can already contain the shaded bottom

@@ -503,7 +503,7 @@ fn prepare_lighting(
             return;
         }
         let inputs = if shared.local_light_fixture {
-            let Some(fixture) = fixture else { return };
+            let Some(fixture) = fixture.filter(|fixture| fixture.ready) else { return };
             let (Some(ray), Some(sphere)) = (
                 images.get(&fixture.ray_cube),
                 images.get(&fixture.sphere_lut),

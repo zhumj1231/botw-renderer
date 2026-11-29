@@ -41,14 +41,14 @@ struct Locator<'a> {
 
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
-enum ProfileMatch<'a> {
+pub(crate) enum ProfileMatch<'a> {
     Matched { profile: Profile<'a> },
     Unmatched,
     Ambiguous { profiles: Vec<Profile<'a>> },
 }
 
 #[derive(Serialize)]
-struct Profile<'a> {
+pub(crate) struct Profile<'a> {
     source: &'a str,
     authored: &'a LocationalLightRig,
 }
@@ -124,7 +124,7 @@ fn write_audit(
     }
 }
 
-fn match_profile<'a>(
+pub(crate) fn match_profile<'a>(
     documents: &'a [LocationalLightDocument],
     model: &str,
     locator: &str,
@@ -153,7 +153,7 @@ fn match_profile<'a>(
     }
 }
 
-fn matches_prefix(locator: &str, prefix: &str) -> bool {
+pub(crate) fn matches_prefix(locator: &str, prefix: &str) -> bool {
     !prefix.is_empty()
         && locator
             .strip_prefix(prefix)
