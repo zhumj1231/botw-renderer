@@ -493,10 +493,66 @@ annular cylinder births using
 Over the 250 samples, double-precision reconstruction has a
 maximum absolute axis error of 1.06 mm in XZ and 0.50 µm in Y.
 The independent `calc == 2` code already advances birth position
-by initial velocity. The next control should rewind to the
-independent constructor's clock, generate the burst with the
-ported emitter, compare all birth positions and RNG words, then
-recheck the final near-rain footprint with the recovered wind.
+by initial velocity.
+
+Rewind the first Sem10 state by 15 draws to `0x0e835395`.
+The constructor consumes six matrix draws. The first Calc
+consumes one rate draw, one burst draw and seven particle draws
+before writing Random.x. Set `BOTW_NEAR_RAIN_WARM_LCG_SEED=0x0e835395`
+with the measured wind and age-phase options above. The seed
+control uses the existing sim to generate its own positions
+and changes only the first emitter's LCG in frozen FieldRain01.
+The renderer's 250 age-valid records match all native LCG states
+and ages. Before the EP04 wrap, mean absolute XYZ position
+errors are (0.00439, 0.00117, 0.02347) m. The ten age-zero
+positions match within 0.96 µm on any axis, and their velocities
+are exact. Compare against the stream-out output at the draw.
+The raw Sem8 birth input is one velocity integration earlier.
+
+The seed raises near-rain HDR coverage to 1,394 pixels in the
+bottom 240 rows, versus 1,314 native and 225 with measured wind
+and an independent random phase. The full-frame near counts
+are 12,526 viewer versus 11,738 native. This is a fixed-pose
+diagnostic for the simulation and shading. The native RNG state
+is scene-history dependent.
+
+At the same HDR threshold, 4,626 pixels change in both draws
+(IoU 23.6%). For the bottom 240 rows, overlap is 326 pixels
+(IoU 13.7%). Matching particle keys across the two post-VS
+outputs finds the same 302 positive-alpha quads touching
+the viewport. Their median screen-centre error is 0.74 px
+and p90 is 3.17 px. Median bounding-box widths and heights
+are 5.32×42.44 px native and 5.43×42.53 px viewer.
+The coverage count therefore closes much more tightly than
+pixel placement. [Per-pixel HDR mask](../../captures/research-figures/hillside-near-rain-seed-overlap.png)
+
+In E5541, Sem6 and Sem7 hold prior stream-out position and
+velocity. Interpreting them as little-endian float32, the
+240 age-1–24 records satisfy `outPosition = inPosition + inVelocity`
+within 1.55 µm on any axis. Before EP04 wrap, the age-24
+seeded viewer's mean XZ position offset is (−0.01236, +0.06723) m.
+Its accumulated offset is almost perpendicular to the recovered
+wind direction. E5541 verifies the latest integration step. A
+fixed-wind warmup does not recover the preceding wind history.
+The adjacent native frames 85916, 85917 and 85918 give XZ
+wind headings 0.175, 0.180 and 0.185 radians, matching the
+0.005 rad/tick limit already traced in WindMgr. With
+`BOTW_PRECIPITATION_WARM_WIND_TURN=0.005`, hold the captured
+speeds and step the heading across the 25 warmup ticks,
+ending at the mapped wind direction in 85916. This extrapolates
+from two observed transitions into the preceding warmup.
+
+| 85916 seeded viewer control | Pre-wrap XYZ MAE (mm) | Median / p90 screen-centre error (px) | HDR coverage IoU, full / bottom 240 rows |
+| --- | ---: | ---: | ---: |
+| Fixed direction | 4.39 / 1.17 / 23.47 | 0.74 / 3.17 | 23.6% / 13.7% |
+| Turning direction | 0.94 / 0.38 / 0.11 | 0.21 / 0.46 | 65.6% / 55.9% |
+
+All 302 visible quads still correspond. Within one screen pixel,
+the turning-wind mask covers 96.8% of the native reference mask.
+Shared-pixel HDR delta MAE remains 0.01736 linear RGB. After
+the major placement fix, the remaining audit should compare
+UV interpolation, fragment shading, target quantization and
+scene-depth rejection. [Turning-wind HDR mask](../../captures/research-figures/hillside-near-rain-turn-overlap.png)
 
 To reproduce, run `trace_precipitation_draws.py` with
 `BOTW_RAIN_PARTICLE_INPUTS=1` for E13902 native and the
@@ -749,8 +805,70 @@ multiply each pre-pack root coordinate by float32 1/6 and
 then add 0.5. The clamp restricts both results to [0,1].
 At `0x0390b510/0x0390b524` each is multiplied by 255, then
 converted toward zero with `fctiwz`. The low bytes land at
-vertex offsets 0 and 1 in XZ order. The earlier Gaussian
-and cluster offsets still need byte-level validation.
+vertex offsets 0 and 1 in XZ order.
+
+[The independent template verifier](../../tools/research/verify_turf_templates.py)
+reproduces both 153,600-byte unsorted buffers by SHA-256.
+Each candidate consumes nine `sead::Random` words from the
+main stream, starting at `0x01234567`. Draws 1–4 after the
+selector produce two sine-branch Box–Muller coordinates.
+The selector picks a cluster with multiply-high. Template 0
+uses the unscaled Gaussian and a zero cluster offset.
+Template 1 scales the Gaussian by 0.5 and adds one of five
+centres generated with a separate `0x98765432` stream and
+Gaussian scale 0.8. The phase is the high byte of draw 7,
+counting the selector as draw 0. Draws 5–6 generate the signed
+lean. Draw 8 contributes an independent 0.2 length variation.
+The remaining length term is 0.8, scaled in template 1 by
+`clamp(1 - 0.5 * length(gaussian), 0.2, 1)`.
+
+The occupancy checks at `0x0390a1ec–0x0390a3a4` accept at most
+one root at each `(packed_x & 127, packed_z & 127)`. Rejected
+candidates still advance the stream. Template 0 consumes 8,176
+candidates and template 1 continues the same stream for another
+9,084. This resolves the CPU template generation. The tile's
+runtime selection and prefix remain open. The GPU inputs can
+be verified separately at E6069.
+
+The bound native VS is `88107bbdc63f5927_0000000000000000`.
+It samples the small mow map (256² RG8 UNORM), large mow map
+(512² RGBA8 UNORM), and terrain summary (128² RGBA16 UNORM)
+with linear filtering and Wrap in U/V. Wind swell is
+320×64 R16_FLOAT, linear with Mirror addressing. All reads use
+explicit LOD 0. The terrain UV is
+`(2 * packedXZ/255 - 0.5) * VS[2].xy + VS[2].zw`.
+The shader sets root Y to 800 times the filtered blue channel.
+
+Inverting the recorded view projection for all 1,515 post-VS
+blade bases gives 3.03 mm mean absolute height error versus
+floating-point bilinear sampling of the captured texture.
+Rounding the result to R16_UNORM codes gives 0.115 mm mean
+absolute error, with one-code residuals at a small number of
+roots. At triangle 1,448, native base Y is 301.64035 m,
+corresponding to code 24,710. The reproduced root XZ is
+(3182.12353, −1651.22941) m. This identifies the native
+height source before recovering the independent producer
+and tip deformation.
+
+[The E6069 geometry verifier](../../tools/research/verify_turf_vertex_geometry.py)
+generates the vertex templates, then runs the recovered native
+deformation with the captured texture and uniform inputs. It
+compares all 4,545 vertices against native post-VS clip points.
+World-space MAE is (0.112, 0.086, 0.047) mm across XYZ.
+The largest Y residual is 12.31 mm, about one R16_UNORM
+height code. Both paths cover (740.5, 546.5) with four
+triangles and select triangle 1,448 at 7.72994 and 7.73000 m.
+
+The side offset is camera-facing, with width selected by
+large-mow alpha. Geometry fades by `saturate(10*normalY - 6)`.
+The tip direction combines packed lean, signed small-mow RG,
+and two wind-swell samples projected through the wind basis.
+The wind sample using `VS[0].yz` feeds the first basis row;
+`VS[4].yz` feeds the second. Swapping those samples shifts tips
+along wind by around 11 mm per X or Z axis in this capture.
+The fixed draw establishes the vertex algorithm. For the live
+viewer, next generate the 128² summary, share the mow and wind
+inputs, and compare full G-buffer depth, albedo and AO.
 
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse

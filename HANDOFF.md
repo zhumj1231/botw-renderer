@@ -24,11 +24,14 @@ Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
 night/day. End-to-end acceptance remains 0/3. Advance hillside first:
 the clear DrawTurf probe misses the traced AO blocker, whose native E6069
-uses a 1,515-triangle prefix of the second unsorted template. The
+uses a 1,515-triangle prefix of the second unsorted template. Both
+6,400-triangle templates now pass byte-level independent verification. The
 [hillside readbacks](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
-record the packed generator and A/B. Near-rain age matching leaves the
-bottom-row deficit largely intact. Compare post-VS positions before
-changing particle alpha. The latest snow-night viewer
+record the packed generator, deformation and A/B. Rebuild the live
+128² terrain summary before promoting DrawTurf. Near-rain seed and
+turning wind match all 250 age-valid RNG states and bring the median
+projected centre error to 0.21 px. Inspect its fragment and depth
+coverage. The latest snow-night viewer
 readback confirms the wind-based ad hoc fog fix and validates the baked
 YFog interval in the controlled run. Keep the YFog flag opt-in because
 the Tarrey controls show a different height component. Use the

@@ -112,7 +112,8 @@ def rain_particle_inputs(replay, pipe, action, viewer):
             "box": struct.unpack_from("<32f", dynamic, 0xd0),
             "particles": [
                 {"slot": i, "position": row[:3], "velocity": row[4:7],
-                 "life": row[3], "age": frame - row[7], "birth_matrix": row[32:44]}
+                 "life": row[3], "age": frame - row[7], "random": row[16:20],
+                 "birth_matrix": row[32:44]}
                 for i, row in enumerate(rows)
             ],
         }

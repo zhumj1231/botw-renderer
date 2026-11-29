@@ -196,14 +196,7 @@ impl FieldHazePlusProbe {
             warm_time,
             ground_projection,
             reduced: std::env::var_os("BOTW_FIELD_HAZE_REDUCED").is_some_and(|v| v == "1"),
-            lcg_seed: warm
-                .then(|| std::env::var("BOTW_FIELD_HAZE_LCG_SEED").ok())
-                .flatten()
-                .and_then(|value| {
-                    u32::from_str_radix(value.trim_start_matches("0x"), 16)
-                        .inspect_err(|_| warn!("BOTW_FIELD_HAZE_LCG_SEED needs a hexadecimal u32"))
-                        .ok()
-                }),
+            lcg_seed: if warm { read_lcg_seed("BOTW_FIELD_HAZE_LCG_SEED") } else { None },
             warm_wind: if warm { read_warm_wind("BOTW_FIELD_HAZE_WARM_WIND") } else { None },
             warm_uv_wind: if warm { Self::warm_uv_wind_override() } else { None },
             warm_collision: if warm { Self::warm_collision_mode() } else { WarmCollision::Heightfield },
@@ -266,14 +259,29 @@ pub(crate) struct CameraPrecipitation;
 #[derive(Resource)]
 pub(crate) struct WarmPrecipitation {
     wind: Option<[f32; 4]>,
+    near_rain_seed: Option<u32>,
+    wind_turn_per_tick: f32,
 }
 
 impl WarmPrecipitation {
     pub(crate) fn from_env() -> Self {
         Self {
             wind: read_warm_wind("BOTW_PRECIPITATION_WARM_WIND"),
+            near_rain_seed: read_lcg_seed("BOTW_NEAR_RAIN_WARM_LCG_SEED"),
+            wind_turn_per_tick: std::env::var("BOTW_PRECIPITATION_WARM_WIND_TURN")
+                .ok()
+                .and_then(|value| value.parse::<f32>().ok())
+                .filter(|value| value.is_finite())
+                .unwrap_or_default(),
         }
     }
+}
+
+fn read_lcg_seed(variable: &str) -> Option<u32> {
+    let value = std::env::var(variable).ok()?;
+    u32::from_str_radix(value.trim_start_matches("0x"), 16)
+        .inspect_err(|_| warn!("{variable} needs a hexadecimal u32"))
+        .ok()
 }
 
 fn read_warm_wind(variable: &str) -> Option<[f32; 4]> {

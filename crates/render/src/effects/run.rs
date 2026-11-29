@@ -225,11 +225,16 @@ pub fn run_sets(
                 .iter()
                 .any(|emitter| emitter.params.custom_switches[1] & 0x40 != 0);
             let set_random = runtime.random.next();
+            let mut params = set_params(set, field_haze_probe);
+            if camera_precipitation && set.set.as_ref() == "FieldRain01" {
+                params.initial_lcg_seed =
+                    warm_precipitation.as_deref().and_then(|options| options.near_rain_seed);
+            }
             let mut sim = EmitterSetSim::new(
                 file,
                 index,
                 matrix,
-                set_params(set, field_haze_probe),
+                params,
                 tables.clone(),
                 &mut runtime.random,
                 set_random,
@@ -258,9 +263,21 @@ pub fn run_sets(
                     warm_env.wind_direction = Vec3::new(x, 0.0, z);
                     info!("{} warmup uses mapped wind {open}, {sheltered}, direction ({x}, {z})", set.set);
                 }
-                sim.set_stream_out_env(warm_env);
+                let turn_per_tick = warm_precipitation.as_deref()
+                    .filter(|options| camera_precipitation && options.wind.is_some())
+                    .map_or(0.0, |options| options.wind_turn_per_tick);
+                sim.set_stream_out_env(warm_env.clone());
                 while remaining > 0 {
                     let advance = step.min(remaining);
+                    if turn_per_tick != 0.0 {
+                        let ticks_before_capture = (remaining - advance) as f32;
+                        let end = warm_env.wind_direction.xz();
+                        let direction =
+                            Vec2::from_angle(-turn_per_tick * ticks_before_capture).rotate(end);
+                        let mut tick_env = warm_env.clone();
+                        tick_env.wind_direction = Vec3::new(direction.x, 0.0, direction.y);
+                        sim.set_stream_out_env(tick_env);
+                    }
                     sim.step(advance as f32, eye);
                     remaining -= advance;
                 }
