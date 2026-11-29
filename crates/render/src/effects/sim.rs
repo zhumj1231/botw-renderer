@@ -941,6 +941,8 @@ pub struct SetParams {
     pub volume_scale: Vec3,
     /// Project the new particle's world-space origin to terrain before simulation.
     pub project_spawn_to_terrain: bool,
+    /// Optional fixed-camera control for the first top-level emitter's LCG.
+    pub initial_lcg_seed: Option<u32>,
     /// All-direction, directional and random velocity scales
     /// (`set+0x154`, `+0x174`, `+0x158`) and an extra world velocity
     /// (`set+0x15c`).
@@ -973,6 +975,7 @@ impl Default for SetParams {
             emission_scale: Vec3::ONE,
             volume_scale: Vec3::ONE,
             project_spawn_to_terrain: false,
+            initial_lcg_seed: None,
             omni_velocity_scale: 1.0,
             directional_velocity_scale: 1.0,
             velocity_random_scale: 1.0,
@@ -1385,10 +1388,14 @@ impl Emitter {
         anim[EADV].x = p.directional_velocity;
         anim[EAGV].x = p.gravity_scale;
         let children = (0..res.children.len()).map(|_| Vec::new()).collect();
+        let mut rng = EmitterRng::seeded(seed);
+        if parent.is_none() && uid == 0 && let Some(state) = set.params.initial_lcg_seed {
+            rng.lcg.0 = state;
+        }
         let mut e = Self {
             uid,
             parent,
-            rng: EmitterRng::seeded(seed),
+            rng,
             frame: 0.0,
             step: set.step,
             counter: 0.0,

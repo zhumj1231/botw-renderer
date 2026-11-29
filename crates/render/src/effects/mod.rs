@@ -175,6 +175,7 @@ pub(crate) struct FieldHazePlusProbe {
     warm_time: Option<i32>,
     ground_projection: bool,
     reduced: bool,
+    lcg_seed: Option<u32>,
 }
 
 impl FieldHazePlusProbe {
@@ -185,6 +186,14 @@ impl FieldHazePlusProbe {
             warm_time,
             ground_projection,
             reduced: std::env::var_os("BOTW_FIELD_HAZE_REDUCED").is_some_and(|v| v == "1"),
+            lcg_seed: warm
+                .then(|| std::env::var("BOTW_FIELD_HAZE_LCG_SEED").ok())
+                .flatten()
+                .and_then(|value| {
+                    u32::from_str_radix(value.trim_start_matches("0x"), 16)
+                        .inspect_err(|_| warn!("BOTW_FIELD_HAZE_LCG_SEED needs a hexadecimal u32"))
+                        .ok()
+                }),
         }
     }
 }

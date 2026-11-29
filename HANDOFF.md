@@ -60,8 +60,11 @@ near-camera coverage remains mismatched. The ELink bake and
 placement, emission and life. Unit-step warmup reproduces the 40 native
 ages and about 91% of mean crop influence at 85916. Its thresholded
 coverage IoU is 0.475 and the native hotspot is still missing. The
-fixed-pose control inverts the emitter offset; the exact player Root
-and birth placement/random state are the next comparisons.
+fixed-pose control inverts the emitter offset. A scoped LCG seed
+now matches all 40 particle random vectors and scales. The matching
+particles still differ by 4.90 m on average in current XZ, almost
+exactly the native advection from their birth positions. Inspect the
+native stream-out inputs and the frozen warmup's wind history next.
 
 The hillside [clear/rain checkpoint](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
 isolates ad hoc fog B as the clear far-distance transmission

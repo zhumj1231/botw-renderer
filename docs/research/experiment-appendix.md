@@ -407,8 +407,8 @@ output floats, Sem11 is scale, and Sem0–2 are the birth SRT.
 Decode these CPU writes as big-endian. Sem3–4 hold stream-out position
 and velocity as little-endian float32 in the translated capture.
 Native initial velocity is zero across the live cohort. The current
-position is displaced from birth by a median 5.15 m in XZ and up
-to 15.11 m. Final position differences can therefore remain after
+position is displaced from birth by a median 4.81 m in XZ and up
+to 10.90 m. Final position differences can therefore remain after
 birth placement and age match.
 
 Both native and viewer store the LCG conversion as
@@ -432,6 +432,43 @@ This gives a checkpoint for reproducing the cohort in the independent
 simulator without importing the original particle vertices. Compare
 the seeded birth distribution first, then trace the FCSF motion and
 terrain interaction from matched starting positions.
+
+Set `BOTW_FIELD_HAZE_LCG_SEED=1c6f2568` with the 198-tick player
+control above. This rewinds the oldest native live state by the 15
+calls the viewer makes before its first random vector. The setting
+changes the first emitter's LCG only and applies to frozen haze
+warmup. Generate two reports with
+`BOTW_FIELD_HAZE_PARTICLES=1` in the dropout tool, then run
+[`compare_field_haze_particles.py`](../../tools/research/compare_field_haze_particles.py)
+with the native and viewer report paths. It reads local runtime
+buffers and compares the age-matched cohorts.
+
+| 85916 control | Matched RNG states | Max scale error | Mean current XZ error | Coverage IoU | Hotspot peak |
+|---|---:|---:|---:|---:|---:|
+| Viewer default particle seed | 0/40 | 1.738 | 14.01 m | 0.475 | 2 |
+| Viewer matched particle seed | 40/40 | 0 | 4.90 m | 0.508 | 9 |
+
+The seeded control generates the same 40 random vectors and scales
+from the authored emitter. Its current XZ error nearly equals the
+native birth-to-current displacement, 4.8985 m on average. The
+viewer particle XZ positions track the native birth positions
+instead of their advected positions. The remaining signed dropout
+error is 8.189 display codes in the crop. Trace the stream-out wind
+input and warmup before altering the shading.
+
+The 85916 stream-out draw at E12526 uses point topology and 102
+instances. Its emitter tick (1835), SRT and per-instance attribute
+layout match E13504. The translated VS SPIR-V starts with SHA-256
+`b3559536d27a8e55`; the original program is GameResident VS 956
+(`12a043b6effc` SHA-1 prefix). The SPIR-V wind branch reads
+`uf_remappedVS[27].xz` as world direction
+`(0.98472655, 0.17410791)`, 27.w as open wind speed
+`1.51217198`, and 28.z as sheltered speed `1.66771424`.
+`FCSF=0x2f` selects the sheltered branch. The corresponding
+positional coefficient is 0.25, the velocity coefficient is zero
+and the age ramp spans 16 ticks. These inputs describe the current
+simulation step. The age-dependent position residual contains
+the preceding wind history as well.
 
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·

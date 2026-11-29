@@ -133,6 +133,7 @@ fn set_params(set: &EffectSet, probe: Option<&super::FieldHazePlusProbe>) -> Set
         interval_scale: set.emission_interval,
         life_scale: set.life_scale,
         project_spawn_to_terrain: probe.is_some_and(|probe| probe.ground_projection),
+        initial_lcg_seed: probe.and_then(|probe| probe.lcg_seed),
         emission_scale: Vec3::splat(set.emission_scale),
         ..default()
     }

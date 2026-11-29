@@ -3,6 +3,7 @@
 Set BOTW_NATIVE_FX_CAPTURE and BOTW_NATIVE_FX_REPORT. By default this uses
 the 85916 original Wii U capture. For the frozen viewer probe set
 BOTW_FIELD_HAZE_VIEWER=1 and provide BOTW_SPIRV_CROSS. All output stays local.
+Set BOTW_FIELD_HAZE_PARTICLES=1 to include the live per-particle inputs.
 """
 
 import hashlib
@@ -63,7 +64,7 @@ def select_targets(replay, is_viewer):
     return haze[0], last, resource
 
 
-def live_ages(replay, pipe):
+def live_ages(replay, pipe, include_particles=False):
     lengths = {b.resourceId: b.length for b in replay.GetBuffers()}
     descriptors = [b.descriptor for b in pipe.GetReadWriteResources(rd.ShaderStage.Vertex)]
 
@@ -76,13 +77,57 @@ def live_ages(replay, pipe):
     assert 0 <= count <= capacity and capacity >= 16 and not (capacity & (capacity - 1))
     particles = read_by_size(capacity * PARTICLE_STRIDE)
     frame, = struct.unpack_from("<f", dynamic, 32)
-    ages = sorted((frame - struct.unpack_from("<f", particles, i * PARTICLE_STRIDE + 28)[0],
-                   struct.unpack_from("<f", particles, i * PARTICLE_STRIDE + 12)[0])
-                  for i in range(count))
-    return {"frame": frame, "uploaded_count": count,
-            "capacity": capacity,
-            "ages": [age for age, _ in ages],
-            "accepted_by_age": sum(0 <= age < int(life) for age, life in ages)}
+    records = list(struct.iter_unpack("<56f", particles))[:count]
+    age = lambda row: frame - row[7]
+    records.sort(key=age)
+    live = [row for row in records if 0 <= age(row) < int(row[3])]
+    result = {"frame": frame, "uploaded_count": count, "capacity": capacity,
+              "ages": list(map(age, records)), "accepted_by_age": len(live)}
+    if include_particles:
+        result["live_particles"] = [
+            {"age": age(row), "position": row[:3], "velocity": row[4:7],
+             "scale": row[12:16], "random": row[16:20], "birth_matrix": row[32:44]}
+            for row in live
+        ]
+    return result
+
+
+def native_particles(replay, pipe, action):
+    stage = rd.ShaderStage.Vertex
+    attributes = {a.name: a for a in pipe.GetVertexInputs() if a.used and a.perInstance}
+    buffers = pipe.GetVBuffers()
+    block = pipe.GetConstantBlocks(stage)[0].descriptor
+    frame, = struct.unpack("<f", replay.GetBufferData(block.resource, block.byteOffset, 4))
+    count = action.numInstances
+
+    def read(semantic, endianness):
+        attr = attributes[f"attrDataSem{semantic}"]
+        bound = buffers[attr.vertexBuffer]
+        assert attr.format.compCount == 4
+        start = bound.byteOffset + attr.byteOffset + action.instanceOffset * bound.byteStride
+        data = replay.GetBufferData(bound.resourceId, start, (count - 1) * bound.byteStride + 16)
+        return [struct.unpack_from(endianness + "4f", data, i * bound.byteStride) for i in range(count)]
+
+    # Cemu retains CPU-written attribute byte order and translates the GPU's
+    # stream-out writes into Vulkan's native endianness.
+    matrices = list(zip(*(read(semantic, ">") for semantic in (0, 1, 2))))
+    birth_pos, birth_vec = read(6, ">"), read(7, ">")
+    positions, velocities = read(3, "<"), read(4, "<")
+    scale, random = read(11, ">"), read(10, ">")
+    live = []
+    for i in range(count):
+        life = birth_pos[i][3]
+        age = frame - birth_vec[i][3]
+        if 0 <= age < life:
+            live.append({
+                "age": age, "position": positions[i][:3], "velocity": velocities[i][:3],
+                "birth_position": birth_pos[i][:3], "birth_velocity": birth_vec[i][:3],
+                "scale": scale[i], "random": random[i],
+                "birth_matrix": [value for row in matrices[i] for value in row],
+            })
+    live.sort(key=lambda row: row["age"])
+    return {"frame": frame, "uploaded_count": count, "accepted_by_age": len(live),
+            "ages": [row["age"] for row in live], "live_particles": live}
 
 
 def projected_meshes(replay, pipe, action):
@@ -142,7 +187,12 @@ def inspect(replay, report, is_viewer):
         "color_blend": [str(blend.colorBlend.source), str(blend.colorBlend.destination)],
         "alpha_blend": [str(blend.alphaBlend.source), str(blend.alphaBlend.destination)],
     }
-    ages = live_ages(replay, pipe) if is_viewer else None
+    include_particles = os.environ.get("BOTW_FIELD_HAZE_PARTICLES") == "1"
+    ages = None
+    if is_viewer:
+        ages = live_ages(replay, pipe, include_particles)
+    elif include_particles:
+        ages = native_particles(replay, pipe, action)
     meshes = projected_meshes(replay, pipe, action)
 
     def read(stem=None):
