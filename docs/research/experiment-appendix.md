@@ -176,8 +176,21 @@ pass if alpha > uf_alphaTestRef
 ```
 
 This establishes the fragment calculation for the observed variant.
-Mapping the two native vertex alpha varyings and the sampled depth
-convention to the independent GPU path is the next test.
+At (276,234) one native fragment reports `S0.w = 0.1768421`,
+`S1.w = 2.10`, `S4.x = 0.7822162`, PS0/PS1 alpha
+0.8272069/0.4459602 and saturated soft depth. The expression above
+predicts 0.10716224 against the shader's 0.10716224. The static bank's
+constant alpha1 key is 2.10. The alpha0 key interpolation between
+0.8 at normalized age 0.23 and 1.0 at 0.42, multiplied by the
+authored base alpha 0.2, explains 0.1768421 at age 62 of 200.
+
+The visible population has a larger discrepancy than the draw
+counts suggested. E13504 submits 102 instances, each with lifetime 200.
+Its original vertex shader rejects ages outside `[0, life)`. The
+uploaded tick is 1835 and the birth clocks are spaced by five ticks.
+Only 40 of the 102 submitted instances are alive. The viewer probe
+reports 100 live particles after 200 unit steps. Test simulation cadence
+and alpha-age support before changing the material or fog strength.
 
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
