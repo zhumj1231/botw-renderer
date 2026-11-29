@@ -5,7 +5,11 @@ BOTW_STAGE_FIELD_LIGHTING=1 also audits the terrain composition inputs.
 BOTW_STAGE_PAIRS can specify a JSON map of frame IDs to viewer capture paths.
 BOTW_STAGE_NATIVE_BINDINGS_ONLY=1 exports native Pre-Shading uniforms without
 opening a paired viewer capture.
+BOTW_STAGE_SNAPSHOT=original or renderer exports stage images for one side.
+Run with BOTW_STAGE_SNAPSHOT=compare to compare those images without GPU replay.
+Use the same frame selection, options, and fresh BOTW_FOG_OUT for all three runs.
 """
+import base64
 import json, math, os, re, struct, subprocess, sys, traceback
 import statistics
 from pathlib import Path
@@ -986,6 +990,30 @@ def compare(a,b):
     return report
 
 
+def encode_snapshot(data):
+    if isinstance(data, bytes):
+        return {"bytes": base64.b64encode(data).decode("ascii")}
+    if isinstance(data, tuple):
+        return {"tuple": [encode_snapshot(value) for value in data]}
+    if isinstance(data, dict):
+        return {key: encode_snapshot(value) for key, value in data.items()}
+    if isinstance(data, list):
+        return [encode_snapshot(value) for value in data]
+    return data
+
+
+def decode_snapshot(data):
+    if isinstance(data, dict):
+        if list(data) == ["bytes"]:
+            return base64.b64decode(data["bytes"], validate=True)
+        if list(data) == ["tuple"]:
+            return tuple(decode_snapshot(value) for value in data["tuple"])
+        return {key: decode_snapshot(value) for key, value in data.items()}
+    if isinstance(data, list):
+        return [decode_snapshot(value) for value in data]
+    return data
+
+
 with (out/(report_name+".log")).open("w",encoding="utf-8",buffering=1) as log:
     sys.stdout=sys.stderr=log
     try:
@@ -993,10 +1021,22 @@ with (out/(report_name+".log")).open("w",encoding="utf-8",buffering=1) as log:
         capture_pattern = os.environ.get("BOTW_RENDERER_CAPTURE_PATTERN", "renderer-paired-%d_capture.rdc")
         paths = json.loads(os.environ.get("BOTW_STAGE_PAIRS", "{}"))
         frames = tuple(int(value) for value in os.environ.get("BOTW_DAY_NIGHT_FRAMES", "4188,12902").split(","))
+        snapshot = os.environ.get("BOTW_STAGE_SNAPSHOT")
+        assert snapshot in (None, "original", "renderer", "compare"), snapshot
+        assert not (snapshot and native_bindings_only), "snapshot excludes native-bindings-only mode"
         for frame in frames:
-            data=[]
-            inputs = [(True, next(reference.glob("*frame%d.rdc"%frame)))]
-            if not native_bindings_only:
+            snapshot_paths = {side: out / f"stage-{frame}-{side}.json" for side in ("original", "renderer")}
+            if snapshot == "compare":
+                data = [decode_snapshot(json.loads(path.read_text(encoding="utf-8")))
+                        for path in snapshot_paths.values()]
+                report[frame] = compare(*data)
+                print(frame, json.dumps(report[frame]))
+                continue
+            data = []
+            inputs = []
+            if snapshot != "renderer":
+                inputs.append((True, next(reference.glob("*frame%d.rdc" % frame))))
+            if not native_bindings_only and snapshot != "original":
                 inputs.append((False, out / paths.get(str(frame), capture_pattern % frame)))
             for native,path in inputs:
                 cap=rd.OpenCaptureFile()
@@ -1014,9 +1054,13 @@ with (out/(report_name+".log")).open("w",encoding="utf-8",buffering=1) as log:
                 finally:
                     if c: c.Shutdown()
                     cap.Shutdown()
+            if snapshot:
+                snapshot_paths[snapshot].write_text(json.dumps(encode_snapshot(data[0])), encoding="utf-8")
+                continue
             report[frame] = data[0] if native_bindings_only else compare(*data)
             print(frame,json.dumps(report[frame]))
-        (out/(report_name+".json")).write_text(json.dumps(report,indent=2),encoding="utf-8")
+        if report:
+            (out/(report_name+".json")).write_text(json.dumps(report,indent=2),encoding="utf-8")
     except Exception:
         traceback.print_exc()
         sys.exit(1)
