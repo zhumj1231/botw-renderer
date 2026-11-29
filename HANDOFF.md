@@ -3,7 +3,8 @@
 Work in the **botw-renderer** repository on `rendering_deep_dive`. The
 goal is to reproduce the Wii U rendering pipeline and image as closely as the
 evidence allows, measure the cost of the resulting passes, and keep the
-research reproducible. Use Hateno as the first regression scene. The 3D map
+research reproducible. Use the hillside clear/rain pair as the first
+visual acceptance scene. The 3D map
 project and the Unity port are downstream work. Read [CLAUDE.md](CLAUDE.md)
 for repository rules and [README.md](README.md) for general setup. Begin
 each module with the [research index](docs/research/README.md) and its
@@ -22,17 +23,16 @@ For shader-only questions, start with the
 [verified offline SPIR-V cache lookup](docs/research/wiiu-cemu-sessions.md#windows-vulkan-cache-cross-check).
 Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
-night/day. End-to-end acceptance remains 0/3. Advance hillside first:
-the clear DrawTurf probe misses the traced AO blocker, whose native E6069
-uses a 1,515-triangle prefix of the second unsorted template. Both
-6,400-triangle templates now pass byte-level independent verification. The
-[hillside readbacks](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
-record the packed generator, deformation and A/B. Rebuild the live
-128² terrain summary before promoting DrawTurf. Near-rain seed and
-turning wind match all 250 age-valid RNG states and bring the median
-projected centre error to 0.21 px. Inspect its fragment and depth
-coverage. The latest snow-night viewer
-readback confirms the wind-based ad hoc fog fix and validates the baked
+night/day. End-to-end acceptance remains 0/3. Advance hillside first.
+The [terrain-summary control](docs/research/wiiu-fixed-camera-baselines.md#independent-terrain-summary-depth-control)
+rebuilds the E6069 depth blocker within 6.53 mm using the viewer's bake.
+Both 6,400-triangle templates, in their unsorted and Morton orders,
+match the captured payload digests. Expanding the control to seven tiles
+adds false-positive AO, so retain the probe and trace the depth coverage
+and material input before enabling it. Near-rain seed and turning wind
+match all 250 age-valid RNG states and bring the median projected centre
+error to 0.21 px. Inspect its fragment and depth coverage. The latest
+snow-night viewer readback confirms the wind-based ad hoc fog fix and validates the baked
 YFog interval in the controlled run. Keep the YFog flag opt-in because
 the Tarrey controls show a different height component. Use the
 [snow-night fog controls](docs/research/wiiu-fixed-camera-baselines.md#snow-night-global-fog-and-height-fog-controls)
@@ -73,11 +73,14 @@ fixed-pose control inverts the emitter offset. A scoped LCG seed
 now matches all 40 particle random vectors and scales. The matching
 particles differ by 4.90 m in current XZ without wind. The measured
 endpoint wind reduces that to 3.17 m, and a fitted equivalent
-historical wind gives 0.33 m and restores the main hotspot.
-ReducedBuffer replay isolates the remaining excess as summed
-fragment alpha. The localized cube-light formula and native UV
-operations are connected. Both hillside frames now match all 40
-haze RNG and age records in the CPU report. The rain collision
+historical wind gives 0.33 m and restores the main hotspot. The
+[three-interval wind and fragment-alpha controls](docs/research/experiment-appendix.md#combined-rain-control-and-a-tighter-advection-test)
+reduce XZ error to 1.07 cm in the viewer without improving the whole
+screenshot. On the same-fragment replay the native soft-depth factor
+removes 25.62% of crop alpha and the three-interval viewer removes
+42.69%. The depth-independent footprint also differs. The localized
+cube-light formula and native UV operations are connected. Both hillside
+frames match all 40 haze RNG and age records in the CPU report. The rain collision
 A/B reduces mean Y error from 0.644 to 0.117 m when the per-step
 collision is disabled, with the crop RGB MAE falling from 16.17
 to 10.78. View-ray terrain gating improves Y but has little image
@@ -87,9 +90,8 @@ error on native D32, versus 0.170 m on viewer D32 and 0.147 m
 with live-grass depth. Work on shared depth coverage before
 making that gate live. The clear AO audit identifies a class-4
 DrawTurf-signature blocker at E6069 and a separate class-10
-foreground mesh at E2614. Near rain has 240 age-valid viewer
-particles versus 250 native, plus missing XZ stream-out drift.
-The bottom 240 rows still need a controlled coverage replay.
+foreground mesh at E2614. The bottom 240 rows still need a controlled
+coverage replay with the current rain controls.
 
 The hillside [clear/rain checkpoint](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
 isolates ad hoc fog B as the clear far-distance transmission
