@@ -826,6 +826,85 @@ At half pixel (296,236), all controls leave a 9.44–9.56 m
 gap. Check the underlying depth writers before changing the
 half-resolution reduction.
 
+The native NLD reaches E13504 through E11490's copy from
+producer E11481. The full-resolution pixel (592,472) ends
+at 4.76226 m in D32, which agrees with the half-resolution
+NLD read to within 0.002 mm. PixelHistory identifies its
+last writer as E1111, primitive 876 in a 4,476-index draw.
+It is class 10, on the foreground character in the original
+presented image. The class-4 probe (810,490) reproduces
+12.84317 m but yields no PixelHistory entries in this replay.
+
+Cross-check the full crop against the native class readback.
+Of the 4,578 pixels with viewer depth more than 3 m behind
+native, 4,093 are in classes 8/10/12/14 selected by native
+`preshading_shadow_chara`. Class 4 accounts for 460 of
+the mismatches over 25,992 samples. These are diagnostic
+cohorts. The whole-image checkpoint still uses the full frame.
+In the same class-4 cohort, the three-interval viewer's mean
+alpha is 0.00629 versus 0.01798 native, and the depthless
+values are 0.01135 versus 0.02236. This isolates a substantial
+field alpha deficit even without the character-class depth
+outliers. Compare native and viewer vertex varyings before
+changing the soft-depth factor.
+
+#### Per-particle opacity and camera offset
+
+Extract E13504 and the three-interval viewer's post-VS
+vertices. Pair 40 meshes by their UV1 rotation. Across all
+640 paired vertices, UV0 and UV1 component errors are each
+below 4.77e−7. Color0 Alpha differs by at most 7.45e−9 and
+Color1 Alpha is exact. The unmodified viewer still differs
+by 0.17449 MAE in the emitter alpha factor across 320
+matched vertices in front of both cameras.
+
+The native vertex program offsets the particle center
+toward the camera before projecting it or applying the
+distance fade. It also evaluates a per-particle oscillator.
+The archived static input offsets are verified against the
+native shader's 284 uniform uses and the authored blocks:
+
+```text
+center += normalize(eye - center) * animatedSizeX * Static[0xd8]
+phase = Random.x * Static[0xf0] + (age + Static[0xf8]) / Static[0xe8]
+osc = 1 - Static[0xe0] * (0.5 + 0.5 * cos(2*pi*phase))
+fade = saturate((centerZ - 3) / 2) * (1 - saturate((centerZ - 10) / 10))
+Sem4.x = emitterAlpha * fade * osc
+```
+
+In this capture the offset is 0.25, the oscillator depth is
+0.3, its period is 80 ticks, the random multiplier is 1
+and the age offset is 0. The view-depth ranges in the
+static block are `(3,5)` and `(10,20)` m. Expanded vertex
+depth still feeds the per-fragment soft fade.
+
+The scoped vertex shader now uses the authored shift and
+oscillator with the center-depth fade. A fresh independent
+Vulkan capture uses the same 40 particles and three wind
+intervals. Both alpha comparisons below use the same class-4
+mask from the original. Vertex errors use paired vertices
+in front of both views.
+
+| 85916 measurement | Before | After |
+| --- | ---: | ---: |
+| Expanded vertex view-depth MAE, m | 0.69159 | 0.03018 |
+| Emitter alpha factor MAE | 0.17449 | 0.00684 |
+| Class-4 accumulated alpha MAE | 0.01182 | 0.00817 |
+| Class-4 pixels with alpha above 0.005 in both views | 6,471 | 13,165 |
+| Class-4 mean accumulated alpha (native 0.01798) | 0.00629 | 0.01716 |
+| Full presented RGB MAE, UNORM8 codes | 8.690 | 8.410 |
+
+Color and UV errors remain at their earlier values. The
+class-4 mean before the soft factor is 0.02320, versus
+0.02236 native. The full crop gains alpha on character-class
+pixels where the viewer lacks the foreground occluder. The
+full-crop alpha MAE changes from 0.01246 to 0.01347.
+Screen captures also have a small distant-image delta
+outside the effect. Use the vertex and reduced-buffer
+measurements for attribution.
+[Presented image comparison](../../captures/research-figures/hillside-rain-eye-offset-ab.png) ·
+[Alpha decomposition](../../captures/research-figures/hillside-haze-alpha-factor-eye-offset.png)
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·

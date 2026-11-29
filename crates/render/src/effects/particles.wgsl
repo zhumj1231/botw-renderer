@@ -458,6 +458,15 @@ fn vertex(in: Vertex) -> Varyings {
 
     // The local vertex, sized and rotated.
     let size = p.scale.xy * scale_keys.xy * dyn.alpha_scale.yz;
+    let eye = view.world_position;
+    if draw.swizzles.w == 2u {
+        // The localized haze offsets the entire primitive towards the eye
+        // by its animated X size times the authored camera offset.
+        let to_eye = eye - center;
+        if dot(to_eye, to_eye) > 0.0 {
+            center += normalize(to_eye) * (size.x * sf(0xd8u));
+        }
+    }
     let corner = in.position.xy;
     var v = vec3<f32>(
         size.x * (corner.x + sf(0xd0u) * 0.5),
@@ -467,7 +476,6 @@ fn vertex(in: Vertex) -> Varyings {
     );
 
     var angles = rotation_angles(p, age);
-    let eye = view.world_position;
     if billboard == 2u {
         // Y billboard (`vs_e6cc513b8fef`): the angle atan2(c.x − eye.x,
         // eye.z − c.z) taken off the Y angle, i.e. the yaw to the eye added.
@@ -601,15 +609,26 @@ fn vertex(in: Vertex) -> Varyings {
     var factor = dyn.alpha_scale.x;
     // Haze_Far_simple_new's vertex program exports the emitter alpha directly.
     if draw.shape.w != 3u {
+        // FieldHaze_Plus fades the whole primitive using its center depth.
+        // The expanded vertex depth still drives the fragment's soft fade.
+        var fade_z = z;
+        if draw.swizzles.w == 2u {
+            fade_z = -(view.view_from_world * vec4<f32>(center, 1.0)).z;
+            let period = sf(0xe8u);
+            if (flags_a() & 7u) == 1u && period > 0.0 {
+                let phase = r.x * sf(0xf0u) + (age + sf(0xf8u)) / period;
+                factor *= 1.0 - sf(0xe0u) * (0.5 + 0.5 * cos(6.283185307 * phase));
+            }
+        }
         let na = sv2(0x5d0u);
         if na.y > na.x {
-            factor *= saturate((z - na.x) / (na.y - na.x));
+            factor *= saturate((fade_z - na.x) / (na.y - na.x));
         }
         let fa = sv2(0x5d8u);
         // Both rain vertex programs read only the near pair at 0x5d0.
         // The authored 80–100 m far pair is unused by those programs.
         if draw.swizzles.w != 1u && fa.y > fa.x {
-            factor *= 1.0 - saturate((z - fa.x) / (fa.y - fa.x));
+            factor *= 1.0 - saturate((fade_z - fa.x) / (fa.y - fa.x));
         }
         factor *= area_fade;
     }
