@@ -33,7 +33,7 @@ use asset_format::texture::Texture;
 use super::{GrassSettings, GrassWind, InteractMaps, Rng, buffer, lod, wind};
 use crate::heights::HeightSampler;
 
-const SHADER: Handle<Shader> = uuid_handle!("5d1a8c73-0b2e-4f96-8c47-e3a9f1b6d502");
+pub(crate) const SHADER: Handle<Shader> = uuid_handle!("5d1a8c73-0b2e-4f96-8c47-e3a9f1b6d502");
 
 /// Chunk edge in metres: 4 × 4 of the game's tuft tiles.
 const CHUNK: f32 = 4.0 * buffer::TUFT_TILE;

@@ -96,6 +96,7 @@ usage: render [options]
   --terrain-gbuffer  show the experimental terrain G-buffer and class depths
   --temporal-cubemap  enable experimental persistent specular cube publication
   --terrain-deferred  shade the main view's terrain through the experimental G-buffer
+  --field-grass-gbuffer  include live blades and tufts in the experimental field G-buffer
   --local-light-test  add synthetic two-layer lighting with --terrain-deferred
   --local-light-fixture <json>  replay one captured sphere light with --terrain-deferred
   --local-light-fixture-locator <actor>/<prefix>  use the corresponding live locator in the capture fixture
@@ -156,6 +157,7 @@ struct Args {
     profile: bool,
     temporal_cubemap: bool,
     terrain_gbuffer: Option<terrain_gbuffer::TerrainGBuffer>,
+    field_grass_gbuffer: bool,
     screenshot: Option<PathBuf>,
     freeze_animation: bool,
     warm_precipitation: bool,
@@ -191,6 +193,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         profile: false,
         temporal_cubemap: false,
         terrain_gbuffer: None,
+        field_grass_gbuffer: false,
         local_light_test: false,
         local_light_fixture: None,
         local_light_fixture_locator: None,
@@ -290,6 +293,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--locational-light-audit" => args.locational_light_audit = Some(value()?.into()),
             "--terrain-gbuffer" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Preview),
             "--terrain-deferred" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Lighting),
+            "--field-grass-gbuffer" => args.field_grass_gbuffer = true,
             "--screenshot" => args.screenshot = Some(value()?.into()),
             "--freeze-animation" => args.freeze_animation = true,
             "--warm-precipitation" => args.warm_precipitation = true,
@@ -306,6 +310,13 @@ fn parse_args() -> Result<Option<Args>, String> {
     }
     if args.warm_precipitation && !args.freeze_animation {
         return Err("--warm-precipitation requires --freeze-animation".into());
+    }
+    if args.field_grass_gbuffer
+        && (!matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
+            || args.occlusion_culling
+            || grass::grass_prepass_enabled(false))
+    {
+        return Err("--field-grass-gbuffer requires --terrain-deferred without --occlusion-culling or BOTW_GRASS_PREPASS".into());
     }
     if args.sky_cover_fixture.is_some() && args.screenshot.is_none() {
         return Err("--sky-cover-fixture requires --screenshot".into());
@@ -744,7 +755,11 @@ fn main() -> AppExit {
             },
         );
     if let Some(mode) = args.terrain_gbuffer {
-        app.add_plugins(terrain_gbuffer::TerrainGBufferPlugin(mode, args.local_light_test));
+        app.add_plugins(terrain_gbuffer::TerrainGBufferPlugin {
+            mode,
+            local_light_test: args.local_light_test,
+            live_grass: args.field_grass_gbuffer,
+        });
     }
     app.add_plugins(CameraPlugin);
     if args.screenshot.is_none() {

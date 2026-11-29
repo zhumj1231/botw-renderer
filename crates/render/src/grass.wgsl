@@ -15,9 +15,16 @@
 // ground's; color.rgb the map's grass colour there (`.grass.extm`, 0-1),
 // color.a the map's grass (its height / 255, the game's `summary0.w`).
 
+#ifdef FIELD_GEOMETRY
+#import bevy_render::view::View
+
+@group(0) @binding(0) var<uniform> view: View;
+#else
 #import bevy_pbr::{mesh_functions, view_transformations::position_world_to_clip, mesh_view_bindings::view}
+#endif
 #import botw::clouds::CloudParams
 
+#ifndef FIELD_GEOMETRY
 #ifdef PREPASS_PIPELINE
 #import bevy_pbr::prepass_io::VertexOutput
 
@@ -41,6 +48,7 @@ struct Vertex {
 #import botw::clouds::cloud_shadow
 #import botw::look::{read_look_at, apply_haze, sky_cover, field_wetness_at}
 #import botw::deferred_light::{FieldSurface, field_color, game_frame}
+#endif
 #endif
 
 struct GrassSettings {
@@ -137,19 +145,27 @@ fn blade_wind(root: vec2<f32>, phase: f32) -> vec2<f32> {
     return e57.xy * a1 + e57.zw * a2;
 }
 
-@vertex
-fn vertex(vertex: Vertex) -> VertexOutput {
-    var out: VertexOutput;
-    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
-    let base = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0)).xyz;
-    let cell = (world_from_local * vec4<f32>(vertex.tangent.y, 0.0, vertex.tangent.w, 1.0)).xz;
-    let u = 2.0 * vertex.uv.x;
-    let row = 3.0 * (1.0 - vertex.uv.y);
-    let length_byte = floor(vertex.uv_b.y / 256.0);
-    let phase = (vertex.uv_b.y - 256.0 * length_byte) / 255.0;
+struct BladeGeometry {
+    position: vec3<f32>,
+    normal: vec3<f32>,
+    far_mix: f32,
+}
+
+fn deform_blade(
+    base: vec3<f32>,
+    ground: vec3<f32>,
+    cell: vec2<f32>,
+    uv: vec2<f32>,
+    uv_b: vec2<f32>,
+    tangent: vec4<f32>,
+    grass: f32,
+) -> BladeGeometry {
+    let u = 2.0 * uv.x;
+    let row = 3.0 * (1.0 - uv.y);
+    let length_byte = floor(uv_b.y / 256.0);
+    let phase = (uv_b.y - 256.0 * length_byte) / 255.0;
     let length_random = length_byte / 255.0;
-    let sem1 = vec3<f32>(vertex.tangent.x, 0.0, vertex.tangent.z);
-    let grass = vertex.color.a;
+    let sem1 = vec3<f32>(tangent.x, 0.0, tangent.z);
     let lod = settings.lod[u32(settings.flags.z)];
 
     // The game's grass distances scale with k = max(tan 10°, tan(fovy/2)).
@@ -158,14 +174,11 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     // above 0.99 (`0x03925f64`); d here from the cell's middle at the
     // blade's ground.
     // SI-GRS-04: fade without gsys_shape_ex[3].y; no shortening near the camera.
-#ifndef PREPASS_PIPELINE
-    let distance = length(base - view.world_position);
-#endif
     let k = max(MIN_K, 1.0 / view.clip_from_view[1][1]);
     let cell_distance = length(vec3<f32>(cell.x, base.y, cell.y) - view.world_position);
     let size = 1.0 / max(cell_distance * k, 1e-4);
     let share = saturate((size - lod.y) / (lod.x - lod.y));
-    let drawn = share > 0.99 || vertex.uv_b.x < floor(settings.flags.w * share);
+    let drawn = share > 0.99 || uv_b.x < floor(settings.flags.w * share);
     let keep = select(0.0, 1.0, drawn);
 
     // The game's blade (VS `7f39f0470fc4928a`): a third of its length H =
@@ -197,22 +210,42 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     let along = select(select(base, middle, row > 0.0), tip, row > 2.0);
     let position = along + (u - 1.0) * side;
 
-    out.world_position = vec4<f32>(position, 1.0);
-    out.position = position_world_to_clip(position);
-    // The game's blade normal: the ground's plus 0.3 × sat(row/3) × the
-    // upper segment, not normalized.
-    let ground = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
+    // The game adds part of the upper segment to the ground normal.
     let normal = ground + 0.3 * saturate(row / 3.0) * upper * half_length;
+    // How far the blade has turned to the far colour (y): sat(w − r)², r
+    // falling from 1 to 0 until its type's full count ends (`gsys_shape[3]`,
+    // `0x03702c18`). x is unused.
+    let distance = length(base - view.world_position);
+    let last = 1.0 / (k * lod.y);
+    let span = max(last - 1.0 / (k * lod.x), 0.1);
+    let s3 = vec2<f32>(last / span, 1.0 / span);
+    let r = saturate((s3.x - distance * s3.y - 1.0) / (s3.x - 1.0));
+    // SI-GRS-04: fade without gsys_shape_ex[3].y; no shortening near the camera.
+    let far = saturate(lod.z - r);
+    return BladeGeometry(position, normal, far * far);
+}
+
+#ifndef FIELD_GEOMETRY
+@vertex
+fn vertex(vertex: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
+    let base = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0)).xyz;
+    let cell = (world_from_local * vec4<f32>(vertex.tangent.y, 0.0, vertex.tangent.w, 1.0)).xz;
+    let ground = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
+    let blade = deform_blade(base, ground, cell, vertex.uv, vertex.uv_b, vertex.tangent, vertex.color.a);
+    out.world_position = vec4<f32>(blade.position, 1.0);
+    out.position = position_world_to_clip(blade.position);
 #ifdef PREPASS_PIPELINE
 #ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
-    out.world_normal = normal;
+    out.world_normal = blade.normal;
 #ifdef VERTEX_TANGENTS
     // No normal map is bound for blades.
     out.world_tangent = vec4<f32>(1.0, 0.0, 0.0, 1.0);
 #endif
 #endif
 #else
-    out.world_normal = normal;
+    out.world_normal = blade.normal;
 #endif
 #ifdef VERTEX_UVS_A
     out.uv = vertex.uv;
@@ -221,16 +254,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 #ifdef PREPASS_PIPELINE
     out.uv_b = vertex.uv_b;
 #else
-    // How far the blade has turned to the far colour (y): sat(w − r)², r
-    // falling from 1 to 0 until its type's full count ends (`gsys_shape[3]`,
-    // `0x03702c18`). x is unused.
-    let last = 1.0 / (k * lod.y);
-    let span = max(last - 1.0 / (k * lod.x), 0.1);
-    let s3 = vec2<f32>(last / span, 1.0 / span);
-    let r = saturate((s3.x - distance * s3.y - 1.0) / (s3.x - 1.0));
-    // SI-GRS-04: fade without gsys_shape_ex[3].y; no shortening near the camera.
-    let far = saturate(lod.z - r);
-    out.uv_b = vec2<f32>(0.0, far * far);
+    out.uv_b = vec2<f32>(0.0, blade.far_mix);
 #endif
 #endif
 #ifdef VERTEX_COLORS
@@ -245,6 +269,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 #endif
     return out;
 }
+#endif
 
 #ifndef PREPASS_PIPELINE
 // The blade's albedo as the game's G-buffer holds it (layer 0, grass not
@@ -268,17 +293,71 @@ fn blade_gloss(uv: vec2<f32>) -> f32 {
     return floor(25.5 * saturate(uv.x * (10.0 - 20.0 * uv.y) - 3.0)) / 63.0;
 }
 
+fn blade_surface_albedo(uv: vec2<f32>, world: vec3<f32>, map: vec3<f32>, far_mix: f32) -> vec3<f32> {
+    let blade = textureSample(blade_texture, blade_sampler, uv).rgb;
+    // The game reads the map at the blade's root; here at the fragment.
+    // Before the map is filled, the map's grass colour stands in.
+    let mapped = textureSample(ground_map, ground_sampler, world.xz / GROUND_MAP_SPAN).rgb;
+    let ground = select(map, mapped, settings.flags.x > 0.5);
+    return blade_albedo(map, ground, blade, far_mix);
+}
+
+#ifdef FIELD_GEOMETRY
+struct FieldBladeVertex {
+    @invariant @builtin(position) position: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) map: vec3<f32>,
+    @location(4) far_mix: f32,
+}
+
+@vertex
+fn gbuffer_vertex(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(4) tangent: vec4<f32>,
+    @location(5) color: vec4<f32>,
+    @location(7) origin: vec3<f32>,
+) -> FieldBladeVertex {
+    let base = position + origin;
+    let cell = tangent.yw + origin.xz;
+    var ground = normal;
+    if any(normal != vec3<f32>(0.0)) {
+        ground = normalize(normal);
+    }
+    let blade = deform_blade(base, ground, cell, uv, uv_b, tangent, color.a);
+    return FieldBladeVertex(
+        view.clip_from_world * vec4<f32>(blade.position, 1.0),
+        blade.position, blade.normal, uv, color.rgb, blade.far_mix,
+    );
+}
+
+struct FieldBladeGBuffer {
+    @location(0) classification: vec4<f32>,
+    @location(1) albedo: vec4<f32>,
+    @location(3) normal: vec4<f32>,
+}
+
+@fragment
+fn gbuffer_fragment(in: FieldBladeVertex) -> FieldBladeGBuffer {
+    let albedo = blade_surface_albedo(in.uv, in.world, in.map, in.far_mix);
+    let normal = (view.view_from_world * vec4<f32>(normalize(in.normal), 0.0)).xyz;
+    let gloss = round(blade_gloss(in.uv) * 63.0);
+    return FieldBladeGBuffer(
+        vec4<f32>(4.0 / 255.0, 0.0, 0.0, 1.0),
+        vec4<f32>(albedo, 0.0),
+        vec4<f32>(normal * 0.5 + 0.5, gloss * 4.0 / 255.0),
+    );
+}
+#else
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    let blade = textureSample(blade_texture, blade_sampler, in.uv).rgb;
-    // The game reads the map at the blade's root; here at the fragment
-    // (a blade leans well under a cell). Before the map is filled, the
-    // map's grass colour stands in.
     let world = in.world_position.xyz;
-    let mapped = textureSample(ground_map, ground_sampler, world.xz / GROUND_MAP_SPAN).rgb;
-    let ground = select(in.color.rgb, mapped, settings.flags.x > 0.5);
-    let albedo = blade_albedo(in.color.rgb, ground, blade, in.uv_b.y);
+    let albedo = blade_surface_albedo(in.uv, world, in.color.rgb, in.uv_b.y);
     pbr_input.material.base_color = vec4<f32>(albedo, 1.0);
 
     var surface: FieldSurface;
@@ -304,4 +383,5 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(lit, 1.0));
     return out;
 }
+#endif
 #endif

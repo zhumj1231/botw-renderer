@@ -21,6 +21,7 @@ pub(crate) mod turf;
 mod wind;
 
 pub use cards::GrassCards;
+pub(crate) use cards::{GrassCardChunk, SHADER as CARD_SHADER};
 pub use color_map::GrassColorMap;
 pub use interact::{InteractMaps, MowGrass, PressGrass};
 pub use scatter_fixture::CrossCardFixture;
@@ -54,7 +55,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 
 use crate::heights::HeightSampler;
 
-const SHADER: Handle<Shader> = uuid_handle!("0b7d2e94-51c3-4f6a-9e28-3a1c7b5d4e60");
+pub(crate) const SHADER: Handle<Shader> = uuid_handle!("0b7d2e94-51c3-4f6a-9e28-3a1c7b5d4e60");
 
 /// Chunk edge in metres: five of the game's 3 m cells.
 const CHUNK: f32 = 5.0 * lod::CELL;
@@ -201,7 +202,7 @@ impl MaterialExtension for GrassExtension {
     }
 }
 
-fn grass_prepass_enabled(cards: bool) -> bool {
+pub(crate) fn grass_prepass_enabled(cards: bool) -> bool {
     static MODE: LazyLock<Option<std::ffi::OsString>> =
         LazyLock::new(|| std::env::var_os("BOTW_GRASS_PREPASS"));
     MODE.as_deref()

@@ -25,7 +25,9 @@ use bevy::render::view::{
 use bevy::shader::ShaderDefVal;
 
 use crate::grass::turf::{self, TurfGeometry};
-use crate::grass::{CROSS_CARD_SHADER, CrossCardGeometry};
+use crate::grass::{
+    self, CARD_SHADER, CROSS_CARD_SHADER, CrossCardGeometry, GrassCardChunk, GrassChunk,
+};
 use crate::terrain::TerrainTile;
 use crate::terrain_material;
 
@@ -41,7 +43,12 @@ pub(super) enum FieldKind {
     Terrain,
     CrossCard,
     Turf,
+    LiveBlade,
+    LiveCard,
 }
+
+#[derive(Resource)]
+pub(super) struct LiveGrassGeometry;
 
 impl TerrainMeshes {
     pub(super) fn contains(&self, entity: MainEntity) -> bool {
@@ -67,6 +74,13 @@ pub(super) fn extract_meshes(
         >,
     >,
     mut meshes: ResMut<TerrainMeshes>,
+    live_grass: Option<Res<LiveGrassGeometry>>,
+    vegetation: Extract<
+        Query<
+            (Entity, &Mesh3d, &GlobalTransform, Has<GrassChunk>),
+            Or<(With<GrassChunk>, With<GrassCardChunk>)>,
+        >,
+    >,
 ) {
     meshes.0.clear();
     meshes
@@ -81,6 +95,18 @@ pub(super) fn extract_meshes(
             };
             (entity.into(), (mesh.id(), transform.translation(), kind))
         }));
+    if live_grass.is_some() {
+        meshes
+            .0
+            .extend(vegetation.iter().map(|(entity, mesh, transform, blade)| {
+                let kind = if blade {
+                    FieldKind::LiveBlade
+                } else {
+                    FieldKind::LiveCard
+                };
+                (entity.into(), (mesh.id(), transform.translation(), kind))
+            }));
+    }
 }
 
 #[derive(Resource)]
@@ -127,15 +153,28 @@ impl SpecializedMeshPipeline for FieldGeometry {
                 attributes.push(Mesh::ATTRIBUTE_UV_0.at_shader_location(4));
                 (&turf::SHADER, "BOTW_TURF_GBUFFER", None)
             }
+            FieldKind::LiveBlade | FieldKind::LiveCard => {
+                attributes[2] = Mesh::ATTRIBUTE_UV_0.at_shader_location(2);
+                attributes.push(Mesh::ATTRIBUTE_UV_1.at_shader_location(3));
+                attributes.push(Mesh::ATTRIBUTE_COLOR.at_shader_location(5));
+                let shader = if kind == FieldKind::LiveBlade {
+                    attributes.push(Mesh::ATTRIBUTE_TANGENT.at_shader_location(4));
+                    &grass::SHADER
+                } else {
+                    &CARD_SHADER
+                };
+                (shader, "FIELD_GEOMETRY", None)
+            }
         };
         let mesh = layout.0.get_layout(&attributes)?;
+        let live = matches!(kind, FieldKind::LiveBlade | FieldKind::LiveCard);
         let instance = VertexBufferLayout {
             array_stride: size_of::<[f32; 3]>() as u64,
             step_mode: VertexStepMode::Instance,
             attributes: vec![VertexAttribute {
                 format: VertexFormat::Float32x3,
                 offset: 0,
-                shader_location: 3,
+                shader_location: if live { 7 } else { 3 },
             }],
         };
         let defs = vec![
@@ -145,11 +184,15 @@ impl SpecializedMeshPipeline for FieldGeometry {
             ShaderDefVal::UInt("BOTW_FIELD_CLASS".into(), u32::from(FIELD_CLASS)),
         ];
         Ok(RenderPipelineDescriptor {
-            label: Some(if kind == FieldKind::Turf {
-                "field_gbuffer_turf".into()
-            } else {
-                "field_gbuffer_geometry".into()
-            }),
+            label: Some(
+                match kind {
+                    FieldKind::Turf => "field_gbuffer_turf",
+                    FieldKind::LiveBlade => "field_gbuffer_grass_blade",
+                    FieldKind::LiveCard => "field_gbuffer_grass_card",
+                    _ => "field_gbuffer_geometry",
+                }
+                .into(),
+            ),
             layout: vec![self.view.clone(), material],
             vertex: VertexState {
                 shader: shader.clone(),
@@ -241,8 +284,10 @@ pub(super) fn draw_geometry(
     queue: Res<RenderQueue>,
     mut render: RenderContext,
     mut batch: Local<Batch>,
+    live_grass: Option<Res<LiveGrassGeometry>>,
 ) {
     let (mut out, depth, prepass, offset, visible) = view.into_inner();
+    out.geometry_ready = false;
     let (Some(view_binding), Some(visible)) = (views.uniforms.binding(), visible.get::<Mesh3d>())
     else {
         return;
@@ -319,10 +364,23 @@ pub(super) fn draw_geometry(
         &BindGroupEntries::single(view_binding),
     );
     batch.offsets.write_buffer(&device, &queue);
-    if !draws.is_empty() && !batch.reported_geometry {
+    let geometry_ready = !draws.is_empty() && draws.len() == visible_tiles;
+    if live_grass.is_some() && !geometry_ready {
+        // Leave opaque depth untouched while the forward route owns the scene.
+        return;
+    }
+    if geometry_ready && !batch.reported_geometry {
+        let blades = draws
+            .iter()
+            .filter(|draw| draw.kind == FieldKind::LiveBlade)
+            .count();
+        let cards = draws
+            .iter()
+            .filter(|draw| draw.kind == FieldKind::LiveCard)
+            .count();
         info!(
-            "Field G-buffer geometry draws directly to RT0/1/3 ({} visible terrain quadrants)",
-            draws.len()
+            "Field G-buffer geometry draws directly to RT0/1/3 ({} draws, {blades} live blade batches, {cards} live card batches)",
+            draws.len(),
         );
         batch.reported_geometry = true;
     }
@@ -352,7 +410,6 @@ pub(super) fn draw_geometry(
     let Some(offsets) = batch.offsets.buffer() else {
         return;
     };
-    let geometry_ready = !draws.is_empty() && draws.len() == visible_tiles;
     pass.set_vertex_buffer(1, offsets.slice(..));
     for draw in draws {
         pass.set_render_pipeline(draw.pipeline);

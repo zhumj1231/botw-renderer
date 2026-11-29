@@ -13,11 +13,17 @@
 // scales it; normal the ground's; color.rgb the map's
 // grass colour there (`.grass.extm`, 0-1), color.a the tuft's type (0 or 1).
 
+#ifdef FIELD_GEOMETRY
+#import bevy_render::view::View
+@group(0) @binding(0) var<uniform> view: View;
+#else
 #import bevy_pbr::{
     mesh_functions,
     view_transformations::position_world_to_clip,
     mesh_view_bindings::{globals, view},
 }
+#endif
+#ifndef FIELD_GEOMETRY
 #ifdef PREPASS_PIPELINE
 #import bevy_pbr::prepass_io::VertexOutput
 #ifdef PREPASS_FRAGMENT
@@ -43,6 +49,7 @@ struct Vertex {
 #import botw::clouds::cloud_shadow
 #import botw::look::{read_look_at, apply_haze, sky_cover, field_wetness_at}
 #import botw::deferred_light::{FieldSurface, field_color, game_frame, main_light}
+#endif
 #endif
 #import botw::clouds::CloudParams
 
@@ -129,84 +136,106 @@ fn tuft_gust(root: vec3<f32>, amount: f32, mown: f32, to_light: vec3<f32>) -> f3
     return gust * saturate(200.0 - 200.0 * abs(to_light.x));
 }
 
-@vertex
-fn vertex(vertex: Vertex) -> VertexOutput {
-    var out: VertexOutput;
-    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
-    let base = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0)).xyz;
-    let along = 1.0 - vertex.uv.y;
-    let ground = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
+struct DeformedTuft {
+    position: vec3<f32>,
+    normal: vec3<f32>,
+    uv: vec2<f32>,
+    uv_b: vec2<f32>,
+    slope: f32,
+}
 
-    // The game's tuft size: sat((F₁ − d)/L₁)·sat((d − N₁)/L₂) (the vertex
-    // shader's `gsys_shape[3]`, `0x03704e10`), every distance × tan 25°/k,
-    // k = max(tan 10°, tan(fovy/2)).
+// Shared card deformation for the forward/prepass and live G-buffer paths.
+fn deform_tuft(base: vec3<f32>, ground: vec3<f32>, uv: vec2<f32>, uv_b: vec2<f32>, color: vec4<f32>) -> DeformedTuft {
+    let along = 1.0 - uv.y;
     let distance = length(base - view.world_position);
-    // SI-GRS-05: grass LOD k from the viewer's 45 degree FOV.
-    let lod = settings.lod[select(0u, 1u, vertex.color.a >= 0.5)] * (REFERENCE_K / max(MIN_K, 1.0 / view.clip_from_view[1][1]));
+    let lod = settings.lod[select(0u, 1u, color.a >= 0.5)] *
+        (REFERENCE_K / max(MIN_K, 1.0 / view.clip_from_view[1][1]));
     let keep = saturate((lod.z - distance) / lod.w) * saturate((distance - lod.x) / lod.y);
-
-    // Mown tufts: `grass_mow_wide` y × clamp(x, 0.35, 1.35), half where .w
-    // is 0 (the wide map, 1 m texels, remembers cuts over 512 m).
-    let wide = textureSampleLevel(mow_wide_texture, mow_wide_sampler, base.xz * settings.maps[2].xy + settings.maps[2].zw, 0.0);
+    let wide = textureSampleLevel(mow_wide_texture, mow_wide_sampler,
+        base.xz * settings.maps[2].xy + settings.maps[2].zw, 0.0);
     let standing = 0.5 + 0.5 * wide.w;
     let mown = standing * wide.y * clamp(wide.x, 0.35, 1.35);
-    // Pressed flat (`grass_lie`), fading out over the map's outer tenth.
     let lie_uv = base.xz * settings.maps[0].xy + settings.maps[0].zw;
     let pressed = textureSampleLevel(lie_texture, lie_sampler, lie_uv, 0.0).xy;
     let lie_edge = saturate(5.0 - abs(10.0 * lie_uv - 5.0));
-    let lie = vec2<f32>(2.0 * pressed.x - 1.0, 1.0 - 2.0 * pressed.y) * standing * lie_edge.x * lie_edge.y;
-
-    // The game's tuft wind: the bend b (metres, x and z) is the swell along
-    // the current and the previous direction (0.3 × the type's full height
-    // × the swell) plus 0.15 × the gust, weighted by the two directions
-    // (e57); the grass's lie adds to it.
+    let lie = vec2<f32>(2.0 * pressed.x - 1.0, 1.0 - 2.0 * pressed.y) *
+        standing * lie_edge.x * lie_edge.y;
+    // `clouds.sun` is the direction toward the sun; the shader's light
+    // vector points from the tuft toward the sun, hence the negation.
     let to_light = -normalize(clouds.sun.xyz);
-    let gust = tuft_gust(base, vertex.uv_b.y, mown, to_light);
-    let lift = 0.3 * vertex.uv_b.x * settings.swell.z;
+    let gust = tuft_gust(base, uv_b.y, mown, to_light);
+    let lift = 0.3 * uv_b.x * settings.swell.z;
     let a1 = 0.15 * gust + lift * swell_along(settings.wind[0].yz, base.xz);
     let a2 = 0.15 * gust + lift * swell_along(settings.wind[1].yz, base.xz);
     let bend = lie + settings.wind[2].xy * a1 + settings.wind[2].zw * a2;
-    // The point h up the tuft stands along the ground's normal leaned by
-    // 2h·b: P = root + h·normalize(n + 2h·b).
-    // The tuft's share f = grass × mown × keep (the game's `s0.w·m·r₃`).
-    let size = keep * mown * vertex.uv_b.y;
-    let h = along * vertex.uv_b.x * size;
+    let size = keep * mown * uv_b.y;
+    let h = along * uv_b.x * size;
     let position = base + h * normalize(ground + 2.0 * h * vec3<f32>(bend.x, 0.0, bend.y));
-
-    out.world_position = vec4<f32>(position, 1.0);
-    out.position = position_world_to_clip(position);
-    // The tuft's normal before the pixel shader's blend (the vertex shader's
-    // `Sem3`): the ground's plus the bend × (1 − v), drawn a tenth of the
-    // gust towards the light's direction.
-#ifdef VERTEX_NORMALS
     let bent = ground + along * vec3<f32>(bend.x, 0.0, bend.y);
-    out.world_normal = mix(bent, to_light, 0.1 * gust);
-#endif
-#ifdef VERTEX_UVS_A
-    // The tuft sinks into the ground rather than shrinking: its texture's v
-    // is scaled with its height (`Sem1.y = v·size`), so the top keeps its
-    // scale and the rest is below the ground.
-    out.uv = vec2<f32>(vertex.uv.x, vertex.uv.y * size);
-#endif
-#ifdef VERTEX_UVS_B
-    // The gust (y); x is unused.
-    out.uv_b = vec2<f32>(0.0, gust);
-#endif
-#ifdef VERTEX_COLORS
-    // The map's colour; in alpha the slope's cut (the game's `Sem2.w`):
-    // tufts fade out of the alpha test where the ground's normal falls
-    // below y 0.6 (the tuft's type is the vertex shader's only).
-    out.color = vec4<f32>(vertex.color.rgb, min(1000.0 * ground.y - 600.0, 1.0));
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
-    out.instance_index = vertex.instance_index;
-#endif
-    return out;
+    // Match the original vertex Sem3 exactly: the gust pulls the normal
+    // toward the sun direction before the fragment sheen blend.
+    let normal = mix(bent, to_light, 0.1 * gust);
+    return DeformedTuft(position, normal, vec2<f32>(uv.x, uv.y * size),
+        vec2<f32>(0.0, gust), min(1000.0 * ground.y - 600.0, 1.0));
 }
 
 // Cross1/2 alpha test: Sem2.w times the texture's alpha.
 fn outside_tuft(alpha: f32, slope: f32) -> bool {
     return alpha * slope < 0.5;
+}
+
+// The tuft's albedo as the game's G-buffer holds it.
+fn tuft_albedo(map: vec3<f32>, tuft_green: f32) -> vec3<f32> {
+    var shift = map - MAP_GREEN;
+    var g = tuft_green;
+    if shift.y < 0.0 {
+        shift = vec3<f32>(shift.x * 1.15, shift.y * 0.95, shift.z);
+        g = 0.1 * (g - 0.09) + 0.09;
+    }
+    return TUFT_GREEN + shift * saturate(min(8.0 * g - 0.08, 0.8));
+}
+
+// The tuft's normal as the game's G-buffer holds it.
+fn tuft_normal(bent: vec3<f32>, to_camera: vec3<f32>, to_light: vec3<f32>, gust: f32, v: f32) -> vec3<f32> {
+    let half_vector = normalize(to_camera + to_light);
+    return normalize(mix(bent, half_vector, saturate(min(gust, 1.0 - 2.0 * v))));
+}
+
+#ifndef FIELD_GEOMETRY
+@vertex
+fn vertex(vertex: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
+    let base = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0)).xyz;
+    let ground = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
+    let deformed = deform_tuft(base, ground, vertex.uv, vertex.uv_b, vertex.color);
+
+    out.world_position = vec4<f32>(deformed.position, 1.0);
+    out.position = position_world_to_clip(deformed.position);
+#ifdef VERTEX_NORMALS
+    out.world_normal = deformed.normal;
+#endif
+
+#ifdef VERTEX_UVS_A
+    // The tuft sinks into the ground rather than shrinking: its texture's v
+    // is scaled with its height (`Sem1.y = v·size`), so the top keeps its
+    // scale and the rest is below the ground.
+    out.uv = deformed.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    // The gust (y); x is unused.
+    out.uv_b = deformed.uv_b;
+#endif
+#ifdef VERTEX_COLORS
+    // The map's colour; in alpha the slope's cut (the game's `Sem2.w`):
+    // tufts fade out of the alpha test where the ground's normal falls
+    // below y 0.6 (the tuft's type is the vertex shader's only).
+    out.color = vec4<f32>(vertex.color.rgb, deformed.slope);
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = vertex.instance_index;
+#endif
+    return out;
 }
 
 #ifdef PREPASS_PIPELINE
@@ -231,29 +260,6 @@ fn fragment(in: VertexOutput) {
 }
 #endif
 #else
-
-// The tuft's albedo as the game's G-buffer holds it (grass not mown): the
-// base colour shifted by the map's colour against the reference, as far
-// as the tuft's green reaches (its colour is not read, only green and
-// alpha).
-fn tuft_albedo(map: vec3<f32>, tuft_green: f32) -> vec3<f32> {
-    var shift = map - MAP_GREEN;
-    var g = tuft_green;
-    if shift.y < 0.0 {
-        shift = vec3<f32>(shift.x * 1.15, shift.y * 0.95, shift.z);
-        g = 0.1 * (g - 0.09) + 0.09;
-    }
-    return TUFT_GREEN + shift * saturate(min(8.0 * g - 0.08, 0.8));
-}
-
-// The tuft's normal as the game's G-buffer holds it: over the upper half
-// the gust blends the bent normal towards the half vector between the
-// camera and the light (the vertex shader's `Sem4`, there from the tuft's
-// root, here from the pixel), so a gust lights the tufts' sheen.
-fn tuft_normal(bent: vec3<f32>, to_camera: vec3<f32>, to_light: vec3<f32>, gust: f32, v: f32) -> vec3<f32> {
-    let half_vector = normalize(to_camera + to_light);
-    return normalize(mix(bent, half_vector, saturate(min(gust, 1.0 - 2.0 * v))));
-}
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -291,5 +297,67 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(lit, 1.0));
     return out;
+}
+#endif
+
+#endif
+
+#ifdef FIELD_GEOMETRY
+
+// Live GrassCross cards use world-space chunk meshes (Transform::IDENTITY),
+// so no instance translation is required. Keep the card mesh locations:
+// position 0, normal 1, UV0 2, UV1 3, colour 7.
+struct GeometryVertex {
+    @invariant @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec3<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(5) color: vec4<f32>,
+}
+
+@vertex
+fn gbuffer_vertex(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(5) color: vec4<f32>,
+) -> GeometryVertex {
+    let base = position;
+    let ground = normalize(normal);
+    let deformed = deform_tuft(base, ground, uv, uv_b, color);
+    return GeometryVertex(view.clip_from_world * vec4<f32>(deformed.position, 1.0),
+        deformed.position, deformed.normal, deformed.uv, deformed.uv_b,
+        vec4<f32>(color.rgb, deformed.slope));
+}
+
+struct GeometryGBuffer {
+    @location(0) classification: vec2<f32>,
+    @location(1) albedo: vec4<f32>,
+    @location(3) normal: vec4<f32>,
+}
+
+@fragment
+fn gbuffer_fragment(in: GeometryVertex) -> GeometryGBuffer {
+    let texel = textureSample(tuft, tuft_sampler, in.uv);
+    if outside_tuft(texel.a, in.color.a) {
+        discard;
+    }
+    let to_camera = normalize(view.world_position - in.world_position);
+    // The geometry pass only has the sky's sun direction. Compare the
+    // active field-light direction for twilight and night separately.
+    let to_light = normalize(clouds.sun.xyz);
+    let normal = select(in.world_normal,
+        tuft_normal(in.world_normal, to_camera, to_light, in.uv_b.y, in.uv.y),
+        in.uv_b.y > 0.0);
+    let view_normal = (view.view_from_world * vec4<f32>(normalize(normal), 0.0)).xyz;
+    let gloss = floor(19.125 * saturate(1.0 - 2.0 * in.uv.y));
+    let albedo = tuft_albedo(in.color.rgb, texel.g);
+    return GeometryGBuffer(
+        vec2<f32>(f32(#{BOTW_FIELD_CLASS}) / 255.0, 0.0),
+        vec4<f32>(albedo, 0.0),
+        vec4<f32>(view_normal * 0.5 + vec3<f32>(0.5), gloss * 4.0 / 255.0),
+    );
 }
 #endif

@@ -33,20 +33,27 @@ pub enum TerrainGBuffer {
     Lighting,
 }
 
-pub struct TerrainGBufferPlugin(pub TerrainGBuffer, pub bool);
+pub struct TerrainGBufferPlugin {
+    pub mode: TerrainGBuffer,
+    pub local_light_test: bool,
+    pub live_grass: bool,
+}
 
 impl Plugin for TerrainGBufferPlugin {
     fn build(&self, app: &mut App) {
         load_internal_asset!(app, SHADER, "terrain_gbuffer.wgsl", Shader::from_wgsl);
         app.add_plugins(ExtractComponentPlugin::<TerrainGBuffer>::default());
-        if matches!(self.0, TerrainGBuffer::Lighting) {
+        if matches!(self.mode, TerrainGBuffer::Lighting) {
             app.add_plugins(lighting::TerrainLightingPlugin {
-                local_light_test: self.1,
+                local_light_test: self.local_light_test,
             });
         }
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
+        if self.live_grass {
+            render_app.insert_resource(geometry::LiveGrassGeometry);
+        }
         render_app
             .init_resource::<geometry::TerrainMeshes>()
             .add_systems(ExtractSchedule, geometry::extract_meshes)

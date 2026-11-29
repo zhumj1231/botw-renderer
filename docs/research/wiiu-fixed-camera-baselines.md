@@ -266,6 +266,16 @@ Locate the writers before changing terrain's constant flag.
 replays the receiver probes and compares the two stage snapshots.
 Take the viewer event ID from its exported stage snapshot.
 
+With `--terrain-deferred --field-grass-gbuffer`, the viewer
+reuses the live blade and card meshes, placement, deformation
+and material data. The field geometry pass writes class 4,
+albedo and normal/gloss with material flag 0, and publishes the
+vegetation depth before Expand. The rain control drew 10 live
+blade batches and 9 card batches with 40 terrain draws. It
+reached the deferred lighting and HDR composition passes.
+Leave the separate `BOTW_GRASS_PREPASS` and GPU occlusion
+culling off for this control.
+
 ### Camera precipitation in fixed screenshots
 
 Keep the registered camera, clock and preset for 85916 and
