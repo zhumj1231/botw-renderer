@@ -11,8 +11,16 @@ use super::Tile;
 use crate::grass::{buffer::SeadRandom, wind::SwellTexture};
 use crate::heights::HeightSampler;
 
-const TEMPLATE_SIZE: usize = 6400;
+const TEMPLATE_SIZE: usize = super::MAX_PER_TILE;
 const SUMMARY_PITCH: f32 = 0.375;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DrawRange {
+    first_triangle: usize,
+    morton_order: bool,
+    length_focus_uv: [f32; 2],
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +62,9 @@ impl Native {
             return Err("invalid DrawTurf control parameters or binned tile".into());
         }
         let templates = templates();
+        let template = &templates[self.template];
+        let mut sorted = template.clone();
+        sorted.sort_by_key(morton_bin);
         let swell = SwellTexture::new();
         let mut summary = Summary {
             terrain,
@@ -62,7 +73,7 @@ impl Native {
         };
         tiles
             .iter()
-            .map(|tile| self.mesh(&mut summary, &swell, tile, &templates[self.template]))
+            .map(|tile| self.mesh(&mut summary, &swell, tile, template, &sorted))
             .collect()
     }
 
@@ -72,14 +83,27 @@ impl Native {
         swell: &SwellTexture,
         tile: &Tile,
         template: &[[u8; 6]],
+        sorted: &[[u8; 6]],
     ) -> Result<Mesh, String> {
+        let (sequence, first, focus) = match tile.native_draw.as_ref() {
+            Some(draw) => (
+                if draw.morton_order { sorted } else { template },
+                draw.first_triangle,
+                Vec2::from_array(draw.length_focus_uv),
+            ),
+            None => (template, 0, Vec2::from_array(self.length_focus_uv)),
+        };
+        if !focus.is_finite() || first > sequence.len().saturating_sub(tile.triangles) {
+            return Err("invalid DrawTurf template range or length focus".into());
+        }
+        let records = &sequence[first..first + tile.triangles];
         let count = tile.triangles * 3;
         let mut positions = Vec::with_capacity(count);
         let mut normals = Vec::with_capacity(count);
         let mut colors = Vec::with_capacity(count);
         let eye = Vec3::from_array(self.eye);
         let origin = Vec2::from_array(tile.origin);
-        for &[x, z, phase, length, lean_x, lean_z] in &template[..tile.triangles] {
+        for &[x, z, phase, length, lean_x, lean_z] in records {
             let uv = Vec2::new(f32::from(x), f32::from(z)) / 255.0;
             let xz = origin + (2.0 * uv - 0.5) * super::SIZE;
             let (height, normal) = summary
@@ -89,7 +113,7 @@ impl Native {
             let to_root = root - eye;
             let fade = (10.0 * normal.y - 6.0).clamp(0.0, 1.0);
             let side = Vec2::new(-to_root.z, to_root.x).normalize_or_zero() * (0.012 * fade);
-            let relative = uv - Vec2::from_array(self.length_focus_uv);
+            let relative = uv - focus;
             let length =
                 f32::from(length) / 255.0 * 0.1 * (3.0 - 2.5 * relative.length_squared()).max(1.0);
             let phase = f32::from(phase) / 255.0;
@@ -192,6 +216,11 @@ fn gaussian_pair(rng: &mut SeadRandom) -> Vec2 {
     Vec2::new(sample(), sample())
 }
 
+fn morton_bin(record: &[u8; 6]) -> u8 {
+    let [x, z] = [record[0], record[1]].map(|code| (code.saturating_sub(64) / 32).min(3));
+    (x & 1) | ((z & 1) << 1) | ((x & 2) << 1) | ((z & 2) << 2)
+}
+
 fn templates() -> [Vec<[u8; 6]>; 2] {
     let mut rng = SeadRandom::new(0x0123_4567);
     let mut cluster_rng = SeadRandom::new(0x9876_5432);
@@ -239,14 +268,25 @@ fn templates() -> [Vec<[u8; 6]>; 2] {
 mod tests {
     #[test]
     fn both_drawturf_templates_match_the_verified_payloads() {
-        let digests = super::templates().map(|records| {
-            records
-                .iter()
-                .flatten()
-                .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
-                    (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
-                })
+        let digests = super::templates().map(|mut records| {
+            let digest = |records: &[[u8; 6]]| {
+                records
+                    .iter()
+                    .flatten()
+                    .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+                        (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+                    })
+            };
+            let unsorted = digest(&records);
+            records.sort_by_key(super::morton_bin);
+            [unsorted, digest(&records)]
         });
-        assert_eq!(digests, [0xe849_434d_0db3_15ee, 0x3e77_e529_d875_65bb]);
+        assert_eq!(
+            digests,
+            [
+                [0xe849_434d_0db3_15ee, 0xbda6_f2ef_2a93_cbe2],
+                [0x3e77_e529_d875_65bb, 0x5e97_bd92_82c2_e9b7],
+            ],
+        );
     }
 }

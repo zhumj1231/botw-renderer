@@ -36,6 +36,7 @@ struct Tile {
     /// Submitted triangle count from each Morton bin. Legacy fixtures sample
     /// the same total over the whole tile.
     bins: Option<[u16; 16]>,
+    native_draw: Option<native::DrawRange>,
 }
 
 impl Tile {
@@ -87,6 +88,7 @@ impl TurfFixture {
             || state.tiles.iter().any(|tile| {
                 !(1..=MAX_PER_TILE).contains(&tile.triangles)
                     || !tile.origin.iter().all(|axis| axis.is_finite())
+                    || (tile.native_draw.is_some() && state.native.is_none())
                     || tile.bins.is_some_and(|bins| {
                         bins.into_iter().map(usize::from).sum::<usize>() != tile.triangles
                     })
@@ -95,7 +97,8 @@ impl TurfFixture {
             return Err("invalid turf lean, tile origin or triangle count".into());
         }
         if let Some(native) = state.native {
-            return native.build(terrain, &state.tiles)
+            return native
+                .build(terrain, &state.tiles)
                 .map(|meshes| Self { meshes, lean: Vec2::ZERO });
         }
 
@@ -198,6 +201,7 @@ impl TurfFixture {
                     origin: (cell.as_vec2() * SIZE).to_array(),
                     triangles: CANDIDATES_PER_CELL,
                     bins: None,
+                    native_draw: None,
                 };
                 let seed = (cell.x as u32).wrapping_mul(0x9e37_79b9)
                     ^ (cell.y as u32).wrapping_mul(0x85eb_ca6b);

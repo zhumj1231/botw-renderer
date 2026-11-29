@@ -955,6 +955,48 @@ error and red marks increased error. The
 [local presented-image comparison](../../captures/research-figures/hillside-native-baked-turf.png)
 shows the tile's contribution at display scale.
 
+##### Adjacent tile submission control
+
+E6036–E6084 contains 17 matching submissions, 3,903
+triangles and seven 3 m tiles. Six draws take a prefix of
+template 1. The remaining eleven draw the tile at
+XZ (3186, −1653) m in stable Morton order. Sort by the
+interleaved two-bit coordinates
+`clamp(floor((packedXZ - 64) / 32), 0, 3)`.
+Both sorted 153,600-byte payloads match the captured SHA-256.
+The eleven draws start at their respective bin boundaries.
+All counts admit the same per-tile multiplier
+`[0.089285714, 0.089449541)` in `floor(bin_size * multiplier)`.
+The measurement covers this draw run. The CPU rules for
+selecting the multiplier and visible bins remain open.
+
+Each fixture tile may now specify
+`native_draw: { first_triangle, morton_order, length_focus_uv }`.
+Use a triangle offset relative to the selected template or
+its stable Morton ordering. Export the ranges with
+[`read_turf_draw_ranges.py`](../../tools/research/read_turf_draw_ranges.py).
+For each 78333 draw, divide `first_vertex` by 19,200.
+Quotients 1 and 3 select the unsorted and sorted templates,
+respectively. Divide the remainder by 3 for `first_triangle`.
+Use the reported triangle count, XZ origin and length focus.
+The group shares the earlier control's
+wind and terrain-summary parameters. It still uses the same
+approximate normals, neutral mow and debug material colors.
+
+| Common 78333 receiver cohort | Samples | Stock MAE | One-tile MAE | Seven-tile MAE |
+| --- | ---: | ---: | ---: | ---: |
+| All matched | 15,510 | 9.225 | 9.492 | 9.593 |
+| Native AO-active, neutral in stock | 1,192 | 120.033 | 117.951 | 116.970 |
+| Native AO-neutral | 14,318 | 0.000 | 0.463 | 0.654 |
+
+All columns use the same Class/Depth cohort and UNORM8
+Expand B error. Expanding the group raises the number of
+changed native-neutral receivers from 40 to 58. The local
+blocker stays within 6.53 mm, with the same receiver code
+13 versus 41. Hold the default grass path and use the
+per-draw controls to distinguish coverage errors from the
+underlying grass material and terrain sampling.
+
 #### Rainy hillside air moisture control
 
 Frame 85916's native Pre-Shading E10343 has ad hoc B strength
