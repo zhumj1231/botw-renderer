@@ -523,16 +523,38 @@ the array from owner `+0xc04` using a 59×59 grid and
 0x14-byte records. It enters DrawCross only when the byte
 at tile `+0x0f` is at least 8. The initialization at
 `0x03924ef0` clears the distance and the nested selector.
-`0x0391e0f8–0x0391e100` increments the eligibility byte
-for each successful `0x03923880` query of resource type
-0x12. `0x0391e1bc` stores the distance halfword returned
-through the stack after `0x03923868`. The selector writer at
-`0x03920348` quantizes a result from `0x035c6a94` /
-`0x035c6ef0` with nested-record byte `+0x3d` as an input.
-Resolve that indexed resource and the distance helper before
-constructing live DrawCross tile records from the bake. The
-separate viewer `TeraGrass/Cross1` and `Cross2` share
-neither eligibility nor template placement.
+The JP v208 writer initializes a scratch flag byte to `0x18`
+at `0x0391dc2c–0x0391dc38`. In the audited four-corner branch,
+`0x0391deb8–0x0391def0` takes the cross case only when all four
+addressed corner words are nonzero. At `0x0391e0e8`, `0x12`
+is a mask on that scratch byte. `0x03923880` requires every
+bit in the mask, using AND, XOR and count-leading-zero. The
+previous check excludes the `0x20` bit. If both pass,
+`0x0391e0f8–0x0391e100` increments the tile's eligibility byte.
+The complete corner-data producer, alternate branches and
+the counter's lifetime remain open.
+
+The distance helper `0x03923868` branches to `0x03c6fd44`.
+Paired-single loads and subtraction produce the XYZ deltas.
+The sum-of-squares sequence at `0x03c6fd78–0x03c6fd80`
+includes all three components. The caller writes distance
+as a u16 code with a 1,000 m scale at `0x0391e1bc`.
+It forms the candidate height from the minimum and maximum
+of four masked corner values. The selector writer at
+`0x03920348` remains separate and takes nested-record byte
+`+0x3d` as an input. Run `verify_grass_scatter_rpx.py`
+against the local JP v208 update RPX to check these signatures.
+
+For the 19 partially drawn 10 m tiles in 4188, use the XZ
+cell center and the midpoint of sampled corner height extrema
+from the viewer's own baked terrain. Its distance code equals
+the recovered native code in 17 cases and is one code low in
+the other two. Sampling the height at the XZ center instead
+matches only 13 cases, with errors from -9 to +10 codes.
+The same four-corner min/max comparison with a texel-center
+height phase also matches 17/19. This validates a useful
+independent distance input while the specific height producer
+and eligibility remain unverified.
 
 #### Ground-cover material and replay inputs
 

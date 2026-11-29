@@ -84,7 +84,44 @@ def audit(sections):
             "card_packing_half_width": half_width,
             "distance_ramp": {"far_at_reference_fov_m": 46.0, "span_m": 35.0},
             "predicted_width_m_at_10m_tile": 10 * 4 * half_width * (u[1] - u[0]),
-            "virtual_methods": {hex(slot): hex(target) for slot, target in functions.items()}}
+            "virtual_methods": {hex(slot): hex(target) for slot, target in functions.items()},
+            "tile_writer": audit_cross_record_writer(sections)}
+
+
+def audit_cross_record_writer(sections):
+    def words(address, count):
+        return read_at(sections, ">{}I".format(count), address)
+
+    # The writer uses a scratch flag byte initialized to 0x18.
+    assert words(0x0391DC2C, 4) == (0x38A00018, 0x895B000E, 0x3AA90001, 0x98A90001)
+    # A zero at any of four corners branches away from setting up the cross case.
+    for address in (0x0391DEC0, 0x0391DECC, 0x0391DED8, 0x0391DEE4):
+        assert words(address, 1)[0] & 0xFFFF0000 == 0x41820000
+    assert words(0x0391DEEC, 2) == (0x38800002, 0x48006061)
+    # 0x392386c tests a nonempty intersection, 0x3923880 requires all bits.
+    assert words(0x0392386C, 4) == (0x88030000, 0x7C002038, 0x3180FFFF, 0x7C6C0110)
+    assert words(0x03923880, 5) == (0x89830000, 0x7D802038, 0x7C002278, 0x7C0C0034, 0x5583D97E)
+    assert words(0x0391E0E8, 7) == (
+        0x38800012, 0x48005795, 0x2C030000, 0x41820010, 0x893B000F, 0x39290001, 0x993B000F,
+    )
+    # Distance uses X, Y and Z. The writer quantizes it to metres / 1000 in a u16.
+    assert words(0x03923868, 1) == (0x4834C4DC,)
+    assert words(0x03C6FD44, 7) == (
+        0xE0430004, 0xE0640004, 0x10C21828, 0xE0830000, 0xE0A40000, 0x10C601B2, 0x10E42828,
+    )
+    assert words(0x03C6FD78, 3) == (0x102731FA, 0xEDAB5828, 0x10213194)
+    assert words(0x0391E1BC, 1) == (0xB13B0010,)
+    distance_range = read_at(sections, ">f", 0x10339488)[0]
+    assert distance_range == 1000.0
+    return {
+        "scratch_byte_initial": "0x18",
+        "cross_required_mask": "0x12",
+        "excluded_mask": "0x20",
+        "eligibility_counter_offset": "0x0f",
+        "distance_offset": "0x10",
+        "distance_components": "xyz",
+        "distance_quantization_range_m": distance_range,
+    }
 
 
 def audit_turf(sections):

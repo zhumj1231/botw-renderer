@@ -2620,6 +2620,30 @@ to 17.15. The warmup also changes particle draws
 that can share the RNG. This is an exploratory
 appearance check with no asset or runtime default change.
 
+#### Tarrey daytime ground-cover comparison
+
+At the 4188 fixed camera and 17:30 with the same terrain bake, the
+`--grass-turf-probe` control increases full presented RGB MAE
+from 12.56 to 12.57 codes. Reconstructing DrawCross from its
+verified templates and the existing captured tile parameters,
+using `--cross-card-fixture`, reaches 12.38 instead.
+Full presented measurements include the HUD and character.
+The foreground and mid-ground figures below avoid those regions.
+
+| 1280×720 ROI (exclusive end) | Stock | Grass turf probe | DrawCross tile control |
+| --- | ---: | ---: | ---: |
+| x=0–470, y=525–720 | 11.89 | 12.01 | 10.95 |
+| x=280–581, y=450–525 | 7.94 | 7.98 | 7.67 |
+| x=740–962, y=455–565 | 11.72 | 11.77 | 10.40 |
+
+DrawCross changes 73,019 displayed pixels, including 22,769 in the
+left foreground. Its coverage restores visible clumps near the
+path. The [tile record writer](wiiu-deferred-shading.md#jp-v208-cpu-cross-card-templates)
+shows an eligibility mask and a camera-distance halfword. The
+independent distance approximation matches 17 of the 19 audited
+partial tiles before changing card counts. Match tile eligibility
+and corner inputs before making runtime DrawCross the default.
+
 #### Tarrey static-model emission units
 
 Baked object emission is expressed in frame units. `cpu_material`
