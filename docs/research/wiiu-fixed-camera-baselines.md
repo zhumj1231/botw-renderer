@@ -455,6 +455,49 @@ in this capture. The viewer's frozen warmup starts with zero
 smoothed wind. Use the recovered wind as a controlled simulation
 input before pursuing seed or emission-shape differences.
 
+For that A/B, keep the age-phase flag and set
+`BOTW_PRECIPITATION_WARM_WIND=1.512171984,1.667714238,0.984726548,0.174107909`.
+The values are open and sheltered speed in the particle manager's
+mapped units followed by the world-space XZ direction. They apply
+only during the camera precipitation warmup. The independent simulation
+generates its own particle inputs in both runs.
+
+| 85916 condition | Mean local velocity XZ, ages 1–24 (m/tick) | Near HDR pixels at delta ≥ 1/256 in bottom 240 rows | Far HDR pixels at delta ≥ 1/256 over full frame |
+| --- | ---: | ---: | ---: |
+| Native | (0.051582, 0.008861) | 1,314 | 2,568 |
+| Viewer, zero wind | (0.000000, 0.000000) | 270 | 2,517 |
+| Viewer, measured wind | (0.051469, 0.009301) | 225 | 2,313 |
+
+The wind input explains the mean horizontal velocity for this
+cohort. It leaves the largest screen-space gap open. Keep the
+measured-wind path opt-in for readbacks.
+[Wind A/B final images](../../captures/research-figures/hillside-near-rain-wind-control.png)
+
+The E5541 inputs also expose the CPU birth state. Sem8 is local
+birth position and lifetime, Sem9 is initial velocity and birth
+clock, and Sem10 is the four consecutive LCG random samples.
+The E13902 draw carries those randoms as Sem8. All 250 age-valid
+vectors match across the two events. Reorder each burst along the
+LCG to handle slot wrap. Recovered states advance by 11 draws
+between particles in each ten-particle burst and by 14 across all
+24 burst boundaries. The oldest age-24 record, slot 138, begins its
+Sem10 at `0x54403b7c`.
+
+From that per-particle state, rewind 7, 6 and 5 draws to obtain
+`u_angle`, `u_radius` and `u_y`. These reconstruct the native
+annular cylinder births using
+`theta = 2*pi*u_angle - pi`,
+`r = sqrt(3.75^2 + (15^2 - 3.75^2)*u_radius)`,
+`xz = r*(sin(theta),cos(theta))`,
+`y = 15*u_y - 7.5 + initial_velocity.y`.
+Over the 250 samples, double-precision reconstruction has a
+maximum absolute axis error of 1.06 mm in XZ and 0.50 µm in Y.
+The independent `calc == 2` code already advances birth position
+by initial velocity. The next control should rewind to the
+independent constructor's clock, generate the burst with the
+ported emitter, compare all birth positions and RNG words, then
+recheck the final near-rain footprint with the recovered wind.
+
 To reproduce, run `trace_precipitation_draws.py` with
 `BOTW_RAIN_PARTICLE_INPUTS=1` for E13902 native and the
 age-matched viewer near draw. Save `rain-input-native.json`

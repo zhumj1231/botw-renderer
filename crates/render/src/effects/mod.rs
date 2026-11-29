@@ -204,27 +204,10 @@ impl FieldHazePlusProbe {
                         .inspect_err(|_| warn!("BOTW_FIELD_HAZE_LCG_SEED needs a hexadecimal u32"))
                         .ok()
                 }),
-            warm_wind: if warm { Self::warm_wind_override() } else { None },
+            warm_wind: if warm { read_warm_wind("BOTW_FIELD_HAZE_WARM_WIND") } else { None },
             warm_uv_wind: if warm { Self::warm_uv_wind_override() } else { None },
             warm_collision: if warm { Self::warm_collision_mode() } else { WarmCollision::Heightfield },
         }
-    }
-
-    fn warm_wind_override() -> Option<[f32; 4]> {
-        let value = std::env::var("BOTW_FIELD_HAZE_WARM_WIND").ok()?;
-        let values: Vec<f32> = value
-            .split(',')
-            .map(str::parse)
-            .collect::<Result<_, _>>()
-            .unwrap_or_default();
-        if let [open, sheltered, x, z] = values.as_slice()
-            && values.iter().all(|v| v.is_finite())
-            && *open >= 0.0 && *sheltered >= 0.0
-        {
-            return Some([*open, *sheltered, *x, *z]);
-        }
-        warn!("BOTW_FIELD_HAZE_WARM_WIND needs open,sheltered,x,z");
-        None
     }
 
     fn warm_uv_wind_override() -> Option<Vec2> {
@@ -281,7 +264,35 @@ pub(crate) struct CameraPrecipitation;
 
 /// Prepare a steady precipitation batch for a paused screenshot.
 #[derive(Resource)]
-pub(crate) struct WarmPrecipitation;
+pub(crate) struct WarmPrecipitation {
+    wind: Option<[f32; 4]>,
+}
+
+impl WarmPrecipitation {
+    pub(crate) fn from_env() -> Self {
+        Self {
+            wind: read_warm_wind("BOTW_PRECIPITATION_WARM_WIND"),
+        }
+    }
+}
+
+fn read_warm_wind(variable: &str) -> Option<[f32; 4]> {
+    let value = std::env::var(variable).ok()?;
+    let values: Vec<f32> = value
+        .split(',')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .unwrap_or_default();
+    if let [open, sheltered, x, z] = values.as_slice()
+        && values.iter().all(|v| v.is_finite())
+        && *open >= 0.0
+        && *sheltered >= 0.0
+    {
+        return Some([*open, *sheltered, *x, *z]);
+    }
+    warn!("{variable} needs open,sheltered,x,z");
+    None
+}
 
 pub(crate) fn install_field_haze_plus_probe(
     app: &mut App,

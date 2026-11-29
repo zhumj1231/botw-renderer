@@ -811,7 +811,7 @@ fn main() -> AppExit {
         });
     }
     if args.warm_precipitation {
-        app.insert_resource(effects::WarmPrecipitation);
+        app.insert_resource(effects::WarmPrecipitation::from_env());
     }
     if let Some(percent) = args.air_moisture {
         app.insert_resource(fog::FixedMoisture(percent));

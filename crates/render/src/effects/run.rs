@@ -247,9 +247,12 @@ pub fn run_sets(
                         warm_env.collision_view = Some((eye, camera_rotation * -Vec3::Z));
                     }
                 }
-                if let Some([open, sheltered, x, z]) =
+                let warm_wind = if camera_precipitation {
+                    warm_precipitation.as_deref().and_then(|options| options.wind)
+                } else {
                     field_haze_probe.and_then(|probe| probe.warm_wind)
-                {
+                };
+                if let Some([open, sheltered, x, z]) = warm_wind {
                     warm_env.wind_speed = open;
                     warm_env.sheltered_wind_speed = sheltered;
                     warm_env.wind_direction = Vec3::new(x, 0.0, z);
