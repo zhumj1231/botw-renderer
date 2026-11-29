@@ -414,9 +414,59 @@ positive-alpha quads across the three copies.
 The age-matched pre-VS cohorts have median emitter-local Y of
 −15.965 m native and −15.985 m viewer. Their 10th and 90th
 percentiles differ by 0.605 m and 0.103 m, respectively.
-This measures the marginal height distribution across all 250
-records. Next compare joint XYZ after each EP04 wrap and count
-the particles rejected by the sky-cover gate before rasterization.
+The marginal height distribution alone does not predict the
+joint XYZ distribution after the wrap.
+
+Cross the EP04-wrapped centres from each side with both captured
+192² sky-cover maps. Native E13902 VS9 binds R16_UNORM, with
+linear minification and magnification and ClampBorder in U/V.
+The native shader samples at LOD 0 and rejects if
+`1000 · (1 − depth) > centre.y`. The independent Vulkan shader
+samples its 192² terrain-and-model height map with manual
+bilinear filtering. The native map starts at XZ (3090, −1746),
+the viewer map at (3094, −1750).
+
+| EP04 centre source | In bottom 240 rows before cover | Surviving native map | Surviving viewer map | Cover decisions changed across all 750 copies |
+| --- | ---: | ---: | ---: | ---: |
+| Native 85916, 250 × 3 | 73 | 12 | 12 | 3 |
+| Viewer age-matched, 250 × 3 | 54 | 2 | 2 | 2 |
+
+These are projected centres inside the viewport and past the
+near plane, without billboard expansion, scene-depth testing,
+fragment alpha, or other vertex rejection. The respective
+own-map replays classify 174 native and 157 viewer quads as
+covered. All have zero alpha in their captured post-VS output.
+Neither map swap flips a bottom-row decision. For this fixed
+pose, the missing low-screen placements survive changing the
+sky-cover source. Continue tracing birth positions, random
+state and stream-out wind or drift before changing the map.
+
+The exact native pre-VS position and velocity ranges match
+the data immediately after E5545 and E5549, respectively.
+Both copy from Buffer 619. Its preceding writer E5541 draws
+one vertex across 270 instances, stores two streams through
+a VS storage binding, and matches the near-rain cohort size.
+Its Cemu Vulkan module is `71230fbc83ddbc14_0000000000000204`.
+The remapped uniform branch reads FCSF flags 0x51 from [1].w,
+open wind 1.512172 from [27].w, XZ direction
+(0.984727, 0.174108) from [27].xz, and sheltered wind 1.667714
+from [28].z. The direct drift branch uses [30].xz, both zero
+in this capture. The viewer's frozen warmup starts with zero
+smoothed wind. Use the recovered wind as a controlled simulation
+input before pursuing seed or emission-shape differences.
+
+To reproduce, run `trace_precipitation_draws.py` with
+`BOTW_RAIN_PARTICLE_INPUTS=1` for E13902 native and the
+age-matched viewer near draw. Save `rain-input-native.json`
+and `rain-input-viewer.json`. Save the native three-copy
+uniform report as `rain-native-ep04.json` with
+`BOTW_RAIN_DRAW_STATE=1` and `BOTW_RAIN_UNIFORM_VALUES=1`.
+Save the viewer billboard report as
+`rain-ordered-last-calc/post-vs.json` and export the native
+billboards separately. Use [the cover exporter](../../tools/research/export_near_rain_cover.py)
+for the sampled resources and
+[the offline comparator](../../tools/research/compare_near_rain_cover.py)
+with the readback and native billboard directories.
 
 | Wii U capture | 2×2 box and 5-tap binomial MAE (R16_UNORM codes) | 2×2 box and 9-tap Gaussian MAE (R16_UNORM codes) |
 | --- | ---: | ---: |
@@ -650,6 +700,14 @@ same RNG address in r8 to slot `+0x104`, the Turf writer
 before entering the writer. Check the other RNG consumers and
 compare both generated templates against the capture before
 assuming the default seed reproduces the bound buffers.
+
+The paired-single instructions at `0x0390b320–0x0390b324`
+multiply each pre-pack root coordinate by float32 1/6 and
+then add 0.5. The clamp restricts both results to [0,1].
+At `0x0390b510/0x0390b524` each is multiplied by 255, then
+converted toward zero with `fctiwz`. The low bytes land at
+vertex offsets 0 and 1 in XZ order. The earlier Gaussian
+and cluster offsets still need byte-level validation.
 
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse

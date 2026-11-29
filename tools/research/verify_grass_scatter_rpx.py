@@ -105,6 +105,15 @@ def audit_turf(sections):
     assert words(0x0390A19C, 3) == (0x38610084, 0x3AE40100, 0x4B7BA7F9)
     assert words(0x0390A1C0, 3) == (0x80170004, 0x7C0903A6, 0x39010084)
     assert words(0x0390A1E0, 1) == (0x4E800421,)
+    # Paired XZ packing uses separate multiplies/adds and truncates toward zero.
+    assert words(0x0390B320, 2) == (0x11A90298, 0x114D582A)
+    assert words(0x0390B510, 1) == (0xEDAA02F2,)
+    assert words(0x0390B524, 1) == (0xED8002F2,)
+    assert words(0x0390B584, 2) == (0x9CBE0008, 0x995E0001)
+    bias = read_at(sections, ">f", 0x10338080)[0]
+    scale = read_at(sections, ">f", 0x10338094)[0]
+    quantization = read_at(sections, ">f", 0x1033809C)[0]
+    assert (bias, scale, quantization) == (0.5, 0.1666666716337204, 255.0)
     return {
         "default_seed": hex(seed),
         "type": 0,
@@ -114,6 +123,7 @@ def audit_turf(sections):
         "rng_pre_writer_draw": "0x0390a1a4",
         "virtual_writer_call": "0x0390a1e0",
         "vertex_writer": "0x0390b01c",
+        "root_packing": {"scale": scale, "bias": bias, "quantization": quantization},
     }
 
 
