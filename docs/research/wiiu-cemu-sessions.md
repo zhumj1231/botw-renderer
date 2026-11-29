@@ -111,6 +111,12 @@ capture evidence.
 See the [Vulkan module cache implementation](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/HW/Latte/Renderer/Vulkan/RendererShaderVk.cpp#L268)
 and [FileCache payload reader](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cemu/FileCache/FileCache.cpp#L491).
 
+Run [`inspect_cemu_spirv_cache.py`](../../tools/research/inspect_cemu_spirv_cache.py)
+with the local cache path to inventory execution stages. Add
+`--base-hash 38bb1acf00f51080` and the capture digest with `--sha256`
+to find the verified fragment module. `--output` exports one match to
+a new file for disassembly.
+
 ## Recover cached shaders before repeating the route
 
 Cemu 2.6's cache readers call both translated and raw shader dump functions

@@ -160,6 +160,25 @@ forced value is a diagnostic. The [offline cache match](wiiu-cemu-sessions.md#wi
 now supplies a byte-verified native module for tracing the original
 alpha program.
 
+The byte-verified shader gives the native alpha calculation below.
+`S#` denotes the interpolated `passParameterSem#`, `Tn` a sampled
+PS texture, and `U[n]` a float reinterpretation of a remapped PS
+constant. The perspective-divided coordinates come from `S3`.
+
+```text
+uvDepth = S3.xy / S3.w
+z = S3.z / S3.w
+separation = U[2].w * T4(uvDepth).x + U[2].x
+             + U[2].z / (U[2].w * z - U[2].y)
+alpha = S4.x * saturate(S0.w * S1.w * T0(S8.xy).a * T1(S8.zw).a)
+             * saturate(separation / U[1].y)
+pass if alpha > uf_alphaTestRef
+```
+
+This establishes the fragment calculation for the observed variant.
+Mapping the two native vertex alpha varyings and the sampled depth
+convention to the independent GPU path is the next test.
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Effect and draw analysis](eft-shaders.md) ·
