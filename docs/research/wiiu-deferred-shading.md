@@ -515,9 +515,24 @@ The 19 partially drawn tiles in frame 4188 reconstruct integer
 distance codes to within 0.0002 code. E4621 reconstructs 962.
 The same branch reads a selector byte at `+0x15` from the record
 address held at tile `+0x08`, then compares the normalized
-byte to 0.5. The writers of the eligibility data and selector
-are still open, as is the exact world-space origin used for
-distance relative to the baked terrain bounds.
+byte to 0.5. The exact world-space origin used for distance
+relative to the baked terrain bounds remains open.
+
+The Wii U v208 caller at `0x03907970–0x039079d8` indexes
+the array from owner `+0xc04` using a 59×59 grid and
+0x14-byte records. It enters DrawCross only when the byte
+at tile `+0x0f` is at least 8. The initialization at
+`0x03924ef0` clears the distance and the nested selector.
+`0x0391e0f8–0x0391e100` increments the eligibility byte
+for each successful `0x03923880` query of resource type
+0x12. `0x0391e1bc` stores the distance halfword returned
+through the stack after `0x03923868`. The selector writer at
+`0x03920348` quantizes a result from `0x035c6a94` /
+`0x035c6ef0` with nested-record byte `+0x3d` as an input.
+Resolve that indexed resource and the distance helper before
+constructing live DrawCross tile records from the bake. The
+separate viewer `TeraGrass/Cross1` and `Cross2` share
+neither eligibility nor template placement.
 
 #### Ground-cover material and replay inputs
 

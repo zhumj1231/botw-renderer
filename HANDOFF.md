@@ -14,6 +14,10 @@ at the start of each research batch. Use `$multi-model-workers` where
 available and record the workers that actually ran and what was accepted.
 
 Start with [the seven-item progress and remaining work table](docs/research/README.md#seven-item-progress-and-remaining-work).
+Use the [experiment appendix](docs/research/experiment-appendix.md) for
+comparison figures, failed hypotheses and the tests that resolved them.
+Its figure links point to the ignored local `captures/research-figures/`
+folder, which travels separately from the Git checkout.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
 night/day. End-to-end acceptance remains 0/3. The latest snow-night viewer
 readback confirms the wind-based ad hoc fog fix and validates the baked

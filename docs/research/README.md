@@ -106,6 +106,9 @@ establish a whole-module visual score.
 
 ### Seven-item progress and remaining work
 
+The [experiment appendix](experiment-appendix.md) maps comparison figures,
+rejected hypotheses and reproduction notes to the seven research items.
+
 **Checkpoint: 2026-11-29.** None of the three fixed-camera pairs below has
 met end-to-end visual acceptance. This table covers representative outdoor
 paths. Long-displacement and moving-camera tests apply to streaming and
@@ -114,14 +117,17 @@ view-dependent modules. Native hardware performance needs separate measurements.
 | Item | Verified or implemented | Remaining work for representative visual acceptance | Stage |
 | --- | --- | --- | --- |
 | 1. Shadows | Six Wii U frames support disjoint camera depth intervals. Captured projections drive a viewer control. The native live matrix writer is located. | Decode the writer's outer warp and caster margins. Verify coverage and stability during camera motion. | Runtime integration |
-| 2. AO | The field SSAO kernel agrees within one 8-bit code on audited day/night samples using each side's own depth. Reciprocal A/B tests isolate the DrawCross height summary B channel as a leading source of missing foreground depth. | Match the baked height to the native summary lattice. Verify contact edges and Expand.B with live terrain and ground-cover depth. | Input parity |
+| 2. AO | The field SSAO kernel agrees within one 8-bit code on audited day/night samples using each side's own depth. DrawCross summary height affects foreground coverage. Live blade/card G-buffer depth now reaches Expand, but does not improve the common hillside AO cohort. | Match native DrawCross scatter placement and summary heights. Verify contact edges and Expand.B with live ground-cover depth. | Input parity |
 | 3. Indirect light | Three stock Wii U frames confirm per-mip history blending. The viewer's opt-in two-face publisher passes an offscreen Vulkan readback and feeds CubeMean. | Resolve native cold initialization, recentering and mip filtering. Compare ambient and reflection color after motion and across scenes. | Lifecycle and color parity |
-| 4. Atmosphere and day/night | The atmosphere LUT and display chain are traced. The viewer uses the wind-driven moisture path in snow. Native uniforms and a snow-night A/B verify a separate height-fog color, alpha and 20–160 m interval. | Cross-check the height-fog path across all six frames, then verify nearby projected haze and the remaining palette transitions. | Runtime input parity |
-| 5. Weather | The wet/dry endpoints and separate snowfall draw are observed. The forward grass weather scale substantially reduces the rain image difference. Wetness A/B rules out clock phase and a corner-only shift as the main residual. | Match the native cover input and drying trajectory. Compare rain and snow emitter timing, density and coverage. | Transition and emitter parity |
-| 6. Materials and PBR | Terrain MRT layout and authored `MaterialCmb` mips are verified. Both sphere-light lobes match native E12706 bitwise in isolation. The live locator audit matches all 64 variant-102 draw records in each Tarrey frame, and verifies both packed range formulas. One hybrid Vulkan draw reaches HDR through both layers. | Derive authored intensity and draw multiplicity, reconstruct volume bounds and ray checks, then compare the displaced HDR sample and scene coverage. Link remains paused. | Runtime light-record investigation |
+| 4. Atmosphere and day/night | Snow uses the wind-driven moisture path. A snow-night A/B verifies the YFog inputs. The hillside clear B strength and shape reduce far-cohort transmission error from 20.09 to 1.56 codes in replay. | Match the humidity state and transitions. Verify nearby projected haze and the remaining palette transitions. | Runtime input parity |
+| 5. Weather | The wet/dry endpoints and separate snowfall draw are observed. The verified noise mip chain and cover fixture improve rain wetness. A shared class-4 probe isolates the material flag and normal inputs. Rain and snow are visible in fixed screenshots with emitter warmup. | Match grass depth, cover and drying history. Compare precipitation timing, density and coverage. | Transition and emitter parity |
+| 6. Materials and PBR | Terrain MRT layout and authored `MaterialCmb` mips are verified. The native E12706 lobe replay is exact. The two Tarrey locator audits each match 64 variant-102 records. Hybrid Vulkan controls use live locators, authored radiance and terrain ray checks in both HDR lobes. | Restore temporal intensity and runtime draw eligibility. Add non-terrain blockers, the sphere LUT source and remaining light variants. Link remains paused. | Runtime light-record investigation |
 | 7. Specific effects | Projected haze runs with live particles. The shared `FieldHaze_Plus` emitter is identified in snow and rain. Weather-selected rain and snow emitters are visible in the viewer's fixed-camera warmup controls. | Match the low haze's GPU coverage and trigger, and the native precipitation draw coverage. Identify the ground-impact rain writer and airborne vegetation. | Emitter and coverage investigation |
 
-The current `LightPrePass` work belongs to item 6. It changes shared field
+The current `LightPrePass` work belongs to item 6. Its E12706 CPU
+collision control matches all 54 native ray codes after applying three
+authored conditional Delete links. The viewer currently uses its
+terrain-only ray control. The two-layer pass changes shared field
 composition. The original field HDR and water paths both use the second
 layer, through distinct shader variants.
 [Current LightPrePass checkpoint](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)

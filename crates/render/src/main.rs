@@ -37,6 +37,7 @@ mod precipitation;
 mod ready;
 mod shadow_fixture;
 mod local_light_fixture;
+mod local_light_occlusion;
 mod locational_light_audit;
 mod sky_lut;
 mod sky_occlusion;
@@ -87,6 +88,7 @@ usage: render [options]
                    hold it still
   --weather <name> keep one weather everywhere: bluesky, cloudy, rain,
                    heavyrain, snow, heavysnow, thunderstorm, thunderrain
+  --air-moisture <percent> hold air moisture at 0–100 for a controlled view
   --hidpi          render at the display's full resolution (Retina: 4x
                    the pixels); default renders 1600x900 pixels
   --resolution <WxH>  set an exact render size in pixels, overriding --hidpi
@@ -150,6 +152,7 @@ struct Args {
     time: Option<f32>,
     /// Weather to keep everywhere (index into `env::WEATHERS`).
     weather: Option<usize>,
+    air_moisture: Option<f32>,
     resolution: Option<(u32, u32)>,
     hidpi: bool,
     no_vsync: bool,
@@ -186,6 +189,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         cloud_shadow_offset: None,
         time: None,
         weather: None,
+        air_moisture: None,
         resolution: None,
         hidpi: false,
         no_vsync: false,
@@ -275,6 +279,14 @@ fn parse_args() -> Result<Option<Args>, String> {
                     .iter()
                     .position(|w| w.eq_ignore_ascii_case(&name));
                 args.weather = Some(found.ok_or_else(|| format!("unknown weather {name}"))?);
+            }
+            "--air-moisture" => {
+                let percent = value()?.parse::<f32>()
+                    .map_err(|_| "--air-moisture needs a number from 0 to 100")?;
+                if !(0.0..=100.0).contains(&percent) {
+                    return Err("--air-moisture needs a number from 0 to 100".into());
+                }
+                args.air_moisture = Some(percent);
             }
             "--resolution" => args.resolution = Some(parse_resolution(&value()?)?),
             "--hidpi" => args.hidpi = true,
@@ -683,7 +695,12 @@ fn main() -> AppExit {
         });
     app.add_plugins(plugins);
     if let Some(fixture) = local_light_fixture {
-        fixture.install(&mut app, args.local_light_fixture_locator.clone(), args.local_light_fixture_radiance);
+        fixture.install(
+            &mut app,
+            args.local_light_fixture_locator.clone(),
+            args.local_light_fixture_radiance,
+            sampler.clone(),
+        );
     }
     if let Some(fixture) = shadow_fixture {
         fixture.install(&mut app);
@@ -713,6 +730,9 @@ fn main() -> AppExit {
     }
     if args.warm_precipitation {
         app.insert_resource(effects::WarmPrecipitation);
+    }
+    if let Some(percent) = args.air_moisture {
+        app.insert_resource(fog::FixedMoisture(percent));
     }
     app.add_plugins(precipitation::PrecipitationPlugin)
         .add_plugins(volume_mask::VolumeMaskPlugin)

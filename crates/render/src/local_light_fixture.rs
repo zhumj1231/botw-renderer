@@ -9,6 +9,8 @@ use serde::Deserialize;
 
 use crate::camera::MainCamera;
 use crate::daynight::{Environment, LoadingEnvironment};
+use crate::heights::HeightSampler;
+use crate::local_light_occlusion::{trace_heightfield, trace_local_light_occlusion};
 use crate::locational_light_audit::{ProfileMatch, match_profile, matches_prefix};
 use crate::models::ModelLibrary;
 use crate::objects::{Objects, PlacedObject};
@@ -107,7 +109,15 @@ impl LocalLightCapture {
         })
     }
 
-    pub fn install(self, app: &mut App, locator: Option<LocatorSelector>, radiance: FixtureRadiance) {
+    pub fn install(
+        self,
+        app: &mut App,
+        locator: Option<LocatorSelector>,
+        radiance: FixtureRadiance,
+        sampler: HeightSampler,
+    ) {
+        let terrain_rays =
+            std::env::var("BOTW_LOCAL_LIGHT_TERRAIN_RAYS").is_ok_and(|value| value == "1");
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let fixture = LocalLightFixture {
             params: self.params,
@@ -117,8 +127,14 @@ impl LocalLightCapture {
         };
         app.insert_resource(fixture);
         if let Some(locator) = locator {
-            app.insert_resource(LiveFixture { locator, radiance })
-                .add_systems(Last, resolve_locator);
+            app.insert_resource(LiveFixture {
+                locator,
+                radiance,
+                terrain: terrain_rays.then_some(sampler),
+            })
+            .add_systems(Last, resolve_locator);
+        } else if terrain_rays {
+            warn!("local-light terrain rays require a live fixture locator; retaining the capture inputs");
         }
     }
 }
@@ -152,6 +168,7 @@ impl FixtureRadiance {
 struct LiveFixture {
     locator: LocatorSelector,
     radiance: FixtureRadiance,
+    terrain: Option<HeightSampler>,
 }
 
 impl LocatorSelector {
@@ -196,6 +213,7 @@ fn resolve_locator(
     loading: Res<LoadingEnvironment>,
     placed: Query<(&PlacedObject, &GlobalTransform)>,
     cameras: Query<&GlobalTransform, MainCamera>,
+    mut images: ResMut<Assets<Image>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     const MATCH_TOLERANCE: f32 = 0.01;
@@ -276,11 +294,55 @@ fn resolve_locator(
     fixture.params.gate_params.x = range;
     fixture.params.gate_params.y = reciprocal_squared_range;
     fixture.params.light_world = center.extend(1.0);
+    if let Some(terrain) = &live.terrain {
+        rebuild_terrain_occlusion(&mut fixture, &mut images, terrain, *center);
+    }
     fixture.ready = true;
     info!(
-        "local-light hybrid fixture: {model}/{locator} at {center}, {:.6} m from capture center; rebuilt range {range:.6} m, captured bounds and textures retained",
+        "local-light hybrid fixture: {model}/{locator} at {center}, {:.6} m from capture center; rebuilt range {range:.6} m, captured sphere LUT retained",
         center.distance(captured),
     );
+}
+
+/// SI-LGT-TERRAIN-RAYS: use the baked heightfield as the only ray blocker.
+fn rebuild_terrain_occlusion(
+    fixture: &mut LocalLightFixture,
+    images: &mut Assets<Image>,
+    terrain: &HeightSampler,
+    center: Vec3,
+) {
+    let cap = fixture.params.gate_params.z;
+    let mut hits = Vec::with_capacity(54);
+    let result = trace_local_light_occlusion(center, cap, |direction, cap| {
+        let hit = trace_heightfield(center, direction, cap, |xz| terrain.height_at(xz.x, xz.y));
+        hits.push(hit);
+        hit
+    });
+    let occlusion = match result {
+        Ok(occlusion) => occlusion,
+        Err(error) => {
+            warn!("local-light terrain ray probe failed: {error:?}; retaining the capture inputs");
+            return;
+        }
+    };
+    info!(
+        "local-light terrain ray probe: {}/{} terrain hits, cap {cap:.6} m, AABB {} to {}",
+        hits.iter().flatten().count(),
+        hits.len(),
+        occlusion.min,
+        occlusion.max,
+    );
+    debug!(
+        "local-light terrain ray probe: distances in cube order {hits:?}, R8 codes {:?}",
+        occlusion.ray_check_r8,
+    );
+    fixture.params.lower = occlusion.min.extend(fixture.params.lower.w);
+    fixture.params.upper = occlusion.max.extend(fixture.params.upper.w);
+    fixture.ray_cube = images.add(fixture_texture(
+        [3, 3, 6],
+        occlusion.ray_check_r8.to_vec(),
+        TextureFormat::R8Unorm,
+    ));
 }
 
 fn required_vector(
@@ -323,10 +385,14 @@ fn read_texture(
     }
     let path = root.join(&descriptor.file);
     let data = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let [width, height, depth_or_array_layers] = extent;
-    if data.len() != (width * height * depth_or_array_layers) as usize * bytes_per_pixel {
+    if data.len() != extent.iter().product::<u32>() as usize * bytes_per_pixel {
         return Err(format!("unexpected size for {}", path.display()));
     }
+    Ok(fixture_texture(extent, data, format))
+}
+
+fn fixture_texture(extent: [u32; 3], data: Vec<u8>, format: TextureFormat) -> Image {
+    let [width, height, depth_or_array_layers] = extent;
     let mut image = Image::new(
         Extent3d {
             width,
@@ -345,5 +411,5 @@ fn read_texture(
         });
     }
     image.sampler = ImageSampler::linear();
-    Ok(image)
+    image
 }

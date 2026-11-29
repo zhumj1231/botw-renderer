@@ -1,0 +1,142 @@
+# Experimental comparisons and rejected hypotheses
+
+The [research index](README.md) tracks the current pipeline and the seven
+research items. This appendix records the comparisons that changed those
+conclusions. A replay that replaces captured inputs isolates a cause. A
+fixed-camera renderer run tests whether that cause is reproduced independently.
+Check the sample cohort and whether a comparison uses either form of control
+before comparing error values.
+
+The figures below are local study artifacts under `captures/research-figures/`.
+The Git checkout carries this appendix, the capture identifiers and the
+comparison code. Original captures and figure PNGs come from the local
+evidence set and can be carried separately to another machine.
+
+## A1. Shadow cascades and the depth interval
+
+The first projection check assumed that the two outer cascades cover all
+camera frustum corners from the nearest plane to each split's far plane.
+Projecting the corners for all six Wii U fixed views showed that every
+cascade covers its own disjoint interval. In three views the outer
+projections leave four cumulative corners outside. In frame 12902 the
+minimum cumulative V is −0.314 for the middle cascade and −0.279 for the
+outer cascade. The disjoint intervals are the working model. The native
+warp and caster margins are still open. Uncut LiSPSM reconstructions
+had 1.22–11.30 m of residual W offset in four views.
+
+[Projection evidence](wiiu-deferred-shading.md#cascade-projections-in-the-two-original-frames) ·
+[`compare_cascade_crop.cjs`](../../tools/research/compare_cascade_crop.cjs)
+
+## A2. AO and DrawCross depth
+
+The early field controls isolated ambient environment color, CSM visibility
+and depth-guided reconstruction. The [four-way replay comparison](../../captures/research-figures/causal-visibility-and-environment.png)
+shows the capture baseline, zero environment sample, grayscale environment
+sample and forced-visible CSM depth. The AO kernel subsequently matched to
+within one 8-bit code for 113,307 samples when fed each renderer's own depth.
+This shifted the investigation to the camera-depth writers.
+
+The snow-day DrawCross A/B in frame 142924 then tested whether the foreground
+error was driven by summary-map normals or height. Of 1,432 native
+foreground pixels, the recorded-summary control overlapped 1,103. Using
+baked normals and recorded height retained 1,110 pixels at 0.20 cm
+depth MAE. Using recorded normals and baked height retained 107 at
+34.99 cm. The coverage counts differ, so the depth MAEs also describe
+different populations. Correcting the height is the promising direction.
+
+[AO source isolation](wiiu-deferred-shading.md#ssao-depth-source-isolation) ·
+[DrawCross summary texture A/B](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
+
+## A3. Indirect light and cubemap history
+
+One working model was that the refreshed cubemap faces start from an empty
+target. The pre-draw cubemap snapshots in frames 85917, 97433 and 100803
+instead matched the preceding published raw contents for 18 selected
+face/mip probes. The update blends 20% new values with 80% retained
+history and processes two faces across nine mip levels. The runtime
+publisher now has a Vulkan readback control. First fill, recentering and
+seam behavior need separate observations.
+
+[Native live face updates](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) ·
+[`trace_cubemap_refresh_destination.py`](../../tools/research/trace_cubemap_refresh_destination.py)
+
+## A4. Hillside far fog and humidity
+
+Clear frame 78333 initially pointed to authored YFog or scatter A. Swapping
+the YFog terms in replay left a 20.09-code transmission error over 788
+matched pixels beyond 120 m. Scatter A alone increased it to 21.15 codes.
+Changing scatter B strength and shape lowered it to 1.56. The Wii U
+`TempMgr → ENV_UpdateWeatherPalettes → SKY_SetAdhocFogParams` path
+then supplied a reason for the difference. The exponent is bounded below
+by 0.5 and receives the scaled humidity ratio.
+
+An independent viewer run with an explicit recorded humidity input
+lowered the far transmission MAE from 22.08 to 6.40 codes over a
+separate common cohort of 733 pixels. That comparison changes the viewer's
+live atmosphere input. The isolated replay changes individual shader
+terms. Nearby ground haze and the original humidity history remain open.
+
+[Clear/rain side by side](../../captures/research-figures/hillside-clear-rain.png) ·
+[Clear humidity A/B](../../captures/research-figures/hillside-moisture.png) ·
+[Far-fog controls and reproduction](wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
+
+## A5. Wetness mips and grass coverage
+
+Rain frame 85916 showed a mismatch that a single base-level noise image
+could not explain. The native BC4 bank has seven mips. The first attempt
+used the standard mip pointer for every level and increased wetness MAE
+to 48.16 8-bit codes. The small levels come from the Tex2 image payload.
+After assembling them from that payload, 1,365 small texels matched the
+native readback and the fixture MAE fell to 27.26 codes.
+
+Live blades and cards then moved wet-pixel coverage from 43,682 to 35,436
+against 35,183 native wet pixels over the same 44,339-sample cohort.
+Wetness intensity MAE rose from 27.73 to 30.34 codes and AO MAE from
+21.07 to 27.32. Correct per-pixel placement and material inputs therefore
+remain more informative than the overall count.
+
+[Wrong mip assembly](../../captures/research-figures/wetness-wrong-mip.png) ·
+[Corrected mip assembly](../../captures/research-figures/wetness-authored-mips.png) ·
+[Live grass control](../../captures/research-figures/rain-live-grass.png) ·
+[`validate_native_wetness_inputs.py`](../../tools/research/validate_native_wetness_inputs.py)
+
+## A6. Material texture encoding and local-light occlusion
+
+The terrain `MaterialCmb` BC1 resource carries normal slopes and gloss.
+Frame 3830 uses the linear `BC1_UNORM` view. The viewer previously
+applied the sRGB transfer through its image format. Correcting the GPU
+format removed that conversion before investigating remaining gloss and
+normal differences.
+
+The Tarrey light audit illustrates a second distinction. Authored
+radiance was recovered from game data, but an authored intensity of 13
+covered more pixels than the effective intensity inferred for the fixed
+capture (10.821503). Collision replay then explained a separate error in
+the occlusion cubemap. Terrain and front-face Ground/GroundSmooth static
+triangles produced 47 exact R8 values out of 54 for E12706. A two-sided
+test caused the owner geometry to block all rays and matched only seven.
+The seven remaining one-sided mismatches came from three authored
+placements; all three have conditional Delete links in `I-3_Static.smubin`.
+Applying those links in an in-memory diagnostic matched 54/54. Runtime
+evaluation of the links and an independent match at a second light
+remain open.
+
+[Effective intensity control](../../captures/research-figures/tarrey-locator-matched-intensity.png) ·
+[Authored intensity control](../../captures/research-figures/tarrey-locator-authored-intensity.png) ·
+[LightPrePass evidence](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188) ·
+[`validate_terrain_collision_rays.py`](../../tools/research/validate_terrain_collision_rays.py)
+
+## A7. Precipitation warmup and low haze
+
+The camera and world-clock freeze left `Time<Virtual>` stopped before
+the precipitation accumulated. Thawing time produced visible rain and
+snow. A separate control then warmed only the camera-attached emitters
+using their maximum authored lifetimes with the camera and world clock
+held fixed. Native uniform comparisons revealed that successive rain
+draws reuse particle records with distinct wrap offsets. These tests
+explain visibility at screenshot time. Ground impacts, low-haze
+coverage and the outdoor trigger still need independent matches.
+
+[Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
+[Effect and draw analysis](eft-shaders.md) ·
+[`trace_precipitation_draws.py`](../../tools/research/trace_precipitation_draws.py)

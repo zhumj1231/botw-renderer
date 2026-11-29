@@ -884,6 +884,7 @@ def compare(a,b,control=None):
     atmosphere_ranges = {label: [0.0] * 9 for label in shadow_ranges}
     ao_active=[0,0,0,0,0]
     common = {key: [0] * 8 for key in ("matched", "within_2cm")}
+    common_far = [0.0] * 9
     classes = {"native_terrain":0,"both_terrain":0,"depth_matched":0}
     depth_points=((272,237),(236,188),(493,154))
     sample=[]
@@ -944,6 +945,16 @@ def compare(a,b,control=None):
                         common["matched"][i] += value
                         if tight:
                             common["within_2cm"][i] += value
+                    if distance_band == "over_120m":
+                        stock_tx = pixel(control["shadow"], x, y)[2]
+                        fog = pixel(a["fog"], x, y)[:3]
+                        stock_fog = pixel(control["fog"], x, y)[:3]
+                        current_fog = pixel(b["fog"], x, y)[:3]
+                        far_values = (1, abs(stock_tx - as_[2]), abs(bs[2] - as_[2]),
+                                      *(abs(p - q) for p, q in zip(fog, stock_fog)),
+                                      *(abs(p - q) for p, q in zip(fog, current_fog)))
+                        for i, value in enumerate(far_values):
+                            common_far[i] += value
             tx = bs[2] - as_[2]
             fog_signed = [v - u for u, v in zip(pixel(a["fog"], x, y)[:3], pixel(b["fog"], x, y)[:3])]
             if height_off:
@@ -1039,6 +1050,15 @@ def compare(a,b,control=None):
                     "ao_mae_codes": {"control": ao_control / count, "current": ao_current / count},
                     "wet_pixels": {"original": active_native, "control": active_control, "current": active_current},
                 }
+        count = common_far[0]
+        if count:
+            report["common_atmosphere_over_120m"] = {
+                "samples": int(count),
+                "transmittance_mae_codes": {"control": common_far[1] / count,
+                                            "current": common_far[2] / count},
+                "fog_rgb_mae": {"control": [v / count for v in common_far[3:6]],
+                                "current": [v / count for v in common_far[6:9]]},
+            }
     if capture_preshading_bindings:
         report["preshading_bindings"] = {
             "original": a["preshading_bindings"], "renderer": b["preshading_bindings"]}

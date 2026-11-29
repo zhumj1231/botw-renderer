@@ -341,6 +341,24 @@ explains most of the transmission error in this cohort. The
 viewer needs the native runtime inputs before the change can be
 enabled without reference state.
 
+The JP v208 CPU path from `TempMgr` through the field palette
+and `SKY_SetAdhocFogParams` associates the B strength with
+air moisture. In this field preset the sky attenuation exponent
+is floored at 0.5 and otherwise scales as moisture times 4.8.
+An independent capture with `--air-moisture 8.682099` produces
+`Look[16].w = 0.086792` and `Look[18].x = 0.5`, after FP16
+storage. That override gives the independent renderer a scene
+state input. Weather history remains open. The new
+frame's 733-sample far cohort gives 6.40 codes transmission
+MAE, down from 22.08 in the same build without the humidity
+override. Linear Fog RGB MAE falls from (0.04803, 0.04285,
+0.02071) to (0.00338, 0.00521, 0.00620). Run the snapshot
+comparison with `BOTW_STAGE_CONTROL_SNAPSHOT` pointing at
+the default-humidity viewer snapshot to keep a common cohort.
+The earlier shader replays hold the other atmosphere inputs
+fixed. This full render propagates the moisture through all
+of its consumers.
+
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse
 range 0.00333333 m⁻¹. The viewer clear control binds RGB
@@ -1784,6 +1802,65 @@ The two additive GPU replays pass their lobe comparisons and
 stock restoration. The matched case again affects 2,112 primary,
 8,226 secondary and 31,588 HDR pixels. The authored case affects
 2,564, 9,306 and 36,811 pixels respectively.
+
+The native E12706 ray-check AABB is consistent with the extrema
+of the 54 full-precision ray endpoints. Emit nine normalized
+directions per cube face through the 3×3 texel centers. Encode
+`floor(255 * hit_distance / cap)` for a hit and 255 for a clear
+ray. Use unquantized endpoints when deriving the bounds. Axial
+hits and the upper corner include observed truncation and
+cap controls. The RPX uploader at `0x038b6878–0x038b68ac`
+copies the two associated-object bounds into P1/P2.
+
+The JP v208 update at `0x038beb34` constructs query endpoints
+from the light center and the selected normalized direction.
+It starts at a distance of twice point field `+0xa4`, ends
+at `max(request_cap, 20 m)` and measures hit distance from the
+center. The request at `0x038bee14` has entity mask `0x300`,
+sensor mask zero and GroundHit selector 15. The call supplies
+no actor/group exclusion handle. The public Switch 1.5.0
+enumerations label entity bits 8 and 9 as `EntityGround` /
+`EntityGroundSmooth`, and GroundHit 15 as `HitAll`.
+[Public collision-layer definitions](https://raw.githubusercontent.com/zeldaret/botw/master/src/KingSystem/Physics/physDefines.h)
+
+`BOTW_LOCAL_LIGHT_TERRAIN_RAYS=1` uses the live locator and
+baked heightfield to supply PS2 and the bounds once. The
+4188 probe hits terrain on 26 of 54 rays at a 20 m cap;
+the vertical-down hit is 0.148544 m. The native AABB floor is
+0.143575 m below the emitter. Ray checks involving walls or
+props still require spatial geometry. The controlled runtime
+also retains the recorded cap and sphere irradiance LUT.
+The terrain-ray GPU run passes the lobe checks and stock
+restoration, changing 2,115 primary, 9,070 secondary and
+35,661 HDR pixels. Compared with the captured ray inputs
+in the matched-radiance control, the larger secondary
+footprint agrees with the omitted non-terrain blockers.
+
+For a CPU control against the collision geometry, run
+[`validate_terrain_collision_rays.py`](../../tools/research/validate_terrain_collision_rays.py)
+on the local Wii U `35-9.shktmrb` with
+`--center 3950.996 233.56274 -1596.7909 --expected-down 0.143575`.
+The independently decoded big-endian Havok packfile supplies
+2,191 candidate triangles in the fixture region. Of the 54
+rays, 27 hit terrain, 32 of the resulting R8 codes match the
+capture and the other 22 encode longer distances. The down
+ray reports 0.141984 m and code 1. The expected down distance
+is 0.143575 m from the native bounds. The standalone test
+passes at 2 mm tolerance. The terrain-only probe leaves the
+associated static-compound blockers outside its geometry.
+
+Add `--compound I-3-1.shksc --reference-cube ray_check_cube_r8.bin`
+to compare terrain and the placed Ground/GroundSmooth collision
+group. The one-sided ray check matches 47 of the 54 native R8 values.
+The seven mismatches hit three authored placements whose
+`I-3_Static.smubin` `LinkTagAnd` records have conditional Delete links.
+`UMiiMini_MakeVillage_Invite02` deletes actor HashId `640490708`.
+`UMiiMini_MakeVillage_Invite04` deletes `605690253` and `4144219898`.
+Applying those three authored deletions in the diagnostic matches all
+54 R8 values for E12706. The procedural viewer still uses the
+terrain-only control. Its map bake already accepts explicit Delete
+flags for visual actors. Share the resolved flag results with collision
+and compare a second light before drawing a scene-wide conclusion.
 
 Use `BOTW_LIGHTPREPASS_INVENTORY_FRAME=4188` or `12902` to
 discover the packed target by format and additive blend state

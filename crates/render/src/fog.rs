@@ -781,6 +781,10 @@ fn finish_noise(mut loading: ResMut<NoiseLoading>, mut noise: ResMut<LookNoise>)
 /// determines the base target in climates using the snow fog route.
 /// Weather adds moisture and can retain it after precipitation. In field
 /// palettes the current humidity divided by 100 gives the fog strength.
+/// Optional fixed air moisture in percent, supplied by a capture control.
+#[derive(Resource, Clone, Copy, Debug)]
+pub(crate) struct FixedMoisture(pub f32);
+
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Moisture {
     pub percent: f32,
@@ -887,6 +891,7 @@ fn update_moisture(
     environment: Option<Res<Environment>>,
     wind: Option<Res<crate::grass::GrassWind>>,
     epoch: Option<Res<crate::ready::SceneEpoch>>,
+    fixed: Option<Res<FixedMoisture>>,
     time: Res<Time>,
     mut moisture: ResMut<Moisture>,
 ) {
@@ -898,6 +903,12 @@ fn update_moisture(
     let Some(defines) = environment.climates.get(climate.current) else {
         return;
     };
+    if let Some(fixed) = fixed {
+        if moisture.percent != fixed.0 {
+            moisture.percent = fixed.0;
+        }
+        return;
+    }
     if epoch.is_some_and(|epoch| epoch.is_changed()) {
         *moisture = Moisture::default();
     }
