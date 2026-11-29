@@ -1929,6 +1929,29 @@ input, with a small RT3 effect in this camera. The next
 comparison can use those 465 pixels as a downstream lighting
 control and trace terrain normal assembly on the rest.
 
+The 78333 hillside clear stock replay provides another
+check using the existing authored material bake. Native
+and viewer use the same RT0/RT1/RT3 formats. Of 6,042
+depth-matched samples, 1,010 also meet the albedo tolerance.
+In those 1,010, metalness and albedo flags match at every
+sample, and 993 gloss values are within one code. The
+median maximum normal-channel difference is 11 UNORM8
+codes. Only 60 samples pass the full G-buffer match.
+At (782,214), RT3 is (59,205,201,29) native and
+(78,208,213,17) viewer. At (1098,574), it is (127,255,118,25)
+and (126,255,120,25), respectively. These bracket a
+visible-normal residual and a close control for tracing
+the material assembly.
+
+Of the 60 matches, 58 also have valid four-tap composition
+guides in both captures. Replacing just the viewer's
+reconstruction weights with the native ones leaves the
+largest diffuse error at 0.10945 linear in blue, versus
+0.11005 from the unmodified inputs. This small cohort
+points to the pre-shading values for that residual.
+It does not resolve the much larger normal mismatch
+outside the full-match cohort.
+
 #### Field composition with matched G-buffer receivers
 
 Used `validate_day_night_stages.py` with
