@@ -368,10 +368,23 @@ The near/far steps are (2.3, 1, 6) and (18, 15, 23) metres,
 respectively, matching the original per-copy offsets in 85917.
 The original 85916 submits 270 near and 230 far instances per draw.
 Its post-VS lifetime sentinel rejects slots 118–137 in each of the
-six draws, leaving 250 and 210 live instances, the same as the viewer.
-The screen-space residual therefore cannot be attributed to a
-shortfall of active particles. Per-instance positions and the cover
-gate still need separate comparisons.
+six draws, leaving 250 and 210 instances. The viewer's counts are
+buffer uploads before its vertex age check.
+
+Set `BOTW_RAIN_PARTICLE_INPUTS=1` in
+[`trace_precipitation_draws.py`](../../tools/research/trace_precipitation_draws.py)
+with candidates E13902/E13904/E13906 native and E22580 viewer.
+The native copies share all 270 input records and each has 250
+passing ages, ten each from 0 through 24. The viewer uploads 250
+near particles, ten per age from 1 through 25. Its vertex lifetime
+gate rejects age 25, leaving 240 age-valid records before area
+wrapping and cover. Native mean stream-out horizontal velocity
+per tick across the live records is (+0.04952,
++0.00851) in XZ, while both viewer lanes are zero. The mean
+vertical components are −1.13688 and −1.13872 respectively.
+This locates phase and horizontal drift differences before the
+vertex shader. The result does not account for the screen-space
+coverage gap until those inputs are changed and the draws replayed.
 
 | Wii U capture | 2×2 box and 5-tap binomial MAE (R16_UNORM codes) | 2×2 box and 9-tap Gaussian MAE (R16_UNORM codes) |
 | --- | ---: | ---: |
@@ -519,6 +532,39 @@ box `[640,1184) × [544,672)` the same switch changes MAE from
 10,171 native AO-active samples versus 5,861 viewer samples in a
 union of 13,616. This keeps foreground contact coverage open even
 after the far-fog buffer improves.
+
+In that box, 1,190 native-active AO receivers have neutral viewer
+AO. All 1,190 retain class 4 and stay within the existing receiver
+depth tolerance `max(0.5 m, 0.02·z)`. Replaying the four rotated
+depth samples from each snapshot and the baked 4×4 AO noise
+reproduces the captured AO with 0.0252 native and 0 viewer code
+MAE on this cohort. In 1,013 of those receivers at least one
+native tap is at least 5 cm nearer than its receiver and at
+least 5 cm nearer than the corresponding viewer tap. Replacing
+only those taps in the viewer replay reduces the AO blue MAE
+from 120.60 to 38.70 codes at corner (0,0). The largest candidate
+is native half pixel (359,264) sampled by receiver (365,276),
+with a 5.05 m native-vs-viewer depth gap. This identifies the
+missing samples at the blockers even where the receiver agrees.
+
+Native E6966 reduces the full D32 at (718,528) to that half
+pixel. The full-resolution writer is E2614. Its depth changes
+from 20.336 to 4.427 m, and the half-resolution class there is
+10. The projected mesh is compact, within x=611–725,
+y=522–560 and clip W=4.35–4.53 m, near the foreground actor.
+Keep this blocker separate from the class-4 vegetation validation.
+
+Restricting the substitution to taps that are class 4 on both
+sides affects 409 receivers and reduces their enclosing
+1,190-pixel cohort's AO MAE from 120.60 to 87.04 codes. The
+strongest such tap is (370,273) for receiver (376,276),
+7.730 m native versus 8.344 m in the viewer. The D32 writer at
+full pixel (740,546) is E6069. It moves depth from 17.481 to
+7.730 m. Its two packed byte attributes, RT0/1/3 outputs,
+texture-free fragment shader, and vertex bindings for the
+256² mow, 512² wide mow, 128² terrain summary and 320×64
+wind swell match the DrawTurf signature also observed in snow.
+[Nearer AO taps by blocker class](../../captures/research-figures/hillside-clear-ao-nearer-taps.png)
 
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse

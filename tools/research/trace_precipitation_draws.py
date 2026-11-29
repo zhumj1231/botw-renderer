@@ -7,6 +7,7 @@ to trace shader identities and output bindings without color readback.
 BOTW_RAIN_DRAW_STATE=1 also captures bound-state and uniform digests.
 BOTW_RAIN_UNIFORM_VALUES=1 additionally records the EP04 and CSDP vertex words.
 BOTW_RAIN_VIEWER=1 accepts the viewer's R16G16B16A16_FLOAT HDR target.
+BOTW_RAIN_PARTICLE_INPUTS=1 records the pre-VS cohort for near-rain draws.
 """
 import hashlib
 import json
@@ -90,17 +91,87 @@ def inspect(replay, pairs):
     return rows
 
 
+def rain_particle_inputs(replay, pipe, action, viewer):
+    stage = rd.ShaderStage.Vertex
+    if viewer:
+        lengths = {buffer.resourceId: buffer.length for buffer in replay.GetBuffers()}
+        buffers = [binding.descriptor for binding in pipe.GetReadWriteResources(stage)]
+
+        def read(size):
+            buffer, = [b for b in buffers if lengths.get(b.resource) == size]
+            return replay.GetBufferData(buffer.resource, buffer.byteOffset, size)
+
+        dynamic = read(528)
+        frame, = struct.unpack_from("<f", dynamic, 0x20)
+        count, capacity, copies = struct.unpack_from("<3I", dynamic, 0xc0)
+        assert count <= capacity and copies > 0
+        rows = list(struct.iter_unpack("<56f", read(capacity * 224)))[:count]
+        return {
+            "frame": frame, "capacity": capacity, "copies": copies,
+            "step": struct.unpack_from("<4f", dynamic, 0x150),
+            "box": struct.unpack_from("<32f", dynamic, 0xd0),
+            "particles": [
+                {"slot": i, "position": row[:3], "velocity": row[4:7],
+                 "life": row[3], "age": frame - row[7], "birth_matrix": row[32:44]}
+                for i, row in enumerate(rows)
+            ],
+        }
+
+    attributes = {a.name: a for a in pipe.GetVertexInputs() if a.used and a.perInstance}
+    buffers = pipe.GetVBuffers()
+    reflection = pipe.GetShaderReflection(stage)
+    dynamic, = [
+        binding.descriptor for binding in pipe.GetConstantBlocks(stage)
+        if reflection.constantBlocks[binding.access.index].name == "uniformBlockVS8_var"
+    ]
+    frame, = struct.unpack("<f", replay.GetBufferData(dynamic.resource, dynamic.byteOffset + 0x20, 4))
+    count = action.numInstances
+
+    # Near rain uses Sem5/6 for life/birth. Cemu's GPU stream-out Sem3/4
+    # is little-endian, while the Wii U CPU-written attributes are big-endian.
+    def read(semantic):
+        attr = attributes[f"attrDataSem{semantic}"]
+        buffer = buffers[attr.vertexBuffer]
+        assert attr.format.compCount == 4
+        start = buffer.byteOffset + attr.byteOffset + action.instanceOffset * buffer.byteStride
+        data = replay.GetBufferData(buffer.resourceId, start, (count - 1) * buffer.byteStride + 16)
+        fmt = "<4f" if semantic in (3, 4) else ">4f"
+        return [struct.unpack_from(fmt, data, i * buffer.byteStride) for i in range(count)]
+
+    basis = list(zip(*(read(axis) for axis in range(3))))
+    pos, velocity, life, birth = map(read, (3, 4, 5, 6))
+    return {
+        "frame": frame, "submitted": count,
+        "particles": [
+            {"slot": i, "position": pos[i][:3], "velocity": velocity[i][:3],
+             "life": life[i][3], "age": frame - birth[i][3],
+             "birth_matrix": [value for row in basis[i] for value in row]}
+            for i in range(count)
+        ],
+    }
+
+
+def draw_actions(actions):
+    for action in actions:
+        if action.flags & rd.ActionFlags.Drawcall:
+            yield action
+        yield from draw_actions(action.children)
+
+
 def identify(replay, events):
     names = {resource.resourceId: resource.name for resource in replay.GetResources()}
     detailed = os.environ.get("BOTW_RAIN_DRAW_STATE") == "1"
+    include_particles = os.environ.get("BOTW_RAIN_PARTICLE_INPUTS") == "1"
     include_uniform_values = os.environ.get("BOTW_RAIN_UNIFORM_VALUES") == "1"
+    viewer = os.environ.get("BOTW_RAIN_VIEWER") == "1"
+    actions = {a.eventId: a for a in draw_actions(replay.GetRootActions())} if include_particles else {}
     vertex_blocks = {
         "uniformBlockVS10_var": ("sysEmitterPluginUniformBlock", 0xc0),
         "uniformBlockVS11_var": ("sysCustomShaderReservedUniformBlockParam", 0x64),
     }
     rows = []
     for event in events:
-        replay.SetFrameEvent(event, detailed)
+        replay.SetFrameEvent(event, detailed or include_particles)
         pipe = replay.GetPipelineState()
         vs = pipe.GetShader(rd.ShaderStage.Vertex)
         ps = pipe.GetShader(rd.ShaderStage.Pixel)
@@ -111,6 +182,8 @@ def identify(replay, events):
             "color": [names.get(target.resource) for target in pipe.GetOutputTargets()],
             "depth": names.get(pipe.GetDepthTarget().resource),
         }
+        if include_particles:
+            row["particle_inputs"] = rain_particle_inputs(replay, pipe, actions[event], viewer)
         if detailed:
             row["pipeline"] = str(pipe.GetGraphicsPipelineObject())
             row["vertex_buffers"] = [

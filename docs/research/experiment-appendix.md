@@ -683,6 +683,34 @@ Without a clear-weather wind or collision calibration its mean
 position errors are still 1.376 m in XZ and 1.321 m in Y.
 This checks the cross-weather particle cohort.
 
+#### Replay against the closest rasterized surface
+
+[`compare_field_haze_depth_collision.py`](../../tools/research/compare_field_haze_depth_collision.py)
+uses the same 40 independently generated collision-off positions,
+the E12526 camera projection and the equivalent wind above. It
+inverts the known wind and gravity displacement to recover each
+viewer birth, then reintegrates with four depth controls. The
+inputs are the native particle report, the viewer collision-off
+warmup report, the raw E12526 vertex uniform block, the raw VS6
+1280×720 D32, the viewer 640×360 linear NLD, and the viewer
+stage snapshot containing the full reverse-Z D32. The snapshot
+with live grass can replace the last input for a coverage control.
+
+| Frozen depth input | Particles hitting | Total hit steps | Mean Y error |
+|---|---:|---:|---:|
+| Collision off | 0 | 0 | 0.117 m |
+| Original E12526 VS6 D32 | 11 | 288 | 0.080 m |
+| Viewer half-resolution NLD | 12 | 335 | 0.129 m |
+| Viewer full-resolution D32 | 14 | 356 | 0.170 m |
+| Viewer full-resolution D32 with live-grass depth | 14 | 353 | 0.147 m |
+
+The model uses a frozen depth map for the entire history and
+reconstructs a normal from depth differences. The controls isolate
+depth provenance with the same gate. Finer viewer sampling alone
+does not reproduce the original collision result. The shared
+scene-depth coverage differences should be addressed before
+enabling this gate in live simulation.
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·

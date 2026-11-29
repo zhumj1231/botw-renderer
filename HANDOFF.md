@@ -73,9 +73,14 @@ A/B reduces mean Y error from 0.644 to 0.117 m when the per-step
 collision is disabled, with the crop RGB MAE falling from 16.17
 to 10.78. View-ray terrain gating improves Y but has little image
 impact. The native gate uses the full scene depth at stream-out
-E12526 VS6. For the full baseline, also trace clear foreground
-contact AO and rain's sparse near-streak coverage in the bottom
-240 rows.
+E12526 VS6. The same offline gate reaches 0.080 m mean Y
+error on native D32, versus 0.170 m on viewer D32 and 0.147 m
+with live-grass depth. Work on shared depth coverage before
+making that gate live. The clear AO audit identifies a class-4
+DrawTurf-signature blocker at E6069 and a separate class-10
+foreground mesh at E2614. Near rain has 240 age-valid viewer
+particles versus 250 native, plus missing XZ stream-out drift.
+The bottom 240 rows still need a controlled coverage replay.
 
 The hillside [clear/rain checkpoint](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
 isolates ad hoc fog B as the clear far-distance transmission
