@@ -555,12 +555,14 @@ fn program_family(pixel: &str) -> u32 {
     }
 }
 
-/// How a custom shader 3 vertex program reads the analyzer's table: 0 by
-/// the height on screen between texels 2 and 3 (clouds), 1 by the param
-/// track between the effect texels 8 and 9 (`vs_e0a9f75d496f`: rain).
+/// Analyzer table interpolation in custom shader 3. Clouds use texels 2
+/// and 3 by screen height. Rain uses the param track with texels 8
+/// and 9. The localized ground haze uses screen height with texels 8
+/// and 9.
 fn light_family(vertex: &str) -> u32 {
     match vertex.get(..12) {
         Some("e0a9f75d496f") => 1,
+        Some("ef1612941174") => 2,
         _ => 0,
     }
 }

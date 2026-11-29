@@ -710,20 +710,23 @@ fn effect_texel(dir: vec3<f32>) -> vec3<f32> {
 }
 
 // The custom shader 3 ambient from the analyzer's table: the clouds'
-// programs between its sky up and down (texels 2, 3) by the height on
-// screen; the rain's between the effect texels 8 and 9 by the param track
-// times `reserved[0x30]`.
+// programs between sky up and down (texels 2 and 3) by screen height.
+// Rain and localized haze use effect texels 8 and 9. Rain interpolates
+// by its param track and the localized mesh interpolates by screen height.
 fn custom_light(in: Varyings) -> vec3<f32> {
-    if draw.swizzles.w == 1u {
+    let screen_v = in.clip.y / view.viewport.w;
+    let height_mix = 1.0 - saturate((1.0 - screen_v) * 0.7 + 0.15);
+    if draw.swizzles.w != 0u {
         let forward = -view.world_from_view[2].xyz;
         let ahead = vec3<f32>(forward.x, 0.0, forward.z);
-        let t = 1.0 - saturate(in.factors.y * dyn.reserved[3].x * 0.25 + 0.5);
+        var t = height_mix;
+        if draw.swizzles.w == 1u {
+            t = 1.0 - saturate(in.factors.y * dyn.reserved[3].x * 0.25 + 0.5);
+        }
         return mix(effect_texel(ahead + vec3<f32>(0.0, 1.0, 0.0)), effect_texel(ahead - vec3<f32>(0.0, 1.0, 0.0)), t);
     }
     let amb = field_ambient(cube_means);
-    let screen_v = in.clip.y / view.viewport.w;
-    let u = 1.0 - saturate((1.0 - screen_v) * 0.7 + 0.15);
-    return mix(amb.up, amb.down, u);
+    return mix(amb.up, amb.down, height_mix);
 }
 
 // The cloud program (`ps_991ea4f8496e`): texture 0's red and alpha,

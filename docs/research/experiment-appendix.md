@@ -196,8 +196,30 @@ in the native foreground still does not appear in the same crop.
 Use the five-tick control to trace placement and contribution on
 matched screen locations before adjusting the material.
 
+The same native VS uses a separate illumination table branch. The
+bound VS13 texture is 12×1 `R11G11B10_FLOAT`. It uses normalized
+U `(8.5 + t) / 12` with `t = 1 − saturate(0.7 × (1 − screen_v)
++ 0.15)` on the projected vertex. At the fourth fragment sample
+row (y = 218, 360-line viewport), this gives approximately
+(0.69433, 0.76698, 0.49981), matching the shader output
+(0.69424, 0.76699, 0.49986). The stock viewer mapped this program
+to the sky texels 2 and 3, whose captured values are about
+(0.145, 0.172, 0.088) and (0.162, 0.197, 0.070). This explains an
+illumination input difference independent of alpha and coverage.
+
+The viewer now routes this vertex program to its effect-light
+approximation. In viewer E19781, forcing only the old sky-texture
+route on the same draw changes mean shader RGB over 11 passing
+fragments from (0.840, 0.999, 0.531) to (0.340, 0.450, 0.172).
+Alpha is unchanged in that A/B. At the matched location (552,468)
+visible haze is still weak because the viewer has one passing
+fragment with alpha 0.000269. At (276,234) in the native half viewport,
+two overlapping fragments have alpha 0.08247 and 0.10716. The lighting
+correction and the alpha/placement residual can be tested independently.
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·
+[Rain haze, LightAnalyzer route A/B](../../captures/research-figures/hillside-haze-light-analyzer.png) ·
 [Effect and draw analysis](eft-shaders.md) ·
 [`trace_precipitation_draws.py`](../../tools/research/trace_precipitation_draws.py)
