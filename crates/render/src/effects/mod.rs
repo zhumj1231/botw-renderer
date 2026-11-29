@@ -171,6 +171,7 @@ impl EffectSet {
 #[derive(Component)]
 pub(crate) struct FieldHazePlusProbe {
     warm_step: i32,
+    warm_time: Option<i32>,
     ground_projection: bool,
 }
 
@@ -186,6 +187,7 @@ pub(crate) fn install_field_haze_plus_probe(
     app: &mut App,
     transform: Transform,
     warm_step: i32,
+    warm_time: Option<i32>,
     ground_projection: bool,
 ) {
     app.add_systems(Startup, move |mut commands: Commands| {
@@ -195,6 +197,7 @@ pub(crate) fn install_field_haze_plus_probe(
             Visibility::Inherited,
             FieldHazePlusProbe {
                 warm_step,
+                warm_time,
                 ground_projection,
             },
         ));

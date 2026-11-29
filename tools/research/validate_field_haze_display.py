@@ -1,0 +1,201 @@
+"""Isolate FieldHaze_Plus on the final display target in a local capture.
+
+Set BOTW_NATIVE_FX_CAPTURE and BOTW_NATIVE_FX_REPORT. By default this uses
+the 85916 original Wii U capture. For the frozen viewer probe set
+BOTW_FIELD_HAZE_VIEWER=1 and provide BOTW_SPIRV_CROSS. All output stays local.
+"""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import statistics
+import struct
+import subprocess
+import traceback
+
+import renderdoc as rd
+
+
+PIXEL = rd.ShaderStage.Pixel
+WIDTH, HEIGHT = 1280, 720
+DISCARD = "#version 450\nvoid main() { discard; }"
+
+
+def flatten(actions):
+    for action in actions:
+        yield action
+        yield from flatten(action.children)
+
+
+def select_targets(replay, is_viewer):
+    textures = {r.resourceId: r for r in replay.GetTextures()}
+    actions = list(flatten(replay.GetRootActions()))
+    if not is_viewer:
+        present, = [a for a in actions if a.flags & rd.ActionFlags.Present]
+        return next(a for a in actions if a.eventId == 13504), present.eventId, present.copyDestination
+
+    haze = []
+    display = []
+    for action in actions:
+        if not (action.flags & rd.ActionFlags.Drawcall):
+            continue
+        for resource in action.outputs:
+            target = textures.get(resource)
+            if target and (target.width, target.height) == (WIDTH, HEIGHT):
+                if target.format.Name() == "R8G8B8A8_SRGB":
+                    display.append((action.eventId, resource))
+        if action.numIndices != 66 * 64:
+            continue
+        replay.SetFrameEvent(action.eventId, True)
+        pipe = replay.GetPipelineState()
+        bound = [textures.get(b.descriptor.resource) for b in pipe.GetReadOnlyResources(PIXEL)]
+        if any(t and (t.width, t.height) == (200, 200) for t in bound):
+            haze.append(action)
+    assert len(haze) == 1, haze
+    assert display, "did not find the screenshot target"
+    last, resource = display[-1]
+    return haze[0], last, resource
+
+
+def live_ages(replay, pipe):
+    lengths = {b.resourceId: b.length for b in replay.GetBuffers()}
+    buffers = {}
+    for bound in pipe.GetReadWriteResources(rd.ShaderStage.Vertex):
+        desc = bound.descriptor
+        length = lengths.get(desc.resource)
+        if length in (528, 64 * 224):
+            buffers[length] = bytes(replay.GetBufferData(desc.resource, desc.byteOffset, length))
+    dynamic = buffers[528]
+    count, capacity = struct.unpack_from("<2I", dynamic, 192)
+    assert count <= capacity == 64
+    frame, = struct.unpack_from("<f", dynamic, 32)
+    ages = sorted((frame - struct.unpack_from("<f", buffers[64 * 224], i * 224 + 28)[0],
+                   struct.unpack_from("<f", buffers[64 * 224], i * 224 + 12)[0])
+                  for i in range(count))
+    return {"frame": frame, "uploaded_count": count,
+            "ages": [age for age, _ in ages],
+            "accepted_by_age": sum(0 <= age < int(life) for age, life in ages)}
+
+
+def projected_meshes(replay, pipe, action):
+    viewport = pipe.GetViewport(0)
+    crop = (300, 420, 1000, 600)
+    hotspot = (547, 464, 557, 473)
+    crop_depths = []
+    hotspot_count = 0
+
+    for instance in range(action.numInstances):
+        mesh = replay.GetPostVSData(instance, 0, rd.MeshDataStage.VSOut)
+        index_word = {2: "<H", 4: "<I"}[mesh.indexByteStride]
+        raw = replay.GetBufferData(mesh.indexResourceId, mesh.indexByteOffset,
+                                   mesh.numIndices * mesh.indexByteStride)
+        indices = [index for index, in struct.iter_unpack(index_word, raw)]
+        assert len(indices) == mesh.numIndices and len(indices) % 66 == 0
+        records = replay.GetBufferData(mesh.vertexResourceId, mesh.vertexByteOffset,
+                                       (max(indices) + 1) * mesh.vertexByteStride)
+        for offset in range(0, len(indices), 66):
+            vertices = set(indices[offset:offset + 66])
+            positions = []
+            for index in vertices:
+                x, y, z, w = struct.unpack_from("<4f", records, index * mesh.vertexByteStride)
+                if w > 0 and 0 <= z <= w:
+                    px = viewport.x + (x / w + 1) * viewport.width / 2
+                    py = viewport.y + (y / w + 1) * viewport.height / 2
+                    positions.append((px * WIDTH / abs(viewport.width),
+                                      py * HEIGHT / abs(viewport.height), w))
+            if not positions:
+                continue
+            xs, ys, depths = zip(*positions)
+            bounds = (min(xs), min(ys), max(xs), max(ys))
+            if intersects(bounds, crop):
+                crop_depths.append(statistics.mean(depths))
+            hotspot_count += intersects(bounds, hotspot)
+    return {"crop_mesh_bounds": len(crop_depths), "hotspot_mesh_bounds": hotspot_count,
+            "crop_clip_w_median": statistics.median(crop_depths) if crop_depths else None}
+
+
+def intersects(a, b):
+    return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+
+
+def inspect(replay, report, is_viewer):
+    action, final_event, target = select_targets(replay, is_viewer)
+    event = action.eventId
+    replay.SetFrameEvent(event, True)
+    pipe = replay.GetPipelineState()
+    original = pipe.GetShader(PIXEL)
+    reflection = pipe.GetShaderReflection(PIXEL)
+    ages = live_ages(replay, pipe) if is_viewer else None
+    meshes = projected_meshes(replay, pipe, action)
+
+    def read(stem=None):
+        replay.SetFrameEvent(final_event, True)
+        data = bytes(replay.GetTextureData(target, rd.Subresource(0, 0, 0)))
+        assert len(data) == WIDTH * HEIGHT * 4
+        if stem:
+            tex = rd.TextureSave()
+            tex.resourceId = target
+            tex.destType = rd.FileType.PNG
+            tex.mip = 0
+            tex.slice.sliceIndex = 0
+            tex.alpha = rd.AlphaMapping.Discard
+            status = replay.SaveTexture(tex, str(report.with_name(stem + ".png")))
+            assert status == rd.ResultCode.Succeeded, status
+        return hashlib.sha256(data).hexdigest()
+
+    def run_variant(source, stem=None):
+        replacement, errors = replay.BuildTargetShader(
+            "main", rd.ShaderEncoding.GLSL, source.encode(), rd.ShaderCompileFlags(), PIXEL)
+        assert replacement != rd.ResourceId.Null(), errors
+        replay.ReplaceResource(original, replacement)
+        try:
+            return read(stem)
+        finally:
+            replay.RemoveReplacement(original)
+            replay.FreeTargetResource(replacement)
+
+    stock = read("field-haze-stock")
+    round_trip = None
+    if is_viewer:
+        glsl = subprocess.check_output(
+            [os.environ["BOTW_SPIRV_CROSS"], "-", "--version", "450", "--vulkan-semantics"],
+            input=bytes(reflection.rawBytes)).decode("utf-8").replace("\r\n", "\n")
+        # ParticleMaterial binding 3 is DrawParams. The sixth UBO member is
+        # swizzles, and its w lane selects this program's effect light route.
+        uniform = re.search(
+            r"layout\(set = 3, binding = 3[^)]*\) uniform [^{]+\{[^}]*?\}\s*(\w+)\s*;", glsl)
+        assert uniform, "ParticleMaterial DrawParams block layout differs"
+        main = "void main()\n{"
+        assert glsl.count(main) == 1
+        off = glsl.replace(main, main + "\n    if (" + uniform[1] + "._m0._m5.w == 2u) discard;")
+        round_trip = run_variant(glsl)
+        assert round_trip == stock, (round_trip, stock)
+    else:
+        off = DISCARD
+    dropout = run_variant(off, "field-haze-off")
+    restored = read()
+    assert dropout != stock and restored == stock
+    return {"event": event, "display_event": final_event, "stock_sha": stock,
+            "round_trip_sha": round_trip, "dropout_sha": dropout,
+            "restored_sha": restored, "particle_ages": ages, "projected_meshes": meshes}
+
+
+if __name__ == "__main__":
+    report = Path(os.environ["BOTW_NATIVE_FX_REPORT"])
+    cap = rd.OpenCaptureFile()
+    replay = None
+    try:
+        status = cap.OpenFile(os.environ["BOTW_NATIVE_FX_CAPTURE"], "", None)
+        assert status == rd.ResultCode.Succeeded, status
+        status, replay = cap.OpenCapture(rd.ReplayOptions(), None)
+        assert status == rd.ResultCode.Succeeded, status
+        result = inspect(replay, report, os.environ.get("BOTW_FIELD_HAZE_VIEWER") == "1")
+        report.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    except Exception:
+        report.write_text(json.dumps({"error": traceback.format_exc()}, indent=2), encoding="utf-8")
+    finally:
+        if replay:
+            replay.Shutdown()
+        cap.Shutdown()

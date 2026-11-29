@@ -226,6 +226,7 @@ pub fn run_sets(
                 // The fixed-camera runner pauses virtual time. Give this diagnostic
                 // one authored lifetime before capturing the steady batch.
                 let step = field_haze_probe.map_or(1, |probe| probe.warm_step);
+                let warmup = field_haze_probe.and_then(|probe| probe.warm_time).unwrap_or(warmup);
                 let mut remaining = warmup;
                 sim.set_stream_out_env(env.clone());
                 while remaining > 0 {

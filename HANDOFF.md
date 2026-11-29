@@ -48,7 +48,14 @@ inputs as the world loads. The hillside clear and rain repeats are
 stable in the tested settings. See the
 [sky-cover and repeatability audit](docs/research/wiiu-fixed-camera-baselines.md#sky-cover-impact-on-the-rain-final-image)
 before comparing final images. The sky-cover centre, source terrain LOD
-and low rain haze remain open.
+and low rain haze remain open. The
+[FieldHaze_Plus display dropout](docs/research/experiment-appendix.md#a7-precipitation-warmup-and-low-haze)
+shows that matching the 40 native ages is insufficient. The native
+haze uses the depth-aware ReducedBuffer composite at E13578. The
+viewer probe still uses full-resolution particle drawing and lacks
+the original near-camera placement. Keep the controlled probe opt-in
+while tracing the effect manager's trigger and testing the reduced
+route.
 
 The hillside [clear/rain checkpoint](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
 isolates ad hoc fog B as the clear far-distance transmission

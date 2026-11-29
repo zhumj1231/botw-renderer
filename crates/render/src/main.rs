@@ -106,6 +106,7 @@ usage: render [options]
   --locational-light-audit <json>  list authored light rigs and live model locators with --screenshot
   --field-haze-plus-probe x,y,z,yaw  spawn the baked emitter at an explicit world transform
   --field-haze-warm-step <ticks> use a fixed positive step for the haze probe warmup
+  --field-haze-warm-time <ticks> override the haze probe warmup duration (1–480)
   --field-haze-ground-projection project newly spawned haze probe particles onto baked terrain
   --sky-cover-fixture <json>  supply a local quarter-depth texture for a screenshot comparison
   --screenshot <png>  once the world has loaded, save a frame and exit
@@ -139,6 +140,7 @@ struct Args {
     locational_light_audit: Option<PathBuf>,
     field_haze_plus_probe: Option<Transform>,
     field_haze_warm_step: Option<i32>,
+    field_haze_warm_time: Option<i32>,
     field_haze_ground_projection: bool,
     sky_cover_fixture: Option<PathBuf>,
     assets: PathBuf,
@@ -209,6 +211,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         locational_light_audit: None,
         field_haze_plus_probe: None,
         field_haze_warm_step: None,
+        field_haze_warm_time: None,
         field_haze_ground_projection: false,
         sky_cover_fixture: None,
         screenshot: None,
@@ -258,6 +261,14 @@ fn parse_args() -> Result<Option<Args>, String> {
                     return Err("--field-haze-warm-step needs a positive integer".into());
                 }
                 args.field_haze_warm_step = Some(step);
+            }
+            "--field-haze-warm-time" => {
+                let ticks = value()?.parse::<i32>()
+                    .map_err(|_| "--field-haze-warm-time needs an integer from 1 to 480")?;
+                if !(1..=480).contains(&ticks) {
+                    return Err("--field-haze-warm-time needs an integer from 1 to 480".into());
+                }
+                args.field_haze_warm_time = Some(ticks);
             }
             "--field-haze-ground-projection" => args.field_haze_ground_projection = true,
             "--projection" => args.projection = parse_projection(&value()?)?,
@@ -340,6 +351,9 @@ fn parse_args() -> Result<Option<Args>, String> {
     }
     if args.field_haze_warm_step.is_some() && args.field_haze_plus_probe.is_none() {
         return Err("--field-haze-warm-step requires --field-haze-plus-probe".into());
+    }
+    if args.field_haze_warm_time.is_some() && args.field_haze_plus_probe.is_none() {
+        return Err("--field-haze-warm-time requires --field-haze-plus-probe".into());
     }
     if args.field_haze_ground_projection && args.field_haze_plus_probe.is_none() {
         return Err("--field-haze-ground-projection requires --field-haze-plus-probe".into());
@@ -740,6 +754,7 @@ fn main() -> AppExit {
             &mut app,
             transform,
             args.field_haze_warm_step.unwrap_or(1),
+            args.field_haze_warm_time,
             args.field_haze_ground_projection,
         );
     }

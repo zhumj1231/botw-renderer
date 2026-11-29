@@ -272,6 +272,48 @@ resource records 0.0. The once-per-birth baked terrain projection
 approximates this path. The scene-dependent ray branch and collision
 surfaces other than terrain remain outside that control.
 
+For 85916, freeze the hillside pose and weather and add
+`--field-haze-plus-probe 3186.03271484,306.03839111,-1651.18603516,-86.072`
+with `--field-haze-warm-step 5 --field-haze-ground-projection`.
+Compare `--field-haze-warm-time 200` and `197`. The new duration
+control reproduces the original age phase without changing the batch
+size. Use [`validate_field_haze_display.py`](../../tools/research/validate_field_haze_display.py)
+to isolate the effect in each existing frame. It replaces the original
+FieldHaze_Plus fragment module and, for the viewer, masks only the
+effect's particle shader branch. Viewer GLSL round trips and all
+restorations are byte-identical to the corresponding stock readbacks.
+The stock viewer display readbacks also match the screenshots.
+This method avoids random differences between independently started
+rain simulations.
+
+| 85916 effect-only measure | Wii U | Viewer 200 ticks | Viewer 197 ticks |
+| --- | ---: | ---: | ---: |
+| Ages accepted by the Vertex Shader | 40 | 39 | 40 |
+| Mean absolute RGB delta in 700×180 foreground crop (display codes) | 6.493 | 0.207 | 0.229 |
+| Crop pixels with any channel changing by ≥2 codes | 93,788 | 5,625 | 6,132 |
+| Mesh bounds intersecting the crop before depth test | 11 | 7 | 7 |
+| Mesh bounds intersecting the bright 10×9 region | 5 | 1 | 1 |
+| Peak contribution in that region (display codes) | 56 | 1 | 1 |
+
+The GPU buffer confirms that 197 ticks gives exactly ages 2–197 in
+five-tick increments, matching the native shader's accepted ages.
+The age correction has a small effect on the isolated rendered haze.
+The projected bounds are based on vertices inside the clip depth
+range, before any scene-depth test. The crop's median per-mesh clip W
+is 9.72 m on Wii U and 12.95 m with the corrected viewer phase.
+[Effect-only display comparison](../../captures/research-figures/hillside-haze-isolated-display.png)
+
+Native E13504 writes additive RGB and preserves destination alpha in the
+active 640×360 reduced-color buffer (640×368 allocation). E13569
+copies the attachment to the sampled view and E13578 reconstructs it
+into full-resolution R11G11B10 HDR. Its PS `b4a729584b6188ea` uses
+the full and reduced normalized depth buffers to adjust the bilinear
+sample position, then blends `C_reduced + A_reduced * C_scene`.
+This is the same [ReducedBuffer composite](wiiu-sky-resources.md)
+already identified for clouds. The ground haze viewer diagnostic still
+draws at full resolution, so coverage and reconstruction should be
+isolated before turning the effect on in the baseline.
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·
