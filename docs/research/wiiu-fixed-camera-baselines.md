@@ -1061,6 +1061,19 @@ search. The fit identifies the atlas source that best explains
 the available samples. It does not observe the historical
 writer or establish every tile's residency transition.
 
+For the offline reproduction, set `BOTW_SUMMARY_EXPORT_ATLAS=1`
+and `BOTW_SUMMARY_EXPORT_RGBA16=1` in the summary inspector.
+Run [`match_cached_summary_atlas.py`](../../tools/research/match_cached_summary_atlas.py)
+with Python 3 and NumPy on that summary and the exported atlas
+mips, with `--train-origin -3684.5 -2818.5`. The committed search
+improves the layer 7/mip 1 holdout to 0.648 codes (0.79 cm) and
+preserves the source ranking.
+
+The complete extracted B channel has the same digest within each
+registered pair: 4188/12902, 78333/85916 and 133790/142924.
+This isolates those height inputs from the day/night and
+clear/rain differences at the tested camera poses.
+
 The bake supplies a 256² height tile in this region. A separate
 fitted bilinear phase gives 3.106 codes MAE on the same holdout,
 compared with 11.309 for the stock 255-interval coordinates.

@@ -50,7 +50,7 @@ different populations. Correcting the height is the promising direction.
 The visible snow summary updates cover the outer ring, while it is the
 cached inner region that supplies the foreground cards. In the inner
 64 m patch, a fitted atlas UV on layer 7/mip 1 predicts the held-out
-height texels to 0.95 cm MAE. A separate B image from the baked height
+height texels to 0.79 cm MAE. A separate B image from the baked height
 tile gives 0.66 cm root-height MAE for 42 matching cards and 854 common
 cutout-depth pixels, against 107 for the archived unshifted baked B.
 The fitted phase, captured normals and tile selection are controls.

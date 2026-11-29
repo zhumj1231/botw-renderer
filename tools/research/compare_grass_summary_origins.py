@@ -9,6 +9,7 @@ BOTW_SUMMARY_HASH_ATLAS=1 fingerprints the height texture subresources bound per
 BOTW_SUMMARY_EXPORT_HEIGHT=1 writes raw 160x160 little-endian B codes locally.
 BOTW_SUMMARY_EXPORT_RGBA16=1 writes the original RGBA16 texels locally.
 BOTW_SUMMARY_RASTER_BOUNDS=1 checks the submitted writer instances.
+BOTW_SUMMARY_EXPORT_ATLAS=1 writes resident height atlas mips 1 and 2 locally.
 """
 
 import ctypes
@@ -94,6 +95,7 @@ def inspect_writers(replay, updates, label):
     if audit_bounds:
         actions = {action.eventId: action for action in all_draws(replay.GetRootActions())}
     writers = []
+    atlases = {}
     for update in updates:
         event = update["event"]
         if update["usage"] != "ResourceUsage.ColorTarget":
@@ -128,6 +130,7 @@ def inspect_writers(replay, updates, label):
                                    texture.arraysize, texture.mips])
                     if stage == rd.ShaderStage.Pixel and name == "textureUnitPS1":
                         height_image = binding.descriptor.resource
+                        atlases[height_image] = texture
                         access = binding.access
                         descriptor_range = rd.DescriptorRange()
                         descriptor_range.offset = access.byteOffset
@@ -158,7 +161,7 @@ def inspect_writers(replay, updates, label):
                 projected_writer_bounds(replay, writer["viewport"], instance)
                 for instance in range(actions[event].numInstances)]
         writers.append(writer)
-    return writers
+    return writers, list(atlases.values())
 
 
 def all_draws(actions):
@@ -314,7 +317,19 @@ def capture_inputs(scene):
         updates = [{"event": update.eventId, "usage": str(update.usage)}
                    for update in usage if update.eventId < event
                    and not str(update.usage).endswith("_Resource")]
-        writers = inspect_writers(replay, updates, scene["name"])
+        writers, atlases = inspect_writers(replay, updates, scene["name"])
+        if os.environ.get("BOTW_SUMMARY_EXPORT_ATLAS") == "1":
+            replay.SetFrameEvent(event, True)
+            for index, atlas in enumerate(atlases):
+                assert atlas.format.Name() == "R16_UNORM"
+                for mip in (1, 2):
+                    if mip >= atlas.mips:
+                        continue
+                    for layer in range(atlas.arraysize):
+                        name = "{}-atlas{}-L{}-M{}.bin".format(
+                            scene["name"], index, layer, mip)
+                        data = replay.GetTextureData(atlas.resourceId, rd.Subresource(mip, layer, 0))
+                        (OUT / name).write_bytes(bytes(data))
         probes = []
         if os.environ.get("BOTW_SUMMARY_DEBUG_WRITERS") == "1":
             probes = debug_writers(replay, tex.resourceId, writers)

@@ -192,8 +192,13 @@ Post-VS scope confirms four 16×16 update quads per consecutive
 frame; their covered regions advance even when B is byte-identical.
 The [recorded-summary DrawCross control](docs/research/wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
 recovers 1,103 of 1,432 native foreground depth pixels. The fixture
-accepts local RGBA16 input for replay control. Next compare the
-actual guide taps and full-resolution lighting terms. The
+accepts local RGBA16 input for replay control. The
+[snow atlas holdout](docs/research/wiiu-fixed-camera-baselines.md#snow-summary-partial-updates)
+favors the 125 m source at layer 7/mip 1 in the inner summary.
+Using baked B with the local phase reaches 854 common depth pixels
+and 0.66 cm root Y MAE. Recover the native atlas upload and residency
+mapping instead of applying the fitted phase to every camera.
+The
 [short-card HDR audit](docs/research/wiiu-fixed-camera-baselines.md#short-grass-warmth-before-display-mapping)
 finds warmth in 431 of 704 matched viewer pixels and zero
 native pixels before tone mapping. All 704 use four-guide
