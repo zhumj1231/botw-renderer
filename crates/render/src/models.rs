@@ -610,6 +610,8 @@ impl CpuFolder {
                 metallic_roughness_texture: image(m.metal_roughness),
                 emissive_texture: image(emissive),
                 emissive: emissive_color,
+                // cpu_material converts frame-unit emission to nits.
+                emissive_exposure_weight: 1.0,
                 alpha_mode: m.alpha,
                 double_sided: m.double_sided,
                 cull_mode: if m.double_sided {

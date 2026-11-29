@@ -2620,6 +2620,67 @@ to 17.15. The warmup also changes particle draws
 that can share the RNG. This is an exploratory
 appearance check with no asset or runtime default change.
 
+#### Tarrey static-model emission units
+
+Baked object emission is expressed in frame units. `cpu_material`
+multiplies it by the inverse camera exposure when preparing Bevy
+materials, storing nits. Bevy 0.19.1 assigns the GPU emissive alpha
+from `StandardMaterial::emissive_exposure_weight`, whose default is
+zero. `object_material.wgsl` uses that alpha for
+`mix(1, view.exposure, emissive.a)`. Setting the weight to 1 for
+baked objects converts the sampled emission back to frame units
+before the fog transmittance and display mapping.
+
+For native 12902, read G-buffer slot 5 at E5513 and the input HDR of
+E12258. Compare stock viewer E22167 against corrected viewer E22304.
+`validate_tarrey_window_hdr.py` takes `BOTW_WINDOW_NATIVE`,
+`BOTW_WINDOW_RENDERER` and `BOTW_WINDOW_OUT`. Use an existing output
+directory and the replay wrapper, waiting for `12902-window-hdr.json`.
+
+| Full-resolution pixel | Native slot 5 R | Native display-input R | Old viewer display-input R | Corrected viewer display-input R |
+| --- | ---: | ---: | ---: | ---: |
+| Window (630,247) | 0.765625 | 0.50 | 22,832 | 2.36328 |
+| Window (744,254) | 0.953125 | 0.609375 | 21,760 | 2.25781 |
+| Wall (632,236) | 0 | 0.01758 | 0.01942 | 0.01942 |
+| Wall (744,243) | 0 | 0.01978 | 0.03087 | 0.03087 |
+
+The windows and adjacent wall crop (x=590–774, y=220–301) improves
+from 21.33 to 14.82 displayed RGB MAE codes. Whole presented MAE
+moves from 17.57 to 17.68 at night and from 13.01 to 12.56 by day.
+The night control combining this correction with the measured
+moisture below reaches 11.82 whole-image MAE and 11.67 in the
+window crop. Window emission remains too high after the conversion.
+Trace the emission combiner and the shaded scene contribution before
+fitting an intensity. Latched cubemap updates and local light pools
+still require separate isolation.
+
+#### Tarrey night ad hoc fog input
+
+The latest 12902 fixed-camera run compares native Pre-Shading E9763
+with the renderer's E19479. Re-run `validate_day_night_stages.py`
+with `BOTW_DAY_NIGHT_FRAMES=12902` and `BOTW_STAGE_ADHOC_AB=1`.
+A byte-identical replacement round trip precedes the A/B.
+
+| Matched terrain samples | Stock RGB fog MAE | Native amplitude + exponent RGB fog MAE | Transmittance MAE (8-bit codes) |
+| --- | ---: | ---: | ---: |
+| All 56,844 | 0.00222716 | 0.00097665 | 3.643 → 1.705 |
+| Beyond 120 m, 166 | 0.02990019 | 0.00000931 | 35.090 → 0.235 |
+
+Setting only the measured amplitude leaves 10.723 transmittance codes
+of error in the far subset. The measured amplitude is 0.2815956 and
+the measured sky attenuation exponent is 1.351659. Both agree with
+28.15956% under the field palette's moisture rule.
+
+A separate complete renderer run with `--air-moisture 28.15956`
+brings the night sky ROI from 18.99 to 8.39 displayed RGB MAE codes
+(x=390–949, y=8–124), and the ridge ROI from 24.54 to 8.83
+(x=180–554, y=165–244). Full presented MAE moves from 17.57 to 12.54
+and includes the HUD and player. The daylight 4188 control at
+16.20297% moves full presented error from 13.01 to 13.39, and the
+same sky ROI from 3.81 to 7.95. This is an input isolation with
+nighttime benefit. Recover the moisture history and compare the sky
+and terrain programs separately before changing live defaults.
+
 #### LightPrePass two-layer draw in frame 4188
 
 Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`

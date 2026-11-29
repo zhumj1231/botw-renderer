@@ -23,7 +23,13 @@ For shader-only questions, start with the
 [verified offline SPIR-V cache lookup](docs/research/wiiu-cemu-sessions.md#windows-vulkan-cache-cross-check).
 Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
-night/day. End-to-end acceptance remains 0/3.
+night/day. End-to-end acceptance remains 0/3. In Tarrey, the
+[object emission units fix](docs/research/wiiu-fixed-camera-baselines.md#tarrey-static-model-emission-units)
+reduces HDR window clipping. Combining it with the measured 12902
+[moisture control](docs/research/wiiu-fixed-camera-baselines.md#tarrey-night-ad-hoc-fog-input)
+reduces whole presented error from 17.57 to 11.82 RGB codes. The
+daylight moisture control worsens the sky and the runtime baseline
+keeps its existing moisture selection.
 The [terrain-summary control](docs/research/wiiu-fixed-camera-baselines.md#independent-terrain-summary-depth-control)
 rebuilds the E6069 depth blocker within 6.53 mm using the viewer's bake.
 Both 6,400-triangle templates, in their unsorted and Morton orders,
