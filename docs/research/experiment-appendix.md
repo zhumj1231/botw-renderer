@@ -905,6 +905,17 @@ measurements for attribution.
 [Presented image comparison](../../captures/research-figures/hillside-rain-eye-offset-ab.png) ·
 [Alpha decomposition](../../captures/research-figures/hillside-haze-alpha-factor-eye-offset.png)
 
+The independent 78333 clear holdout keeps the 199-tick
+warmup and clear seed `0x8c8e4823`, with its default wind
+and collision. It still matches all 40 native ages and RNG
+states, with 1.376 m mean planar error and 1.321 m mean
+vertical error. Its prior and revised screenshots score
+12.594 and 12.601 UNORM8 RGB MAE. The upper sky band is
+pixel-identical between the two independent renders.
+The rain-frame visibility gain does not close the clear
+condition's broader terrain and foreground mismatch.
+[Clear holdout](../../captures/research-figures/hillside-clear-haze-holdout-ab.png)
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·
