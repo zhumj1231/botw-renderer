@@ -6,6 +6,7 @@ Alternatively, set BOTW_RAIN_CANDIDATES to a comma-separated event list
 to trace shader identities and output bindings without color readback.
 BOTW_RAIN_DRAW_STATE=1 also captures bound-state and uniform digests.
 BOTW_RAIN_UNIFORM_VALUES=1 additionally records the EP04 and CSDP vertex words.
+BOTW_RAIN_VIEWER=1 accepts the viewer's R16G16B16A16_FLOAT HDR target.
 """
 import hashlib
 import json
@@ -18,8 +19,17 @@ import traceback
 import renderdoc as rd
 
 
+def packed_hdr_rgb(word):
+    # R11G11B10F shares FP16's exponent, with fewer mantissa bits.
+    return struct.unpack("<3e", struct.pack("<3H", (word & 0x7FF) << 4,
+                                           ((word >> 11) & 0x7FF) << 4,
+                                           ((word >> 22) & 0x3FF) << 5))
+
+
 def inspect(replay, pairs):
+    viewer = os.environ.get("BOTW_RAIN_VIEWER") == "1"
     names = {resource.resourceId: resource.name for resource in replay.GetResources()}
+    textures = {texture.resourceId: texture for texture in replay.GetTextures()}
     stage = rd.ShaderStage.Pixel
     subresource = rd.Subresource(0, 0, 0)
     rows = []
@@ -27,8 +37,14 @@ def inspect(replay, pairs):
         replay.SetFrameEvent(event, True)
         pipe = replay.GetPipelineState()
         shader = pipe.GetShaderReflection(stage)
+        vertex = pipe.GetShader(rd.ShaderStage.Vertex)
         target = pipe.GetOutputTargets()[0].resource
-        assert names[target] == "tex_f5c7b800_fmt0816", event
+        texture = textures[target]
+        expected_format = "R16G16B16A16_FLOAT" if viewer else "R11G11B10_FLOAT"
+        assert (texture.width, texture.height) == (1280, 720), event
+        assert texture.format.Name() == expected_format, event
+        if not viewer:
+            assert names[target] == "tex_f5c7b800_fmt0816", event
         blend = pipe.GetColorBlends()[0]
         depth = replay.GetVulkanPipelineState().depthStencil
         inputs = [
@@ -39,21 +55,32 @@ def inspect(replay, pairs):
         after = bytes(replay.GetTextureData(target, subresource))
         replay.SetFrameEvent(previous, True)
         before = bytes(replay.GetTextureData(target, subresource))
-        assert len(before) == len(after) == 1280 * 720 * 4
-        changed = [
-            (i % 1280, i // 1280)
-            for i, (left, right) in enumerate(zip(struct.iter_unpack("<I", before),
-                                                 struct.iter_unpack("<I", after)))
-            if left != right
-        ]
+        pixel = struct.Struct("<4e" if viewer else "<I")
+        assert len(before) == len(after) == 1280 * 720 * pixel.size
+        changed = []
         bands = [0] * 6
-        for _, y in changed:
+        significant = [0] * 6
+        for i, (left, right) in enumerate(zip(pixel.iter_unpack(before), pixel.iter_unpack(after))):
+            if viewer:
+                left, right = left[:3], right[:3]
+                if left == right:
+                    continue
+            else:
+                if left == right:
+                    continue
+                left, right = packed_hdr_rgb(left[0]), packed_hdr_rgb(right[0])
+            x, y = i % 1280, i // 1280
+            changed.append((x, y))
             bands[y // 120] += 1
+            if max(abs(a - b) for a, b in zip(left, right)) >= 1.0 / 256.0:
+                significant[y // 120] += 1
         bounds = [extreme(p[axis] for p in changed) for extreme in (min, max)
                   for axis in (0, 1)] if changed else None
         rows.append({
             "previous": previous, "event": event, "changed": len(changed),
             "bounds_xyxy": bounds, "bands_of_120_rows": bands,
+            "rgb_delta_ge_1_256_bands": significant,
+            "vs": names.get(vertex),
             "ps": names.get(shader.resourceId),
             "blend": [blend.enabled, str(blend.colorBlend.source),
                       str(blend.colorBlend.operation), str(blend.colorBlend.destination)],

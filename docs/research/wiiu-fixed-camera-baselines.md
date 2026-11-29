@@ -343,9 +343,33 @@ and toggle `-WarmPrecipitation`. It changes 12,088 display pixels by
 at least two RGB codes in any channel. The counts in 120-row bands
 are 2,296 / 3,400 / 4,224 / 1,933 / 235 / 0. Native values above are
 HDR attachment changes and cannot be compared numerically to this
-display threshold. The viewer's visible footprint is concentrated
-higher in the image. The next check should compare the two viewer
-draws at the same pre-display HDR checkpoint.
+display threshold.
+
+The pre-display attachment can be compared with the same linear RGB
+delta threshold. Use `BOTW_RAIN_VIEWER=1` and
+`BOTW_RAIN_DRAWS=22575:22580,22580:22583` with the warmed stock viewer
+capture; these event IDs are capture-local. Use the actual preceding
+draw marker, not `eventId - 1`, which returned the post-draw attachment
+for the indirect commands in this capture.
+
+| 85916 rain layer | Original changed pixels at delta ≥ 1/256 | Viewer changed pixels at delta ≥ 1/256 | Original / viewer in bottom 240 rows |
+| --- | ---: | ---: | ---: |
+| Near (native VS 57) | 11,738 | 12,223 | 1,314 / 245 |
+| Far (native VS 56) | 2,568 | 1,121 | 0 / 0 |
+
+Native uses R11G11B10_FLOAT and the viewer uses RGBA16F. Their precision
+differs even at the shared HDR threshold. The coverage distribution
+still isolates two distinct residuals: missing near rain in the bottom
+part of the frame and fewer visible far rain samples.
+
+The viewer's bound 528-byte dynamic storage buffers report active
+counts 250 and 210, capacity 256 each and three EP04 copies each.
+The near/far steps are (2.3, 1, 6) and (18, 15, 23) metres,
+respectively, matching the original per-copy offsets in 85917.
+The original 85916 submits 270 near and 230 far instances per draw.
+Recover native active counts independently before treating the
+20-slot gaps as missing particles. The source lifetimes, per-instance
+positions, alpha and cover gate still need separate comparisons.
 
 | Wii U capture | 2×2 box and 5-tap binomial MAE (R16_UNORM codes) | 2×2 box and 9-tap Gaussian MAE (R16_UNORM codes) |
 | --- | ---: | ---: |
