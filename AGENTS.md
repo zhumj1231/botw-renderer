@@ -23,10 +23,11 @@ with reproducible evidence and the next unresolved check. Record algorithm
 and pass behavior before fitting parameters or measuring savings. Follow
 the repository's rules for keeping game assets and raw captures local.
 
-Track the PID of each automated RenderDoc replay. After its report is
-written and verified, check whether the launched GUI exited and close
-that process and its own crash handler if they linger. Keep interactive
-windows and other sessions' replays available.
+On Windows run automated RenderDoc replays through
+[`run_renderdoc_replay.ps1`](tools/research/run_renderdoc_replay.ps1).
+It waits for the expected fresh report and closes the replay process
+tree that it started. Keep interactive windows and other sessions'
+replays available.
 
 ## Parallel work and model budget
 
