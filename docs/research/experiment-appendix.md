@@ -399,6 +399,40 @@ patterns land in different pixels. The remaining targets are birth
 placement and particle random state, then final-frame acceptance.
 [Player ELink cadence and display dropout](../../captures/research-figures/hillside-haze-player-cadence.png)
 
+### Matching the particle RNG before comparing advection
+
+At E13504, Sem6 is birth position and lifetime, Sem7 is initial
+velocity and birth tick, Sem10 is the four consecutive emitter LCG
+output floats, Sem11 is scale, and Sem0–2 are the birth SRT.
+Decode these CPU writes as big-endian. Sem3–4 hold stream-out position
+and velocity as little-endian float32 in the translated capture.
+Native initial velocity is zero across the live cohort. The current
+position is displaced from birth by a median 5.15 m in XZ and up
+to 15.11 m. Final position differences can therefore remain after
+birth placement and age match.
+
+Both native and viewer store the LCG conversion as
+`float32(state / 2^32)`. Enumerate states that can round to the
+first component and retain those whose next three states round to
+the remaining components. On both 40-particle cohorts, every
+particle identifies a unique state and all 39 adjacent births
+advance by exactly 14 states. The oldest native live particle's
+state is `0x30de027b`; the viewer's is `0xeb849fee`. The first
+state refers to Sem10.x, after the calls used to generate the
+particle, so it cannot be substituted directly for the emitter seed.
+
+For the native cohort, reverse the LCG using
+`prev = (state - 0x3039) * 0xeeb9eb65 mod 2^32`. The states six
+and five calls before Sem10.x give the disk's angle and radius
+randoms. With a full sweep and the authored 15 m radius,
+`(sin(2πu−π), cos(2πu−π)) * 15√v` matches all 40 native birth
+XZ offsets within 0.97 mm. The random three calls before Sem10.x
+also reproduces scale X via `4.6 * (1 − 0.4r)` within 5e−7.
+This gives a checkpoint for reproducing the cohort in the independent
+simulator without importing the original particle vertices. Compare
+the seeded birth distribution first, then trace the FCSF motion and
+terrain interaction from matched starting positions.
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·
