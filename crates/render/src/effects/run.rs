@@ -198,6 +198,13 @@ pub fn run_sets(
     let env = stream_out_env(&mut runtime, grass_wind.as_deref(), frames);
     let (mut emitter_count, mut particle_count) = (0, 0);
     for (entity, set, transform, run, field_haze_probe, camera_precipitation) in &mut sets {
+        if camera_precipitation && warm_precipitation.is_some() && set.fading {
+            // A frozen screenshot warms the settled selection. Old Camera
+            // ELink branches cannot age out with the scene clock paused.
+            debug!("discarding expired screenshot precipitation {}", set.set);
+            commands.entity(entity).despawn();
+            continue;
+        }
         let matrix = transform.affine();
         let Some(mut run) = run else {
             // Start once the file (and the resident one) is read.

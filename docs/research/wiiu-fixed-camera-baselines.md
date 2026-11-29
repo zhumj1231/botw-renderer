@@ -1691,6 +1691,16 @@ the viewer versus (182, 182, 182) in the native surface. This exposes
 the coverage and texture-input gaps without relying on captured geometry.
 Set `BOTW_SNOW_TURF_INDEPENDENT=1` for this readback.
 
+A density A/B changed the baked candidate budget from 64 to 160 per
+3 m cell, using the mean of the 2,860 blades observed in 18 native
+snow-day cells. All other inputs were held fixed within each pair.
+In the fixed foreground ROI (x=245–559, y=470–689), the shot at
+04:00 improves from 19.11 to 17.27 displayed RGB MAE codes. The
+shot at 09:05 with the registered cloud phase changes from 8.66
+to 8.72. Full presented MAE moves from 13.85 to 12.84 at night
+and from 11.52 to 11.60 by day. The probe retains 64 candidates
+while native coverage and tint remain open.
+
 #### Snow DrawCross summary normal-channel A/B
 
 For a renderer-only control, copy the recorded summary and set its R
@@ -2592,15 +2602,17 @@ maximum alpha ranged from 0.0374 to 0.1556. These are different sampling
 locations. Trace the simulation positions and interpolated alpha,
 then compare the half-depth and HDR routes at the same locations.
 
-The 2026-11-30 stock run with `--weather snow
---freeze-animation --warm-precipitation` logs
-Camera ELink starting `FieldRain01` before
-`FieldSnow`. Both are then warmed (460 rain and
-225 snow particles), and the image contains rain
-streaks. Use `RUST_LOG=warn,render::effects::run=info,render::effects::elink=debug`
-to repeat the trace. The freeze/warmup path needs a
-settled snow selection before its particle render
-can be used for acceptance. For this run the live
+The initial 2026-11-30 stock run with `--weather snow
+--freeze-animation --warm-precipitation` logged Camera ELink
+starting `FieldRain01` before `FieldSnow`. Both emitted
+particles under frozen time. The screenshot warmup now removes
+camera precipitation sets already fading out. With fresh Vulkan
+runs, 133790 warms 225 snow particles and removes the vertical
+rain streaks, and 85916 still warms 460 rain particles.
+The full presented MAE for 133790 drops from 14.78 to 14.71
+codes. Snowflake size, density and low haze remain open.
+Use `RUST_LOG=warn,render::effects::run=debug,render::effects::elink=debug`
+to repeat the trace. In the initial run the live
 FieldHaze_Plus probe changes the snow-night ROI
 (x=710–959, y=340–509) RGB MAE from 16.24 to
 16.17 codes, while full-image MAE rises from 14.78
