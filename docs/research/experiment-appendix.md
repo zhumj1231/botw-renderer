@@ -342,8 +342,62 @@ drives the linear curves. The `z` endpoints are `(-0.01, -1)` and
 `(0.27, 15)`, emission rate is `(0.05, 0.5)` to `(0.27, 1)`, and
 life scale is `(0.05, 1)` to `(0.27, 0.4)`. A fresh local ELink
 bake verifies the root, trigger and eleven resolved resident leaves.
-The viewer next needs the player's Root transform and speed. The
-free-camera weather selector does not provide either input.
+
+### Player ELink and fixed-step emission
+
+Use an asset directory with the updated ELink bake and the registered
+85916 hillside rain pose. Set `BOTW_FIELD_HAZE_REDUCED=1` and add:
+
+```text
+--player-haze-root 3185.60515,301.03839,-1651.15668,-86.072,0
+--freeze-animation --warm-precipitation --field-haze-ground-projection
+--field-haze-warm-step 1 --field-haze-warm-time 198
+```
+
+The input is a placement control. Its Root translation was inferred by
+inverting the authored speed-zero offset from the observed emitter
+origin. The runtime recovers the origin within 0.2 mm, with an emission
+multiplier of 0.5 and a life multiplier of 1. At a speed input of 0.27,
+the same Root gives the expected local `z=15`, emission of 1 and life of
+0.4. At 09:00 clear weather, the same explicit Root does not activate the
+haze. The free camera has no player-controller source for these inputs.
+
+E1035 (tunic), E969 (arm), E1022 (boots) and E1128 (cap) match the
+`Armor_005` BFRES index counts. The four draws bind VS blocks 1, 2 and 8.
+Block 2 has world-space skinned transforms. The first three body draws
+share its first transform, with translation (3185.5054, 300.9810,
+−1651.1515). The head draw differs. BFRES declares the identity-bound
+Root as bone 0 and omits it from these smooth palettes. These transforms
+cross-check the general placement and cannot identify the exact Root or
+its previous motion.
+
+For speed zero, the warmup step changes the result even at the same
+197-tick clock. A five-tick step produces 13 live particles with
+15-tick age spacing, and a unit step produces 40 with five-tick
+spacing. Advancing the unit-step run to 198 yields all 40 native ages
+(2–197). This is consistent with one emission attempt per calculation
+and fractional carry in the existing simulator. It reproduces the
+measured age histogram without forcing the emission multiplier to 1.
+
+For the crop `x=[300,1000), y=[420,600)`, the dropout changes below
+use absolute display RGB codes. Coverage uses the maximum channel
+delta per pixel with a threshold of two codes. IoU compares the
+thresholded coverage to the original. Signed-delta MAE compares each
+viewer stock-minus-dropout RGB directly to the native delta.
+
+| 85916 haze route | Crop MAE | Covered pixels | Coverage IoU | Signed-delta MAE vs native | Hotspot peak |
+|---|---:|---:|---:|---:|---:|
+| Wii U | 6.493 | 93,788 | 1.000 | 0.000 | 56 |
+| Manual reduced control, 5-tick steps | 0.209 | 6,105 | 0.038 | 6.460 | 1 |
+| Player ELink, 5-tick steps | 0.000 | 0 | 0.000 | 6.493 | 0 |
+| Player ELink, 1-tick steps | 5.939 | 78,705 | 0.475 | 8.744 | 2 |
+
+The native and 198-tick runs respectively project 5 and 2 mesh
+bounds across the hotspot. The recovered average haze strength
+coexists with a larger signed error because the stronger viewer
+patterns land in different pixels. The remaining targets are birth
+placement and particle random state, then final-frame acceptance.
+[Player ELink cadence and display dropout](../../captures/research-figures/hillside-haze-player-cadence.png)
 
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·

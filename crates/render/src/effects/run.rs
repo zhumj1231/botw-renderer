@@ -202,7 +202,7 @@ pub fn run_sets(
                 commands.entity(entity).despawn();
                 continue;
             };
-            let should_warm = field_haze_probe.is_some()
+            let should_warm = field_haze_probe.is_some_and(|probe| probe.warm)
                 || (camera_precipitation && warm_precipitation.is_some());
             let warmup = should_warm.then(|| {
                 file.file.sets[index]

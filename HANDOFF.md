@@ -54,12 +54,14 @@ shows that matching the 40 native ages is insufficient. The native
 haze uses the depth-aware ReducedBuffer composite at E13578. The
 viewer reproduces the reduced route for the controlled probe with
 `BOTW_FIELD_HAZE_REDUCED=1`. The matched A/B shows that its missing
-near-camera coverage persists through that composite. Trace the
-particle birth positions next. The authored trigger is now identified
-as `Player_GameRom::FieldEnvEffect_Plus` on Open World scene type,
-with a player Root and speed-driven placement. The ELink bake includes
-the user. Runtime playback still needs the player's transform and
-horizontal speed.
+near-camera coverage remains mismatched. The ELink bake and
+`--player-haze-root` now exercise the authored
+`Player_GameRom::FieldEnvEffect_Plus` trigger, including speed-driven
+placement, emission and life. Unit-step warmup reproduces the 40 native
+ages and about 91% of mean crop influence at 85916. Its thresholded
+coverage IoU is 0.475 and the native hotspot is still missing. The
+fixed-pose control inverts the emitter offset; the exact player Root
+and birth placement/random state are the next comparisons.
 
 The hillside [clear/rain checkpoint](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
 isolates ad hoc fog B as the clear far-distance transmission

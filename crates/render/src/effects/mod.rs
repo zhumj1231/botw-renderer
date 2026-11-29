@@ -167,14 +167,49 @@ impl EffectSet {
     }
 }
 
-/// A controlled spawn transform for the baked localized field-haze emitter.
-/// Native gameplay activation is independent of this screenshot diagnostic.
-#[derive(Component)]
+/// Simulation and draw options shared by the two field-haze controls.
+#[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct FieldHazePlusProbe {
+    warm: bool,
     warm_step: i32,
     warm_time: Option<i32>,
     ground_projection: bool,
     reduced: bool,
+}
+
+impl FieldHazePlusProbe {
+    fn new(warm: bool, warm_step: i32, warm_time: Option<i32>, ground_projection: bool) -> Self {
+        Self {
+            warm,
+            warm_step,
+            warm_time,
+            ground_projection,
+            reduced: std::env::var_os("BOTW_FIELD_HAZE_REDUCED").is_some_and(|v| v == "1"),
+        }
+    }
+}
+
+/// Player Root and the local ELink horizontal-speed value.
+#[derive(Resource)]
+pub(crate) struct PlayerHazeSource {
+    root: Transform,
+    speed: f32,
+    particles: FieldHazePlusProbe,
+}
+
+pub(crate) fn install_player_haze_source(
+    app: &mut App,
+    root: Transform,
+    speed: f32,
+    warmup: Option<(i32, Option<i32>)>,
+    ground_projection: bool,
+) {
+    let (step, time) = warmup.unwrap_or((1, None));
+    app.insert_resource(PlayerHazeSource {
+        root,
+        speed,
+        particles: FieldHazePlusProbe::new(warmup.is_some(), step, time, ground_projection),
+    });
 }
 
 /// Camera ELink emits these sets from the current weather branch.
@@ -197,12 +232,7 @@ pub(crate) fn install_field_haze_plus_probe(
             EffectSet::new(asset_format::effects::RESIDENT, "FieldHaze_Plus"),
             transform,
             Visibility::Inherited,
-            FieldHazePlusProbe {
-                warm_step,
-                warm_time,
-                ground_projection,
-                reduced: std::env::var_os("BOTW_FIELD_HAZE_REDUCED").is_some_and(|value| value == "1"),
-            },
+            FieldHazePlusProbe::new(true, warm_step, warm_time, ground_projection),
         ));
         info!("FieldHaze_Plus probe at {}", transform.translation);
     });

@@ -19,6 +19,9 @@ import renderdoc as rd
 
 
 PIXEL = rd.ShaderStage.Pixel
+MESH_INDICES = 66
+PARTICLE_STRIDE = 224
+EMITTER_BYTES = 528
 WIDTH, HEIGHT = 1280, 720
 DISCARD = "#version 450\nvoid main() { discard; }"
 
@@ -46,7 +49,8 @@ def select_targets(replay, is_viewer):
             if target and (target.width, target.height) == (WIDTH, HEIGHT):
                 if target.format.Name() == "R8G8B8A8_SRGB":
                     display.append((action.eventId, resource))
-        if action.numIndices != 66 * 64:
+        capacity, remainder = divmod(action.numIndices, MESH_INDICES)
+        if remainder or capacity < 16 or capacity & (capacity - 1):
             continue
         replay.SetFrameEvent(action.eventId, True)
         pipe = replay.GetPipelineState()
@@ -61,20 +65,22 @@ def select_targets(replay, is_viewer):
 
 def live_ages(replay, pipe):
     lengths = {b.resourceId: b.length for b in replay.GetBuffers()}
-    buffers = {}
-    for bound in pipe.GetReadWriteResources(rd.ShaderStage.Vertex):
-        desc = bound.descriptor
-        length = lengths.get(desc.resource)
-        if length in (528, 64 * 224):
-            buffers[length] = bytes(replay.GetBufferData(desc.resource, desc.byteOffset, length))
-    dynamic = buffers[528]
+    descriptors = [b.descriptor for b in pipe.GetReadWriteResources(rd.ShaderStage.Vertex)]
+
+    def read_by_size(size):
+        desc, = [d for d in descriptors if lengths.get(d.resource) == size]
+        return replay.GetBufferData(desc.resource, desc.byteOffset, size)
+
+    dynamic = read_by_size(EMITTER_BYTES)
     count, capacity = struct.unpack_from("<2I", dynamic, 192)
-    assert count <= capacity == 64
+    assert 0 <= count <= capacity and capacity >= 16 and not (capacity & (capacity - 1))
+    particles = read_by_size(capacity * PARTICLE_STRIDE)
     frame, = struct.unpack_from("<f", dynamic, 32)
-    ages = sorted((frame - struct.unpack_from("<f", buffers[64 * 224], i * 224 + 28)[0],
-                   struct.unpack_from("<f", buffers[64 * 224], i * 224 + 12)[0])
+    ages = sorted((frame - struct.unpack_from("<f", particles, i * PARTICLE_STRIDE + 28)[0],
+                   struct.unpack_from("<f", particles, i * PARTICLE_STRIDE + 12)[0])
                   for i in range(count))
     return {"frame": frame, "uploaded_count": count,
+            "capacity": capacity,
             "ages": [age for age, _ in ages],
             "accepted_by_age": sum(0 <= age < int(life) for age, life in ages)}
 
@@ -185,9 +191,12 @@ def inspect(replay, report, is_viewer):
         off = DISCARD
     dropout = run_variant(off, "field-haze-off")
     restored = read()
-    assert dropout != stock and restored == stock
+    assert restored == stock
+    if not is_viewer:
+        assert dropout != stock, "the original haze control should change the image"
     return {"event": event, "display_event": final_event, "stock_sha": stock,
             "round_trip_sha": round_trip, "dropout_sha": dropout,
+            "dropout_changes_display": dropout != stock,
             "restored_sha": restored, "particle_ages": ages, "projected_meshes": meshes,
             "particle_target": target_state}
 

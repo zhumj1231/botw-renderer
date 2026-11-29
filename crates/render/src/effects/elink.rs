@@ -29,7 +29,9 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 
-use super::{CameraPrecipitation, EffectLibrary, EffectOwner, EffectSet};
+use super::{
+    CameraPrecipitation, EffectLibrary, EffectOwner, EffectSet, FieldHazePlusProbe, PlayerHazeSource,
+};
 use crate::camera::MainView;
 use crate::grass::buffer::SeadRandom;
 use crate::lightning::LightningRequest;
@@ -473,6 +475,7 @@ struct Io<'a, 'w, 's> {
     properties: Properties<'a>,
     source: Source,
     owner: Option<Entity>,
+    field_haze: Option<FieldHazePlusProbe>,
     commands: &'a mut Commands<'w, 's>,
     /// Effect sets that exist.
     existing: &'a HashSet<Entity>,
@@ -639,6 +642,13 @@ impl Io<'_, '_, '_> {
                 )
             {
                 entity.insert(CameraPrecipitation);
+            }
+            if asset.set == "FieldHaze_Plus" && let Some(options) = self.field_haze {
+                entity.insert(options);
+                info!(
+                    "elink: {} spawned FieldHaze_Plus at {:?}, emission {:.3}, life scale {:.3}",
+                    self.user_name, u.matrix.translation, u.emission_rate, u.life_scale
+                );
             }
             live.entity = Some(entity.id());
             debug!(
@@ -828,6 +838,7 @@ struct Instance {
     source: Source,
     locals: HashMap<String, PropertyValue>,
     owner: Option<Entity>,
+    field_haze: Option<FieldHazePlusProbe>,
     roots: Vec<Root>,
     /// Everything it plays fades, then it is dropped.
     stopped: bool,
@@ -840,6 +851,7 @@ impl Instance {
             source,
             locals: HashMap::new(),
             owner: None,
+            field_haze: None,
             roots: roots
                 .into_iter()
                 .map(|kind| Root {
@@ -850,6 +862,18 @@ impl Instance {
                 .collect(),
             stopped: false,
         }
+    }
+
+    fn player_field_haze(user: &User, player: &PlayerHazeSource) -> Option<Self> {
+        let call = user.key("FieldEnvEffect_Plus")?;
+        let trigger = user.property_triggers.iter().position(|t| t.call == call)?;
+        let mut instance = Self::new(
+            "Player_GameRom",
+            Source::at(&player.root),
+            vec![RootKind::Property(trigger)],
+        );
+        instance.field_haze = Some(player.particles);
+        Some(instance)
     }
 
     /// The camera's property/always triggers, with incomplete volume
@@ -917,6 +941,7 @@ impl Instance {
             },
             source: self.source,
             owner: self.owner,
+            field_haze: self.field_haze,
             commands,
             existing,
             library,
@@ -1009,6 +1034,7 @@ pub(crate) struct Elink {
     task: Option<Task<Option<ElinkDb>>>,
     db: Option<Arc<ElinkDb>>,
     camera: Option<Instance>,
+    player_haze: Option<Instance>,
     /// Placed locators playing, by index into `ElinkDb::placed`.
     placed: HashMap<usize, Instance>,
     checked_at: Option<Vec3>,
@@ -1029,6 +1055,7 @@ impl Default for Elink {
             task: None,
             db: None,
             camera: None,
+            player_haze: None,
             placed: HashMap::new(),
             checked_at: None,
             objects: HashMap::new(),
@@ -1138,6 +1165,7 @@ fn evaluate(
     real: Res<Time>,
     globals: Res<GlobalProperties>,
     camera_effects: Res<CameraEffectSettings>,
+    player: Option<Res<PlayerHazeSource>>,
     library: Res<EffectLibrary>,
     mut elink: ResMut<Elink>,
     mut plays: MessageReader<PlayElinkKey>,
@@ -1170,6 +1198,22 @@ fn evaluate(
         && let Some(user) = db.users.get("Camera")
     {
         state.camera = Some(Instance::camera(user, camera_source));
+    }
+
+    if let Some(player) = player {
+        if state.player_haze.is_none() && let Some(user) = db.users.get("Player_GameRom") {
+            state.player_haze = Instance::player_field_haze(user, &player);
+        }
+        if let Some(instance) = &mut state.player_haze {
+            instance.source = Source::at(&player.root);
+            instance
+                .locals
+                .insert("水平速度".into(), PropertyValue::Float(player.speed));
+        } else {
+            warn_once!("player field haze ELink trigger unavailable. Re-run bake --only elink");
+        }
+    } else if let Some(mut instance) = state.player_haze.take() {
+        instance.fade_all(&mut fades);
     }
 
     // Placed locators near the camera.
@@ -1245,6 +1289,7 @@ fn evaluate(
 
     let Elink {
         camera,
+        player_haze,
         placed,
         objects: object_instances,
         shots,
@@ -1257,6 +1302,7 @@ fn evaluate(
     }
     let instances = camera
         .iter_mut()
+        .chain(player_haze.iter_mut())
         .chain(placed.values_mut())
         .chain(object_instances.values_mut())
         .chain(shots.iter_mut())
