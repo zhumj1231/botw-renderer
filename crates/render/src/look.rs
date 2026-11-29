@@ -115,11 +115,13 @@ pub const LOOK_TEXELS: usize = 29;
 /// `look.wgsl`).
 pub const LOOK_NOISE: usize = 64;
 
-/// The fog's height noise, one byte per texel, row by row
-/// ([`LOOK_NOISE`]²); without the game's texture a flat middle grey (no
-/// shift). `fog.rs` loads it.
+/// The fog's height noise and the authored smaller mips used for wetness.
+/// Without the game's texture, the base level is flat middle grey.
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
-pub struct LookNoise(pub Vec<u8>);
+pub struct LookNoise {
+    pub base: Vec<u8>,
+    pub mips: Vec<Vec<u8>>,
+}
 
 /// Side of the game's sky table (`sky_lut.rs`), kept in rows
 /// [`LOOK_SKY_ROW`]… of the look texture (`LOOK_SKY` in `look.wgsl`).
@@ -160,7 +162,10 @@ pub struct LookCover(pub Option<std::sync::Arc<Vec<f32>>>);
 
 impl Default for LookNoise {
     fn default() -> Self {
-        Self(vec![128; LOOK_NOISE * LOOK_NOISE])
+        Self {
+            base: vec![128; LOOK_NOISE * LOOK_NOISE],
+            mips: Vec::new(),
+        }
     }
 }
 
@@ -387,12 +392,24 @@ fn write_texels(bytes: &mut [u8], texels: &[Vec4; LOOK_TEXELS]) {
 }
 
 fn write_noise(bytes: &mut [u8], noise: &LookNoise) {
-    for (i, &v) in noise.0.iter().enumerate() {
-        let (x, y) = (i % LOOK_NOISE, i / LOOK_NOISE);
+    for (level, pixels) in std::iter::once(&noise.base).chain(&noise.mips).enumerate() {
+        let side = LOOK_NOISE >> level;
+        let start_x = 2 * (LOOK_NOISE - side);
+        for (i, &v) in pixels.iter().enumerate() {
+            let (x, y) = (start_x + i % side, i / side);
+            put(
+                bytes,
+                (1 + y) * LOOK_WIDTH + x,
+                [f32::from(v) / 255.0, 0.0, 0.0, 0.0],
+            );
+        }
+    }
+    if !noise.mips.is_empty() {
+        // Immediately after the 1x1 level, read by the wetness samplers.
         put(
             bytes,
-            (1 + y) * LOOK_WIDTH + x,
-            [f32::from(v) / 255.0, 0.0, 0.0, 0.0],
+            LOOK_WIDTH + 2 * LOOK_NOISE - 1,
+            [noise.mips.len() as f32, 0.0, 0.0, 0.0],
         );
     }
 }
@@ -553,6 +570,21 @@ mod tests {
         write_sky(&mut bytes, &sky);
         let at = ((LOOK_SKY_ROW + 1) * LOOK_WIDTH + 3) * 8;
         assert_eq!(&bytes[at..at + 2], &f16_bits(2.0).to_le_bytes());
+    }
+
+    #[test]
+    fn authored_noise_levels_share_the_noise_rows() {
+        let mut noise = LookNoise::default();
+        noise.mips = (1..=6)
+            .map(|level| vec![level; (LOOK_NOISE >> level).pow(2)])
+            .collect();
+        let bytes = texel_bytes(&Look::default().texels(), &noise);
+        let red = |x| u16::from_le_bytes(bytes[(LOOK_WIDTH + x) * 8..][..2].try_into().unwrap());
+        assert_eq!(red(0), f16_bits(128.0 / 255.0));
+        assert_eq!(red(64), f16_bits(1.0 / 255.0));
+        assert_eq!(red(96), f16_bits(2.0 / 255.0));
+        assert_eq!(red(126), f16_bits(6.0 / 255.0));
+        assert_eq!(red(127), f16_bits(6.0));
     }
 
     #[test]

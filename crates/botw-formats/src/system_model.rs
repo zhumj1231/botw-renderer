@@ -25,19 +25,29 @@ pub struct GreyTexture {
     pub texels: Vec<u8>,
 }
 
-/// Level 0 of the fog's noise ([`FOG_NOISE`], BC4); `None` without the pack.
-pub fn load_fog_noise(roots: &ContentRoots) -> Result<Option<GreyTexture>> {
+/// The authored BC4 noise mip chain, starting with level 0.
+pub fn load_fog_noise_mips(roots: &ContentRoots) -> Result<Option<Vec<GreyTexture>>> {
     with_system_textures(roots, |bfres| {
         let texture = bfres
             .texture(FOG_NOISE)?
             .ok_or(FormatError::Invalid("SystemModel.Tex2: no cloud_noise"))?;
-        let (width, height) = (texture.surface.width, texture.surface.height);
-        let blocks = texture.level0_slice(0)?;
-        Ok(GreyTexture {
-            width,
-            height,
-            texels: bc::decode_bc4(&blocks, width, height),
-        })
+        if !matches!(texture.surface.format(), gx2::Format::Bc4 { signed: false }) {
+            return Err(FormatError::Invalid("SystemModel.Tex2: cloud_noise is not BC4_UNORM"));
+        }
+        // This Tex2 archive stores the smaller levels at the image pointer.
+        let image = crate::bfres::assemble_texture(&texture, Some(&texture))?;
+        (0..image.mip_levels)
+            .map(|level| {
+                let blocks = image.layer_data(level, 0)
+                    .ok_or(FormatError::Invalid("SystemModel.Tex2: missing cloud_noise mip"))?;
+                let (width, height) = image.level_size(level);
+                Ok(GreyTexture {
+                    width,
+                    height,
+                    texels: bc::decode_bc4(blocks, width, height),
+                })
+            })
+            .collect()
     })
 }
 

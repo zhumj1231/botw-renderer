@@ -710,9 +710,36 @@ fn load_noise(assets: &std::path::Path) -> Option<LookNoise> {
     };
     match loaded {
         Ok(Some(noise))
-            if noise.width as usize == LOOK_NOISE && noise.height as usize == LOOK_NOISE =>
+            if noise.width as usize == LOOK_NOISE
+                && noise.height as usize == LOOK_NOISE
+                && noise.texels.len() == LOOK_NOISE * LOOK_NOISE =>
         {
-            Some(LookNoise(noise.texels))
+            let mip_path = assets.join(asset_format::paths::CLOUD_NOISE_MIPS);
+            let use_authored_mips = std::env::var("BOTW_RENDERER_WETNESS_MIPS").as_deref() == Ok("1");
+            let mips = if use_authored_mips && mip_path.exists() {
+                match asset_format::read_ron::<Vec<GreyTexture>>(&mip_path) {
+                    Ok(levels) => levels
+                        .into_iter()
+                        .zip((1..=LOOK_NOISE.ilog2()).map(|level| LOOK_NOISE >> level))
+                        .take_while(|(level, side)| {
+                            level.width as usize == *side
+                                && level.height as usize == *side
+                                && level.texels.len() == side * side
+                        })
+                        .map(|(level, _)| level.texels)
+                        .collect(),
+                    Err(error) => {
+                        warn!("wetness noise mips: {error}");
+                        Vec::new()
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            Some(LookNoise {
+                base: noise.texels,
+                mips,
+            })
         }
         Ok(Some(noise)) => {
             warn!(
@@ -738,8 +765,11 @@ fn finish_noise(mut loading: ResMut<NoiseLoading>, mut noise: ResMut<LookNoise>)
     };
     loading.0 = None;
     if let Some(loaded) = loaded {
-        let mean = loaded.0.iter().map(|&v| f32::from(v)).sum::<f32>() / loaded.0.len() as f32;
-        info!("fog noise: the game's cloud_noise, mean {:.0}/255", mean);
+        let mean = loaded.base.iter().map(|&v| f32::from(v)).sum::<f32>() / loaded.base.len() as f32;
+        info!(
+            "fog noise: cloud_noise, mean {:.0}/255, {} authored mips",
+            mean, loaded.mips.len()
+        );
         *noise = loaded;
     }
 }

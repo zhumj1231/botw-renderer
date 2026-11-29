@@ -341,18 +341,26 @@ fn apply_haze(look: Look, color: vec3<f32>, world_position: vec3<f32>, view_dir:
     return color * haze.transmission + haze.scattering;
 }
 
-// The noise (`cloud_noise`, red) at texture coordinates `uv`, repeating and
-// filtered between its texels (the pre-shading's `uking_tex0`: wrap,
-// bilinear, level 0).
-fn noise_at(t: texture_2d<f32>, uv: vec2<f32>) -> f32 {
-    let p = uv * f32(LOOK_NOISE) - 0.5;
+// The authored levels share the Look rows, side by side.
+fn noise_level_texel(t: texture_2d<f32>, at: vec2<i32>, side: i32) -> f32 {
+    let wrapped = (at % side + side) % side;
+    return textureLoad(t, vec2<i32>(2 * (LOOK_NOISE - side) + wrapped.x, 1 + wrapped.y), 0).r;
+}
+
+fn noise_at_level(t: texture_2d<f32>, uv: vec2<f32>, level: i32) -> f32 {
+    let side = LOOK_NOISE >> u32(level);
+    let p = uv * f32(side) - 0.5;
     let i = vec2<i32>(floor(p));
     let f = p - floor(p);
-    let a = noise_texel(t, i);
-    let b = noise_texel(t, i + vec2(1, 0));
-    let c = noise_texel(t, i + vec2(0, 1));
-    let d = noise_texel(t, i + vec2(1, 1));
+    let a = noise_level_texel(t, i, side);
+    let b = noise_level_texel(t, i + vec2(1, 0), side);
+    let c = noise_level_texel(t, i + vec2(0, 1), side);
+    let d = noise_level_texel(t, i + vec2(1, 1), side);
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+fn noise_at(t: texture_2d<f32>, uv: vec2<f32>) -> f32 {
+    return noise_at_level(t, uv, 0);
 }
 
 // How wet a field surface is in the rain: the rain pre-shading's
@@ -368,12 +376,20 @@ fn field_wetness(t: texture_2d<f32>, look: Look, world: vec3<f32>, cover: f32, n
         return 0.0;
     }
     let w = saturate(cover - world.y + 1.3 - flag * (2.0 * n_y - 1.0));
-    let n = noise_at(t, world.xz * 0.5);
+    let last_mip = i32(textureLoad(t, vec2<i32>(2 * LOOK_NOISE - 1, 1), 0).r);
+    let first_mip = min(1, last_mip);
+    let n = noise_at_level(t, world.xz * 0.5, first_mip);
     let k = 4.0 + 0.03 / (z * tan_half);
-    let q = noise_at(t, k * (world.xz + n));
-    // SI-WTH-10: the pulse is read at level 0 (the game: implicit level,
-    // bias 0.5 or 0.25).
-    let p = noise_at(t, vec2<f32>(look.weather[0].z + 4.0 * (world.y + 0.5 * q), 0.0));
+    let q = noise_at_level(t, k * (world.xz + n), first_mip);
+    let pulse_u = look.weather[0].z + 4.0 * (world.y + 0.5 * q);
+    // SI-WTH-10: opt-in A/B for the converted 85916 shader's implicit LOD.
+    // Point mip filtering rounds the -0.5-biased LOD to the nearest level.
+    var pulse_mip = 0;
+    if last_mip > 0 {
+        let footprint = f32(LOOK_NOISE) * max(abs(dpdxFine(pulse_u)), abs(dpdyFine(pulse_u)));
+        pulse_mip = i32(clamp(floor(log2(max(footprint, 1.0))), f32(first_mip), f32(last_mip)));
+    }
+    let p = noise_at_level(t, vec2<f32>(pulse_u, 0.0), pulse_mip);
     let fade = saturate(z / 120.0 - 2.0 / 3.0);
     // (1 − the inner mask): outside.
     return ratio * (1.0 - w * w * w) * (1.0 - fade) * (0.5 + 0.5 * p);

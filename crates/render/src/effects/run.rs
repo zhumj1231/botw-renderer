@@ -143,7 +143,14 @@ pub fn run_sets(
     settings: Res<super::EffectRenderSettings>,
     mut library: ResMut<EffectLibrary>,
     mut runtime: ResMut<EffectRuntime>,
-    mut sets: Query<(Entity, &EffectSet, &GlobalTransform, Option<&mut SetRun>)>,
+    mut sets: Query<(
+        Entity,
+        &EffectSet,
+        &GlobalTransform,
+        Option<&mut SetRun>,
+        Has<super::FieldHazePlusProbe>,
+        Has<super::CameraPrecipitation>,
+    )>,
     draws: Query<&EmitterDraw>,
     mut uploads: ResMut<super::upload::EffectUploads>,
     haze: (ResMut<HazeDraws>, Res<super::LiveHazeStrength>),
@@ -157,6 +164,7 @@ pub fn run_sets(
         ResMut<Assets<Image>>,
     ),
     grass_wind: Option<Res<crate::grass::GrassWind>>,
+    warm_precipitation: Option<Res<super::WarmPrecipitation>>,
 ) {
     let (mut haze_draws, live_haze) = haze;
     let (mut meshes, mut materials, mut buffers, mut images) = assets;
@@ -180,7 +188,7 @@ pub fn run_sets(
     uploads.0.clear();
     let env = stream_out_env(&mut runtime, grass_wind.as_deref(), frames);
     let (mut emitter_count, mut particle_count) = (0, 0);
-    for (entity, set, transform, run) in &mut sets {
+    for (entity, set, transform, run, field_haze_probe, camera_precipitation) in &mut sets {
         let matrix = transform.affine();
         let Some(mut run) = run else {
             // Start once the file (and the resident one) is read.
@@ -192,8 +200,17 @@ pub fn run_sets(
                 commands.entity(entity).despawn();
                 continue;
             };
+            let warmup = (field_haze_probe || (camera_precipitation && warm_precipitation.is_some())).then(|| {
+                file.file.sets[index]
+                    .emitters
+                    .iter()
+                    .map(|emitter| emitter.params.life)
+                    .max()
+                    .unwrap_or(0)
+                    .min(480)
+            });
             let set_random = runtime.random.next();
-            let sim = EmitterSetSim::new(
+            let mut sim = EmitterSetSim::new(
                 file,
                 index,
                 matrix,
@@ -202,6 +219,16 @@ pub fn run_sets(
                 &mut runtime.random,
                 set_random,
             );
+            if let Some(warmup) = warmup {
+                // The fixed-camera runner pauses virtual time. Give this diagnostic
+                // one authored lifetime of unit ticks before capturing the steady batch.
+                sim.set_stream_out_env(env.clone());
+                for _ in 0..warmup {
+                    sim.step(1.0, eye);
+                }
+                let count: usize = sim.views().iter().map(|view| view.particles.len()).sum();
+                info!("{} warmed for {warmup} ticks: {count} particles", set.set);
+            }
             commands.entity(entity).insert(SetRun {
                 sim,
                 draws: Vec::new(),
@@ -451,6 +478,8 @@ fn gpu_for(
     let mut draw = DrawParams::new(p, present, 4);
     draw.shape.w = program_family(&p.pixel_program);
     draw.textures.y = super::programs::distance_scale(&p.vertex_program);
+    // FieldHaze_Plus's vertex program reads the primitive UV (native Sem13).
+    draw.textures.z = u32::from(p.vertex_program.starts_with("ef1612941174"));
     draw.swizzles.w = light_family(&p.vertex_program);
     for (s, smp) in emitter.samplers.iter().enumerate() {
         let Some(smp) = smp else { continue };

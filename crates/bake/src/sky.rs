@@ -45,15 +45,18 @@ pub fn bake(roots: &ContentRoots, out: &Path) -> Result<(), String> {
     let bytes = inscatter.to_bytes().map_err(|e| e.to_string())?;
     asset_format::write(&out.join(paths::INSCATTER), &bytes).map_err(|e| e.to_string())?;
 
-    let noise = botw_formats::system_model::load_fog_noise(roots)
+    let noise = botw_formats::system_model::load_fog_noise_mips(roots)
         .map_err(|e| format!("cloud noise: {e}"))?
         .ok_or("cloud noise: no Pack/Bootup_Graphics.pack")?;
-    let noise = asset_format::light::GreyImage {
-        width: noise.width,
-        height: noise.height,
-        texels: noise.texels,
-    };
-    asset_format::write_ron(&out.join(paths::CLOUD_NOISE), &noise).map_err(|e| e.to_string())?;
+    let mut noise = noise.into_iter().map(|level| asset_format::light::GreyImage {
+        width: level.width,
+        height: level.height,
+        texels: level.texels,
+    });
+    let base = noise.next().ok_or("cloud noise: missing level 0")?;
+    let mips: Vec<_> = noise.collect();
+    asset_format::write_ron(&out.join(paths::CLOUD_NOISE), &base).map_err(|e| e.to_string())?;
+    asset_format::write_ron(&out.join(paths::CLOUD_NOISE_MIPS), &mips).map_err(|e| e.to_string())?;
 
     // The cloud list in the game's order, and the shadow's texture.
     let dir = out.join(paths::CLOUD_TEXTURE_DIR);

@@ -601,12 +601,13 @@ fn vertex(in: Vertex) -> Varyings {
     out.factors = vec4<f32>(factor, param.x, z, 0.0);
     out.color0 = vec4<f32>(c0 * dyn.color0.rgb * color_scale * p.color0.rgb, a0 * dyn.color0.a * p.color0.a);
     out.color1 = vec4<f32>(c1 * dyn.color1.rgb * color_scale * p.color1.rgb, a1 * dyn.color1.a * p.color1.a);
-    var uv0 = slot_uv(0u, corner, age, life, r);
+    let texture_corner = select(corner, vec2<f32>(in.uv.x - 0.5, 0.5 - in.uv.y), draw.textures.z != 0u);
+    var uv0 = slot_uv(0u, texture_corner, age, life, r);
     if draw.shape.w == 2u {
         uv0 = volume_mask_uv(in.uv, age, r.xy);
     }
-    out.uv01 = vec4<f32>(uv0, slot_uv(1u, corner, age, life, r));
-    out.uv2 = slot_uv(2u, corner, age, life, r);
+    out.uv01 = vec4<f32>(uv0, slot_uv(1u, texture_corner, age, life, r));
+    out.uv2 = slot_uv(2u, texture_corner, age, life, r);
     out.vertex_color = in.color;
     out.normal = n;
 

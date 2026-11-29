@@ -29,7 +29,7 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 
-use super::{EffectLibrary, EffectOwner, EffectSet};
+use super::{CameraPrecipitation, EffectLibrary, EffectOwner, EffectSet};
 use crate::camera::MainView;
 use crate::grass::buffer::SeadRandom;
 use crate::lightning::LightningRequest;
@@ -629,6 +629,16 @@ impl Io<'_, '_, '_> {
             ));
             if let Some(owner) = self.owner {
                 entity.insert(EffectOwner(owner));
+            }
+            if self.user_name == "Camera"
+                && file == asset_format::effects::RESIDENT
+                && matches!(
+                    asset.set.as_ref(),
+                    "FieldRain01" | "FieldRain01BlueSky" | "FieldRain02a"
+                        | "FieldRain02b" | "FieldSnow" | "FieldSnowHeavy"
+                )
+            {
+                entity.insert(CameraPrecipitation);
             }
             live.entity = Some(entity.id());
             debug!(

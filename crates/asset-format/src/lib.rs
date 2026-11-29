@@ -12,6 +12,7 @@
 //!   sky/ecosystem.ron       the climate map and areas (eco)
 //!   sky/inscatter.bin       the atmosphere table (sky::Inscatter)
 //!   sky/cloud_noise.ron     the fog's height noise (light::GreyImage)
+//!   sky/cloud_noise_mips.ron authored noise levels 1 and above (optional)
 //!   sky/clouds.ron          cloud textures (sky::CloudTextures)
 //!   sky/clouds/*.ktx2
 //!   terrain/index.ron       baked tiles (TerrainIndex)
@@ -82,6 +83,7 @@ pub mod paths {
     pub const ECOSYSTEM: &str = "sky/ecosystem.ron";
     pub const INSCATTER: &str = "sky/inscatter.bin";
     pub const CLOUD_NOISE: &str = "sky/cloud_noise.ron";
+    pub const CLOUD_NOISE_MIPS: &str = "sky/cloud_noise_mips.ron";
     pub const CLOUD_TEXTURES: &str = "sky/clouds.ron";
     pub const CLOUD_TEXTURE_DIR: &str = "sky/clouds";
     pub const TERRAIN_INDEX: &str = "terrain/index.ron";

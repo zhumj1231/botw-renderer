@@ -118,8 +118,8 @@ view-dependent modules. Native hardware performance needs separate measurements.
 | 3. Indirect light | Three stock Wii U frames confirm per-mip history blending. The viewer's opt-in two-face publisher passes an offscreen Vulkan readback and feeds CubeMean. | Resolve native cold initialization, recentering and mip filtering. Compare ambient and reflection color after motion and across scenes. | Lifecycle and color parity |
 | 4. Atmosphere and day/night | The atmosphere LUT and display chain are traced. The viewer uses the wind-driven moisture path in snow. Native uniforms and a snow-night A/B verify a separate height-fog color, alpha and 20–160 m interval. | Cross-check the height-fog path across all six frames, then verify nearby projected haze and the remaining palette transitions. | Runtime input parity |
 | 5. Weather | The wet/dry endpoints and separate snowfall draw are observed. The forward grass weather scale substantially reduces the rain image difference. Wetness A/B rules out clock phase and a corner-only shift as the main residual. | Match the native cover input and drying trajectory. Compare rain and snow emitter timing, density and coverage. | Transition and emitter parity |
-| 6. Materials and PBR | Terrain MRT layout and authored `MaterialCmb` mips are verified. Both sphere-light lobes match native E12706 bitwise in isolation. The live locator audit matches 29 native centers in each Tarrey frame. One hybrid Vulkan draw uses a live locator and reaches HDR through both layers. | Derive authored intensity, volume bounds and ray checks, then compare the displaced HDR sample and scene coverage. Link remains paused. | Runtime light-record investigation |
-| 7. Specific effects | Projected haze runs with live particles. The shared `FieldHaze_Plus` emitter is identified in snow and rain. Six late HDR draws in a Wii U rain capture match a shared `FieldRain` shader. | Match the low haze's GPU coverage and trigger. Identify the ground-impact rain writer and airborne vegetation. | Emitter and coverage investigation |
+| 6. Materials and PBR | Terrain MRT layout and authored `MaterialCmb` mips are verified. Both sphere-light lobes match native E12706 bitwise in isolation. The live locator audit matches all 64 variant-102 draw records in each Tarrey frame, and verifies both packed range formulas. One hybrid Vulkan draw reaches HDR through both layers. | Derive authored intensity and draw multiplicity, reconstruct volume bounds and ray checks, then compare the displaced HDR sample and scene coverage. Link remains paused. | Runtime light-record investigation |
+| 7. Specific effects | Projected haze runs with live particles. The shared `FieldHaze_Plus` emitter is identified in snow and rain. Weather-selected rain and snow emitters are visible in the viewer's fixed-camera warmup controls. | Match the low haze's GPU coverage and trigger, and the native precipitation draw coverage. Identify the ground-impact rain writer and airborne vegetation. | Emitter and coverage investigation |
 
 The current `LightPrePass` work belongs to item 6. It changes shared field
 composition. The original field HDR and water paths both use the second
@@ -150,12 +150,20 @@ layer, through distinct shader variants.
 - Item 5 has wet and dry endpoints at the same camera. Measuring
   the decay curve also requires intermediate samples and the start
   of drying. Existing endpoint reads remain usable for validation.
+  In rain frame 85916, substituting the measured depth-of-sky field
+  reduces wetness error from 36.29 to 28.88 UNORM8 codes. Separate
+  factor controls identify the cover gate and pulse as the next
+  inputs to reproduce. The native sampler has seven authored mips.
+  [Rain terrain wetness readbacks](wiiu-fixed-camera-baselines.md#rain-terrain-cover-and-the-wetness-residual)
   [Snow DrawCross control](wiiu-fixed-camera-baselines.md#recorded-summary-ab-for-snow-drawcross)
 - Item 6 reproduces both output equations for E12706, KSys
   `lightprepass_point` variant 102. A secondary-only replay A/B changes
   class-4 HDR in the original. The independent fixture confirms the
-  same dependency with its own geometry and normal inputs. The remaining
-  work is native light records, other draw variants and volume coverage.
+  same dependency with its own geometry and normal inputs. Each of the
+  two Tarrey captures maps all 64 variant-102 draw centers to live
+  authored locators. The native range and radiance equations have
+  been traced through the point-light uniform writer. Runtime phase,
+  eligible volumes and wider variant coverage remain open.
   [Paired LightPrePass readbacks](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)
 
 Prioritize shared field lighting in item 6 and the live inputs affecting
@@ -188,7 +196,7 @@ passes. A close controlled pass is evidence for that pass and setup.
 | --- | --- | --- |
 | Village clear day / clear night (4188 / 12902) | The AO kernel agrees within one 8-bit code when replayed with each frame's depth. The native-projection night shadow control reaches 1.21 codes MAE on its audited subset after excluding player-shadow candidates. | Grass and ground contact differ in daylight. Night windows, nearby lighting and ground coverage still differ. |
 | Hillside clear / rain (78333 / 85916) | Rain Expand R MAE is 1.93 codes. The forward grass change reduces foreground RGB MAE from 38.76 to 5.52 display codes in the audited region. | Rain streaks, low haze and wetness remain visible. |
-| Snowy slope night / day (133790 / 142924) | The YFog candidate gives 0.000841 night Fog RGB MAE on matched terrain. A baked-input turf probe renders at both times. | Low night haze and particles remain distinct. Daytime cloud-shadow coverage and ground-cover density and color still differ. |
+| Snowy slope night / day (133790 / 142924) | The YFog candidate gives 0.000841 night Fog RGB MAE on matched terrain. Registered daytime pre-shading shadow reaches 2.06 UNORM8 codes MAE. | Low night haze and particles remain distinct. The daytime cloud phase still needs a live producer, and ground-cover density and color differ. |
 
 The [paired readbacks](wiiu-fixed-camera-baselines.md) and
 [day/night AO audit](wiiu-deferred-shading.md#ssao-depth-source-isolation)

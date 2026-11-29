@@ -107,7 +107,7 @@ impl LocalLightCapture {
         })
     }
 
-    pub fn install(self, app: &mut App, locator: Option<LocatorSelector>) {
+    pub fn install(self, app: &mut App, locator: Option<LocatorSelector>, radiance: FixtureRadiance) {
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let fixture = LocalLightFixture {
             params: self.params,
@@ -117,16 +117,41 @@ impl LocalLightCapture {
         };
         app.insert_resource(fixture);
         if let Some(locator) = locator {
-            app.insert_resource(locator).add_systems(Last, resolve_locator);
+            app.insert_resource(LiveFixture { locator, radiance })
+                .add_systems(Last, resolve_locator);
         }
     }
 }
 
 /// A hybrid diagnostic selector. Spatial matching keeps the capture's ray cube and AABB valid.
-#[derive(Clone, Resource)]
+#[derive(Clone)]
 pub(crate) struct LocatorSelector {
     actor: String,
     prefix: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum FixtureRadiance {
+    #[default]
+    Captured,
+    Matched,
+    Authored,
+}
+
+impl FixtureRadiance {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "matched" => Ok(Self::Matched),
+            "authored" => Ok(Self::Authored),
+            _ => Err("expected --local-light-fixture-repack matched or authored".into()),
+        }
+    }
+}
+
+#[derive(Resource)]
+struct LiveFixture {
+    locator: LocatorSelector,
+    radiance: FixtureRadiance,
 }
 
 impl LocatorSelector {
@@ -141,8 +166,29 @@ impl LocatorSelector {
     }
 }
 
+const LUMA: Vec3 = Vec3::new(0.298_912, 0.586_611, 0.114_478);
+
+fn authored_sphere_luminance(
+    rig: &asset_format::envset::LocationalLightRig,
+    intensity: f32,
+) -> Option<Vec4> {
+    let rgb = Vec4::from_array(rig.color).truncate();
+    let luma = rgb.dot(LUMA);
+    let inner = rig.inner_radius.max(0.01);
+    let radiance = (rgb / luma * (intensity / inner.powi(2))).extend(inner);
+    (luma > 0.0 && radiance.is_finite() && intensity > 0.0).then_some(radiance)
+}
+
+/// The volume's screen range is capped independently of its radial attenuation.
+/// These values reproduce P0.x/P0.y for the native variant-102 inventories.
+fn point_range(color_radius: Vec4, cap: f32) -> (f32, f32) {
+    let intensity = color_radius.truncate().dot(LUMA) * color_radius.w.powi(2);
+    let radius_squared = intensity / 0.3;
+    (radius_squared.sqrt().min(cap), radius_squared.recip())
+}
+
 fn resolve_locator(
-    selector: Res<LocatorSelector>,
+    live: Res<LiveFixture>,
     mut fixture: ResMut<LocalLightFixture>,
     objects: Res<Objects>,
     models: Res<ModelLibrary>,
@@ -160,6 +206,7 @@ fn resolve_locator(
         return;
     };
     let captured = fixture.params.light_world.truncate();
+    let selector = &live.locator;
     let mut matches = Vec::new();
     for (actor, transform) in &placed {
         if actor.0.as_ref() != selector.actor.as_str() {
@@ -173,17 +220,17 @@ fn resolve_locator(
                 * Mat4::from_cols_array(&locator.model_from_locator))
                 .w_axis
                 .truncate();
-            if center.distance(captured) <= MATCH_TOLERANCE
-                && matches!(
-                    match_profile(&environment.renderer.locational_lights, model, &locator.name),
-                    ProfileMatch::Matched { .. }
-                )
+            if center.distance(captured) > MATCH_TOLERANCE {
+                continue;
+            }
+            if let ProfileMatch::Matched { profile } =
+                match_profile(&environment.renderer.locational_lights, model, &locator.name)
             {
-                matches.push((model, locator.name.as_str(), center));
+                matches.push((model, locator.name.as_str(), center, profile.authored));
             }
         }
     }
-    let [(model, locator, center)] = matches.as_slice() else {
+    let [(model, locator, center, rig)] = matches.as_slice() else {
         error!(
             "local-light hybrid fixture: {}/{} found {} uniquely profiled locators within {MATCH_TOLERANCE} m of capture center {captured}",
             selector.actor, selector.prefix, matches.len(),
@@ -191,9 +238,30 @@ fn resolve_locator(
         exit.write(AppExit::error());
         return;
     };
+    let captured_color = fixture.params.color_radius;
+    if live.radiance != FixtureRadiance::Captured {
+        let intensity = match live.radiance {
+            FixtureRadiance::Matched => captured_color.truncate().dot(LUMA) * captured_color.w.powi(2),
+            FixtureRadiance::Authored => rig.intensity,
+            FixtureRadiance::Captured => unreachable!(),
+        };
+        let Some(radiance) = authored_sphere_luminance(rig, intensity) else {
+            error!("local-light hybrid fixture: {model}/{locator} has invalid authored radiance");
+            exit.write(AppExit::error());
+            return;
+        };
+        fixture.params.color_radius = radiance;
+        info!("local-light hybrid fixture: {:?} intensity {intensity:.6}, P3 {radiance}",
+              live.radiance);
+    }
     let view_center = camera.to_matrix().inverse().transform_point3(*center);
-    let range = fixture.params.gate_params.x;
-    if !view_center.is_finite() || view_center.z.abs() < 1e-4 || range <= 0.0 {
+    let (range, reciprocal_squared_range) = point_range(
+        fixture.params.color_radius,
+        fixture.params.gate_params.z,
+    );
+    if !view_center.is_finite() || view_center.z.abs() < 1e-4 || range <= 0.0
+        || !reciprocal_squared_range.is_finite() || reciprocal_squared_range <= 0.0
+    {
         error!("local-light hybrid fixture: cannot derive screen attenuation for live camera and capture range");
         exit.write(AppExit::error());
         return;
@@ -205,10 +273,12 @@ fn resolve_locator(
         (view_center.z / range).powi(2),
         fixture.params.screen_attenuation.w,
     );
+    fixture.params.gate_params.x = range;
+    fixture.params.gate_params.y = reciprocal_squared_range;
     fixture.params.light_world = center.extend(1.0);
     fixture.ready = true;
     info!(
-        "local-light hybrid fixture: {model}/{locator} at {center}, {:.6} m from capture center; captured range, RGB, bounds and textures retained",
+        "local-light hybrid fixture: {model}/{locator} at {center}, {:.6} m from capture center; rebuilt range {range:.6} m, captured bounds and textures retained",
         center.distance(captured),
     );
 }

@@ -13,7 +13,7 @@
 //! [`SkyOccluder`]s. It reaches the shaders through the look texture
 //! ([`LookCover`], [`Look::sky_occlusion`]).
 
-use std::sync::Arc;
+use std::{path::Path, path::PathBuf, sync::Arc};
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
@@ -38,6 +38,46 @@ const BLUR: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16
 
 pub struct SkyOcclusionPlugin {
     pub sampler: HeightSampler,
+}
+
+/// Local control input for the 96² Wii U quarter-depth texture.
+#[derive(Resource)]
+pub(crate) struct SkyCoverFixture {
+    centre: Vec2,
+    heights: Arc<Vec<f32>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoverFixtureFile {
+    corner_xz: [f32; 2],
+    depth_unorm16_le: PathBuf,
+}
+
+impl SkyCoverFixture {
+    pub(crate) fn read(path: &Path) -> Result<Self, String> {
+        let file: CoverFixtureFile =
+            serde_json::from_slice(&std::fs::read(path).map_err(|error| error.to_string())?)
+                .map_err(|error| error.to_string())?;
+        let corner = Vec2::from_array(file.corner_xz);
+        if !corner.is_finite() {
+            return Err("sky cover fixture needs a finite XZ corner".into());
+        }
+        let root = path.parent().unwrap_or_else(|| Path::new("."));
+        let bytes =
+            std::fs::read(root.join(file.depth_unorm16_le)).map_err(|error| error.to_string())?;
+        if bytes.len() != LOOK_COVER * LOOK_COVER * 2 {
+            return Err(format!("sky cover fixture needs {LOOK_COVER}² R16_UNORM texels"));
+        }
+        let heights = bytes
+            .chunks_exact(2)
+            .map(|word| RANGE * (1.0 - f32::from(u16::from_le_bytes([word[0], word[1]])) / 65535.0))
+            .collect();
+        Ok(Self {
+            centre: corner + Vec2::splat(SIDE * 0.5),
+            heights: Arc::new(heights),
+        })
+    }
 }
 
 impl Plugin for SkyOcclusionPlugin {
@@ -125,11 +165,21 @@ fn update_cover(
     mut cover: ResMut<SkyCover>,
     mut map: ResMut<LookCover>,
     mut look: ResMut<Look>,
+    fixture: Option<Res<SkyCoverFixture>>,
     cameras: Query<&GlobalTransform, crate::camera::MainCamera>,
     occluders: Query<(&SkyOccluder, &Transform)>,
     added: Query<(), Added<SkyOccluder>>,
     mut removed: RemovedComponents<SkyOccluder>,
 ) {
+    if let Some(fixture) = fixture {
+        if cover.centre.is_none() {
+            cover.centre = Some(fixture.centre);
+            cover.dirty = false;
+            map.0 = Some(fixture.heights.clone());
+            look.sky_occlusion = cover_texels(fixture.centre);
+        }
+        return;
+    }
     if !added.is_empty() || removed.read().count() > 0 {
         cover.dirty = true;
     }

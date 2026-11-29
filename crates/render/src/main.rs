@@ -99,10 +99,13 @@ usage: render [options]
   --local-light-test  add synthetic two-layer lighting with --terrain-deferred
   --local-light-fixture <json>  replay one captured sphere light with --terrain-deferred
   --local-light-fixture-locator <actor>/<prefix>  use the corresponding live locator in the capture fixture
+  --local-light-fixture-repack <matched|authored>  repack the capture fixture's radiance from the live profile
   --locational-light-audit <json>  list authored light rigs and live model locators with --screenshot
   --field-haze-plus-probe x,y,z,yaw  spawn the baked emitter at an explicit world transform
+  --sky-cover-fixture <json>  supply a local quarter-depth texture for a screenshot comparison
   --screenshot <png>  once the world has loaded, save a frame and exit
   --freeze-animation keep the scene clock at startup time (requires --screenshot)
+  --warm-precipitation prepare the selected rain or snow emitter for a frozen screenshot
   --renderdoc      capture the same offscreen frame when launched by RenderDoc
                    (Windows, requires --screenshot)
   --character <name>  stand a baked character (characters/<name>.ron, e.g.
@@ -127,8 +130,10 @@ struct Args {
     local_light_test: bool,
     local_light_fixture: Option<PathBuf>,
     local_light_fixture_locator: Option<local_light_fixture::LocatorSelector>,
+    local_light_fixture_radiance: local_light_fixture::FixtureRadiance,
     locational_light_audit: Option<PathBuf>,
     field_haze_plus_probe: Option<Transform>,
+    sky_cover_fixture: Option<PathBuf>,
     assets: PathBuf,
     place: Option<String>,
     /// Start camera: x, y, z, yaw, pitch (degrees).
@@ -153,6 +158,7 @@ struct Args {
     terrain_gbuffer: Option<terrain_gbuffer::TerrainGBuffer>,
     screenshot: Option<PathBuf>,
     freeze_animation: bool,
+    warm_precipitation: bool,
     renderdoc: bool,
     /// A character to stand where the camera looks, and its clip.
     character: Option<String>,
@@ -188,10 +194,13 @@ fn parse_args() -> Result<Option<Args>, String> {
         local_light_test: false,
         local_light_fixture: None,
         local_light_fixture_locator: None,
+        local_light_fixture_radiance: Default::default(),
         locational_light_audit: None,
         field_haze_plus_probe: None,
+        sky_cover_fixture: None,
         screenshot: None,
         freeze_animation: false,
+        warm_precipitation: false,
         renderdoc: false,
         character: None,
         clip: "Nml_Wait".into(),
@@ -230,6 +239,7 @@ fn parse_args() -> Result<Option<Args>, String> {
                 );
             }
             "--projection" => args.projection = parse_projection(&value()?)?,
+            "--sky-cover-fixture" => args.sky_cover_fixture = Some(value()?.into()),
             "--shadow-fixture" => args.shadow_fixture = Some(value()?.into()),
             "--cross-card-fixture" => args.cross_card_fixture = Some(value()?.into()),
             "--turf-fixture" => args.turf_fixture = Some(value()?.into()),
@@ -274,11 +284,15 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--local-light-fixture-locator" => {
                 args.local_light_fixture_locator = Some(local_light_fixture::LocatorSelector::parse(&value()?)?);
             }
+            "--local-light-fixture-repack" => {
+                args.local_light_fixture_radiance = local_light_fixture::FixtureRadiance::parse(&value()?)?;
+            }
             "--locational-light-audit" => args.locational_light_audit = Some(value()?.into()),
             "--terrain-gbuffer" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Preview),
             "--terrain-deferred" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Lighting),
             "--screenshot" => args.screenshot = Some(value()?.into()),
             "--freeze-animation" => args.freeze_animation = true,
+            "--warm-precipitation" => args.warm_precipitation = true,
             "--renderdoc" => args.renderdoc = true,
             "--character" => args.character = Some(value()?),
             "--clip" => args.clip = value()?,
@@ -289,6 +303,12 @@ fn parse_args() -> Result<Option<Args>, String> {
     }
     if args.freeze_animation && args.screenshot.is_none() {
         return Err("--freeze-animation requires --screenshot".into());
+    }
+    if args.warm_precipitation && !args.freeze_animation {
+        return Err("--warm-precipitation requires --freeze-animation".into());
+    }
+    if args.sky_cover_fixture.is_some() && args.screenshot.is_none() {
+        return Err("--sky-cover-fixture requires --screenshot".into());
     }
     if args.turf_fixture.is_some()
         && !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
@@ -322,6 +342,11 @@ fn parse_args() -> Result<Option<Args>, String> {
         && (args.local_light_fixture.is_none() || args.camera.is_none() || args.screenshot.is_none())
     {
         return Err("--local-light-fixture-locator requires --local-light-fixture, --camera and --screenshot".into());
+    }
+    if args.local_light_fixture_radiance != local_light_fixture::FixtureRadiance::Captured
+        && args.local_light_fixture_locator.is_none()
+    {
+        return Err("--local-light-fixture-repack requires --local-light-fixture-locator".into());
     }
     if args.local_light_fixture.is_some() {
         if args.local_light_test {
@@ -411,6 +436,17 @@ fn main() -> AppExit {
             Ok(fixture) => Some(fixture),
             Err(error) => {
                 eprintln!("error: local-light fixture {}: {error}", path.display());
+                return AppExit::error();
+            }
+        }
+    } else {
+        None
+    };
+    let sky_cover_fixture = if let Some(path) = &args.sky_cover_fixture {
+        match sky_occlusion::SkyCoverFixture::read(path) {
+            Ok(fixture) => Some(fixture),
+            Err(error) => {
+                eprintln!("error: sky-cover fixture {}: {error}", path.display());
                 return AppExit::error();
             }
         }
@@ -636,7 +672,7 @@ fn main() -> AppExit {
         });
     app.add_plugins(plugins);
     if let Some(fixture) = local_light_fixture {
-        fixture.install(&mut app, args.local_light_fixture_locator.clone());
+        fixture.install(&mut app, args.local_light_fixture_locator.clone(), args.local_light_fixture_radiance);
     }
     if let Some(fixture) = shadow_fixture {
         fixture.install(&mut app);
@@ -653,6 +689,9 @@ fn main() -> AppExit {
     if let Some(transform) = args.field_haze_plus_probe {
         effects::install_field_haze_plus_probe(&mut app, transform);
     }
+    if let Some(fixture) = sky_cover_fixture {
+        app.insert_resource(fixture);
+    }
     if let Some(path) = args.screenshot.clone() {
         app.add_plugins(capture::CapturePlugin {
             path,
@@ -660,6 +699,9 @@ fn main() -> AppExit {
             #[cfg(windows)]
             renderdoc: args.renderdoc,
         });
+    }
+    if args.warm_precipitation {
+        app.insert_resource(effects::WarmPrecipitation);
     }
     app.add_plugins(precipitation::PrecipitationPlugin)
         .add_plugins(volume_mask::VolumeMaskPlugin)

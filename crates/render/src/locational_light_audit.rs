@@ -50,7 +50,7 @@ pub(crate) enum ProfileMatch<'a> {
 #[derive(Serialize)]
 pub(crate) struct Profile<'a> {
     source: &'a str,
-    authored: &'a LocationalLightRig,
+    pub(crate) authored: &'a LocationalLightRig,
 }
 
 fn write_audit(

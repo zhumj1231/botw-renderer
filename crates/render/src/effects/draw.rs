@@ -72,7 +72,7 @@ pub struct DrawParams {
     /// Combiner bytes, four to a vector; `[4].w` the alpha test's
     /// reference as bits.
     pub combiner: [UVec4; 5],
-    /// Slots present (bits of x), distance-size mode (y), squared (bits of w).
+    /// Slots present (bits of x), distance-size mode (y), primitive UV (z), squared (bits of w).
     pub textures: UVec4,
     /// Vertices per particle, custom shader, alpha test on.
     pub shape: UVec4,

@@ -168,11 +168,24 @@ impl EffectSet {
 
 /// A controlled spawn transform for the baked localized field-haze emitter.
 /// Native gameplay activation is independent of this screenshot diagnostic.
+#[derive(Component)]
+pub(crate) struct FieldHazePlusProbe;
+
+/// Camera ELink emits these sets from the current weather branch.
+#[derive(Component)]
+pub(crate) struct CameraPrecipitation;
+
+/// Prepare a steady precipitation batch for a paused screenshot.
+#[derive(Resource)]
+pub(crate) struct WarmPrecipitation;
+
 pub(crate) fn install_field_haze_plus_probe(app: &mut App, transform: Transform) {
     app.add_systems(Startup, move |mut commands: Commands| {
         commands.spawn((
             EffectSet::new(asset_format::effects::RESIDENT, "FieldHaze_Plus"),
             transform,
+            Visibility::Inherited,
+            FieldHazePlusProbe,
         ));
         info!("FieldHaze_Plus probe at {}", transform.translation);
     });

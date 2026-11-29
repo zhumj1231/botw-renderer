@@ -27,14 +27,23 @@ The independent baked turf probe supplies live
 ground cover and has 4,335 versus 16,011 original foreground depth
 pixels. Match its density and albedo before enabling it by default.
 
+The hillside rain [wetness readback](docs/research/wiiu-fixed-camera-baselines.md#rain-terrain-cover-and-the-wetness-residual)
+separates the depth-of-sky quarter map, cover gate and noise pulse.
+The native PS0 mip chain comes from the Tex2 image pointer. Re-run
+`bake --only sky` before the opt-in `BOTW_RENDERER_WETNESS_MIPS=1`
+control. Use separate native and viewer replay processes for large
+captures and compare their stage snapshots offline.
+
 Item 6 has a two-attachment Vulkan viewer test and a guarded
 [reconstruction of both RGB lobes](docs/research/wiiu-fixed-camera-baselines.md#reconstructed-primary-and-secondary-local-light-outputs)
 in native E12706. The independent Vulkan fixture writes both lobes
 from the viewer's depth and normal, and both reach field HDR. The
 renderer uses its own reconstruction footprint. The bake preserves
 model-space `IC_Po_` locators and authored `LocationalLightRig` data.
-The live viewer locator audit matches 29 of 64 native variant-102
-centers in each Tarrey frame to within 1 mm.
+The live viewer locator audit matches all 64 native variant-102
+draw records in each Tarrey frame to within 1 mm, from 62
+distinct authored locators. It also validates the capped screen
+range and radial attenuation relationship against all 128 records.
 Continue with record generation, far/near coverage and the runtime
 intensity path. Item 1's native cascade matrix writer is
 `0x03b0f8d8`. Use the six-view

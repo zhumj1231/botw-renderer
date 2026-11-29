@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [ValidateSet(4188, 12902, 78333, 85916, 133790, 142924)] [int[]] $Frame = @(4188, 12902, 78333, 85916, 133790, 142924),
     [ValidateSet('registered', 'stock')] [string] $Mode = 'registered',
-    [string] $RenderDocCmd
+    [string] $RenderDocCmd,
+    [switch] $WarmPrecipitation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,6 +53,9 @@ try {
         )
         if ($Mode -eq 'registered' -and $id -eq 142924) {
             $renderArgs += @('--cloud-shadow-offset', '-0.717248672,-0.063380493')
+        }
+        if ($WarmPrecipitation -and $case.Weather -in 'rain', 'snow') {
+            $renderArgs += '--warm-precipitation'
         }
         Write-Host "Rendering $Mode frame $id ($($case.Time), $($case.Weather))"
         if ($launcher) {

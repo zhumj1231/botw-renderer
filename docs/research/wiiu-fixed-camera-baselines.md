@@ -75,6 +75,16 @@ of 1100 m, taking base, v208 update and DLC in that order.
 The initial weather presets are `bluesky` for 78333, `rain` for
 85916 and `snow` for the two snowy captures.
 
+For current comparisons, run
+[`render_fixed_baselines.ps1`](../../tools/research/render_fixed_baselines.ps1)
+with the built `-Renderer`, local `-TarreyAssets`, `-SnowAssets` and
+`-OutputDirectory`. Add `-RenderDocCmd` for paired PNG and RDC output,
+or `-Frame 142924` for one case. The current 142924 weather is clear.
+The default registered recipe also passes its measured cloud offset.
+`-Mode stock` omits that cloud override as a live-projector control.
+`BOTW_RENDERER_CAPTURE_PATTERN=renderer-registered-%d_capture.rdc`
+recognizes the registered output in the stage validator.
+
 Run [validate_day_night_stages.py](../../tools/research/validate_day_night_stages.py)
 with `BOTW_DAY_NIGHT_DIR` pointing to the weather captures,
 `BOTW_FOG_OUT` to viewer captures, `BOTW_DAY_NIGHT_FRAMES=78333,85916,133790,142924`,
@@ -155,6 +165,113 @@ alone moves viewer wet coverage from 54,124 to 52,533 pixels (native
 43,086) but raises MAE to 45.373 codes. The local cover texture is
 preserved in this test. A corner shift alone is insufficient;
 compare the native and viewer cover image and indoor mask together.
+
+#### Rain terrain cover and the wetness residual
+
+Run [validate_native_wetness_inputs.py](../../tools/research/validate_native_wetness_inputs.py)
+with the local 85916 capture, `BOTW_FOG_OUT` and `BOTW_SPIRV_CROSS`.
+At E10343, PS12 is the 96×96 `R16_UNORM` quarter-depth texture,
+sampled bilinearly at LOD 0 with a white border. PS15 is
+`R8G8_UNORM` 160×90. On all 142,887 class-4 fragments sampled
+there, PS15.g is zero. Suppressing that term leaves Shadow.g bitwise
+unchanged. The shader round-trip and restoration controls pass.
+
+| Pair | Native cover corner (X, Z, m) | Viewer cover corner (X, Z, m) |
+| --- | --- | --- |
+| Tarrey 4188/12902 | (3854, −1706) | (3850, −1710) |
+| Hillside 78333/85916 | (3090, −1746) | (3094, −1750) |
+| Snow slope 133790/142924 | (−3774, −2898) | (−3770, −2902) |
+
+The native hillside and snow corners agree with centering the
+192 m square on the observed ambient-capture XZ snapped to a 4 m
+cell. Static call sites support a shared input: `0x033ff5f0`
+reads the reference position through KSys `+0x434 → +8`.
+`0x033ff76c` passes its XZ to the sky-occlusion update and
+`0x033ff778` passes the same position to the environment cube
+update. Their downstream snapping and smoothing are separate.
+The reference object's identity beyond that pointer is still open.
+The viewer centers on its main camera. On the same-world
+85916 overlap of 8,836 texels, the native and viewer heights differ
+by 1.129 m MAE, with 0.372 m median and 5.796 m 95th percentile.
+No frame-local attachment write to the bound 85916 surface was
+found. Derive the game-side center and compare the terrain LOD and
+forward blur before changing live cover.
+
+For a fixture control, create a local JSON with
+`"corner_xz": [3090, -1746]` and
+`"depth_unorm16_le": "textureUnitPS12.bin"` next to the raw export.
+Pass it to `--sky-cover-fixture` on the 85916 screenshot command.
+Replacing both the image and corner cuts wetness MAE from **36.288
+to 28.878 UNORM8 codes**, on the same 54,557 matched class-4 pixels.
+The count of wet viewer pixels goes from 54,124 to 53,468, against
+43,086 native. This is an input isolation test. Test the world-Y
+reconstruction, normal flag and noise lookup for the remaining error.
+
+Read back the cover gate, distance fade and noise pulse into RGB
+with the guarded 85916 shader variants. Their product reconstructs
+each renderer's original wetness within 0.23 (native) and 0.30
+(viewer) UNORM8 codes MAE. Replacing one viewer factor at a time
+with its native value yields the following errors on the matched
+class-4 cohort. The reference cover fixture is active in all rows.
+
+| Factor replaced | 54,557 matches, MAE (UNORM8 codes) | 9,262 matches within 0.02 m, MAE (UNORM8 codes) |
+| --- | ---: | ---: |
+| None | 28.878 | 23.449 |
+| Cover gate | 14.519 | 19.093 |
+| Noise pulse | 23.578 | 12.354 |
+| Distance fade | 28.932 | |
+
+The gate is the larger contributor across the broad cohort. Noise
+has the largest effect in the tighter depth cohort. The distance
+fade differs by only 0.098 codes MAE across the broad cohort.
+
+With the zero-pack Wii U v208 frame in Cemu Vulkan, E10343
+has seven `BC4_UNORM` noise levels. The PS0 sampler repeats
+with linear min/mag and point mip filtering, a minimum LOD
+of 1, and a maximum of 13. The earlier noise reads request
+explicit LOD 0. The final pulse reads with implicit LOD
+and a shader bias of −0.5 in the translated SPIR-V. At the
+pulse UV, explicit LOD 0 and 1 match at all 142,887 class-4
+pixels. Substituting explicit LOD 1 for the implicit read
+differs by 46.66 UNORM8 codes MAE. Explicit LOD 5 and 6
+give 15.75 and 16.08 codes MAE. The pulse therefore cannot
+be replaced by a fixed read at one of those levels.
+
+The smaller authored levels in `Model/SystemModel.Tex2.sbfres`
+begin at the FTEX image pointer. Reading the conventional separate
+mip pointer produced unrelated bytes and increased viewer wetness
+MAE to 48.16 codes. The mip bake now uses the split texture
+assembler. `BOTW_RENDERER_WETNESS_MIPS=1` selects the opt-in
+viewer comparison after rebaking `sky`. All 1,365 decoded texels
+of levels 1–6 now match the respective captured blocks. With
+the verified mip chain and the same 54,557 matched class-4
+samples, wetness MAE decreases from 28.878 to 27.264 codes.
+The native cover fixture is active in both cases. The normal
+viewer uses the existing level-0 model while the receiver
+derivatives and cover-gate differences are being measured.
+
+### Camera precipitation in fixed screenshots
+
+Keep the registered camera, clock and preset for 85916 and
+133790. Omit `--freeze-animation` for a live simulation control.
+Screenshot mode independently fixes the time of day.
+With `RUST_LOG=info,render::effects::elink=debug`, the rain
+run selects `GameResident/FieldRain01` and the snow run selects
+`GameResident/FieldSnow`. Both produce visible precipitation
+with a moving simulation clock. With a paused virtual clock,
+the spawn counters, particle age and travel remain at startup.
+The live-control screenshots still show differences in rain
+coverage and ground-level snow and haze.
+
+For a frozen shot, add `--freeze-animation --warm-precipitation`.
+The viewer advances only the selected Camera ELink precipitation
+sets by the longest authored lifetime in fixed unit ticks. In the
+85916 setup, `FieldRain01` produces 460 live particles after 25
+ticks. In the 133790 setup, `FieldSnow` produces 225 after 50
+ticks. Both produce visible precipitation in the captured screenshot.
+The warmup keeps unrelated scene animation paused. Compare the
+visible footprint and draw ordering with the native triplets
+before using the sampled particle placements as a parity measure.
 
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse
@@ -241,6 +358,13 @@ The screenshots recover the large bright slope and the blue haze
 in the shaded valley. They still differ in snow-surface vegetation,
 the player and far geometry. Use the stage numbers for a
 same-camera lighting comparison.
+
+A new Vulkan run of the registered recipe on the current renderer
+retains 81,916 depth-matched samples. Pre-shading shadow R MAE is
+2.0623 codes and display-input HDR RGB MAE is 0.10284 linear.
+The unregistered run remains a separate test of the default live
+cloud placement. It shows the large brightness error when the
+capture's independent cloud phase is left unaligned.
 
 Run the same stage validator with
 `BOTW_RENDERER_CAPTURE_PATTERN=renderer-weather-registered-%d_capture.rdc`
@@ -1257,9 +1381,17 @@ For a live simulation control, add
 to the registered snow-night viewer command. This uses the captured
 emitter anchor only. The effect library supplies the authored primitive
 and textures, and the viewer generates its own particles. Native trigger
-and anchor ownership remain open. The first Vulkan display still lacks
-comparable billows, so verify GPU coverage, depth fade and compositor
-routing before drawing conclusions about the simulation's density.
+and anchor ownership remain open. The probe warms the simulation for
+one authored particle lifetime (200 fixed ticks), then freezes it.
+That produces 100 live particles and a Vulkan draw with both matching
+texture payloads, versus the original 102 instances. Correct the probe's
+vertex program to use authored mesh UV, which native Sem13 supplies.
+Pixel History then finds passing fragments in the full-resolution
+viewer draw. In five sampled locations the highest passing alpha was
+0.000429. On five bright native half-resolution haze samples the
+maximum alpha ranged from 0.0374 to 0.1556. These are different sampling
+locations. Trace the simulation positions and interpolated alpha,
+then compare the half-depth and HDR routes at the same locations.
 
 #### LightPrePass two-layer draw in frame 4188
 
@@ -1520,6 +1652,67 @@ matches with a maximum day residual of 0.283 mm. This cohort
 verifies world-transform composition and the profile join,
 with other models and native variant-102 lights still open.
 
+After refreshing `Lamp_A_05`, `Lamp_B_01` and the four
+`Sighboard_A_01–04` models, the same live audit has 80 unique
+profile matches. Compare with
+`match_lightprepass_placements.py <inventory> --live-locators <audit>`.
+Both native inventories now match **64/64** draw centers within
+1 mm, with maxima of 0.452 mm (4188) and 0.957 mm (12902).
+The 64 draw records use 62 distinct locators. Each of two A04
+signs produces two native lights with the same center and separate
+range, intensity and attachment writes. Other shader variants
+and offscreen actor eligibility require separate validation.
+
+In both variant-102 inventories, set
+`Y = dot(P3.rgb, (0.298912, 0.586611, 0.114478))`.
+`Y * P0.y` matches 3000 to within 0.00124 in all 128 draw
+records. `P0.x = min(inverseSqrt(P0.y), P0.z)` agrees within
+0.00000044 m, including E12696, where the cap reduces the screen
+range without changing radial attenuation. The original point
+setter at `0x038b5fd0` computes the same RGB weights from
+`0x10331a7c–0x10331a84`. The update at `0x038b6424` computes
+`sqrt(max(intensity, 0) / threshold)` at point offset `+0xac`;
+`0x033de15c` reads a threshold initialized to 0.3 with a
+minimum of 0.001. The global's live value and the GPU packing
+stage still need to be traced. Measured ranges are consistent
+with `Y ≈ 10000 * effective_intensity` under the 0.3 threshold.
+
+The point-light uniform writer at `0x038b6840–0x038b685c`
+packs the screen bound from point offset `+0xb0` and inverse
+square attenuation from the uncapped radius at `+0xac`.
+`0x038b66e4–0x038b6710` applies the associated object's optional
+cap to the screen bound. `P0.z` is 20 m by default or the
+associated cap when active. `0x038b68b4–0x038b68d8` writes
+`P3.rgb` as luma-normalized point color times runtime intensity
+divided by the squared inner radius. `0x038b6308` clamps
+that radius to at least 0.01 m, so the observed 10,000 multiplier
+is the squared inverse of the clamped radius. A fallback
+manager-state branch omits the normalization by inner radius
+and sets `P3.w` to zero. The 128 captured RGB ratios match
+the authored light profiles within 8e-8. The inferred runtime
+scalar divided by the authored intensity spans 0.832–1.183.
+The native code applies
+`1 + rate * sin(2π phase) * sin(6π phase) * sin(10π phase)`
+and an elapsed-time fade. The phase state and elapsed time for
+each capture still need to be reconstructed independently.
+
+The viewer's hybrid locator fixture now computes `P0.x/y`.
+On the 4188 viewer replay, the before/additive/compose events
+`22027:22041:22066` change 2,112 primary pixels, write 8,226
+nonzero secondary pixels and change 31,588 HDR pixels. The
+two lobe comparisons, zero-light isolation and stock restoration
+all pass. This run still supplies captured radiance, the cap and
+texture inputs to the fixture.
+
+With the same live locator, `--local-light-fixture-repack matched`
+uses the authored color and 0.01 m minimum inner radius with the
+capture's inferred effective intensity of 10.821503. It reproduces
+the previous fixture PNG byte for byte. With `authored`, intensity
+comes from the model profile (13), and the viewer computes an
+uncapped range of 6.582806 m. Both runs produced Vulkan captures.
+The static authored case deliberately omits temporal intensity
+state. The ray cube, AABB, cap and sphere LUT remain fixture inputs.
+
 Use `BOTW_LIGHTPREPASS_INVENTORY_FRAME=4188` or `12902` to
 discover the packed target by format and additive blend state
 and export variant 102 records. Both Tarrey frames submit
@@ -1551,8 +1744,9 @@ screen falloff uses the observed relationships
 `P[6].xy = Cview.xy / Cview.z` and `P[6].z = (Cview.z / P[0].x)^2`.
 Across the two local inventories the maximum absolute errors are
 0.000312, 0.000049 and 0.00156 in those three components.
-The hybrid still uses the capture's RGB, sphere radius, range, world
-AABB, ray-check cube and lookup settings. Use it at the matched scene
+The hybrid derives the screen range and radial attenuation from
+the RGB luma relation. It retains the captured RGB, sphere radius,
+distance cap, world AABB, ray-check cube and lookup settings. Use it at the matched scene
 and camera to test the locator handoff. The camera-dependent volume and
 remaining CPU light inputs require separate validation.
 The Vulkan run resolves `IC_Po_OrangeRamp_E_00` at 0.273 mm
