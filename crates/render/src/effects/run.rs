@@ -48,6 +48,7 @@ pub struct EffectRuntime {
     /// The particle manager's smoothed wind speed (`PtclMgr+0x6f7c`) and
     /// its sheltered one (`+0x6f78`).
     wind: [f32; 2],
+    near_rain_last_calc: bool,
 }
 
 impl EffectRuntime {
@@ -71,6 +72,8 @@ impl EffectRuntime {
             particles: 0,
             heights,
             wind: [0.0; 2],
+            near_rain_last_calc: std::env::var_os("BOTW_NEAR_RAIN_WARM_LAST_CALC")
+                .is_some_and(|value| value == "1"),
         }
     }
 
@@ -442,9 +445,20 @@ pub fn run_sets(
                 copies as u32,
                 p.custom_switches[1],
             ];
+            let mut draw_dynamic = view.dynamic;
+            if runtime.near_rain_last_calc
+                && camera_precipitation
+                && warm_precipitation.is_some()
+                && frames == 0.0
+                && set.set.as_ref() == "FieldRain01"
+                && view.emitter.name == "rain_near"
+            {
+                // Compare the native age buckets using the last warmup Calc clock.
+                draw_dynamic.frame.x -= 1.0;
+            }
             uploads
                 .0
-                .push((dynamic, dynamic_bytes(&view.dynamic, counts, &extra).into()));
+                .push((dynamic, dynamic_bytes(&draw_dynamic, counts, &extra).into()));
             let haze_stage = if field_haze_probe.is_some_and(|probe| probe.reduced) {
                 Some(HazeStage::FieldHaze)
             } else {
@@ -464,8 +478,14 @@ pub fn run_sets(
             // Emitters of a set draw in creation order (the game sorts sets,
             // not emitters): each later one sits a centimetre nearer the
             // camera for Bevy's transparent sort.
-            let towards_eye =
-                (eye - transform.translation()).normalize_or_zero() * (0.01 * i as f32);
+            let sort_axis = if camera_precipitation && set.set.as_ref() == "FieldRain01" {
+                // Camera emitters can share the eye position. View +Z
+                // raises Bevy's sort key even when their radial offset is zero.
+                camera_rotation * Vec3::Z
+            } else {
+                (eye - transform.translation()).normalize_or_zero()
+            };
+            let towards_eye = sort_axis * (0.01 * i as f32);
             let local = matrix.inverse().transform_vector3(towards_eye);
             commands
                 .entity(child)

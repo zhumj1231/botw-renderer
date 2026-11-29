@@ -83,6 +83,7 @@ usage: render [options]
   --cross-card-fixture <json>   draw generated ground-cover cards for a fixed-camera test
   --turf-fixture <json>         draw procedural turf on measured tiles with --terrain-deferred
   --snow-turf-probe            generate near-camera turf from baked snow material
+  --grass-turf-probe           generate near-camera turf from baked grass coverage
   --cloud-shadow-offset u,v   initial cloud projector offset in texture repeats
   --time <HH:MM>   time of day to start at (default 10:00); screenshots
                    hold it still
@@ -155,6 +156,7 @@ struct Args {
     cross_card_fixture: Option<PathBuf>,
     turf_fixture: Option<PathBuf>,
     snow_turf_probe: bool,
+    grass_turf_probe: bool,
     cloud_shadow_offset: Option<Vec2>,
     /// Time of day to start at, in hours.
     time: Option<f32>,
@@ -194,6 +196,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         cross_card_fixture: None,
         turf_fixture: None,
         snow_turf_probe: false,
+        grass_turf_probe: false,
         cloud_shadow_offset: None,
         time: None,
         weather: None,
@@ -293,6 +296,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--cross-card-fixture" => args.cross_card_fixture = Some(value()?.into()),
             "--turf-fixture" => args.turf_fixture = Some(value()?.into()),
             "--snow-turf-probe" => args.snow_turf_probe = true,
+            "--grass-turf-probe" => args.grass_turf_probe = true,
             "--cloud-shadow-offset" => {
                 let text = value()?;
                 let (u, v) = text
@@ -393,15 +397,15 @@ fn parse_args() -> Result<Option<Args>, String> {
     {
         return Err("--turf-fixture requires --terrain-deferred".into());
     }
-    if args.snow_turf_probe {
-        if args.turf_fixture.is_some() {
-            return Err("--snow-turf-probe conflicts with --turf-fixture".into());
+    if args.snow_turf_probe || args.grass_turf_probe {
+        if args.turf_fixture.is_some() || (args.snow_turf_probe && args.grass_turf_probe) {
+            return Err("select only one turf fixture or probe".into());
         }
         if args.camera.is_none()
             || args.screenshot.is_none()
             || !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
         {
-            return Err("--snow-turf-probe requires --camera, --screenshot and --terrain-deferred".into());
+            return Err("turf probes require --camera, --screenshot and --terrain-deferred".into());
         }
     }
     if args.local_light_test
@@ -580,12 +584,17 @@ fn main() -> AppExit {
                 return AppExit::error();
             }
         }
-    } else if args.snow_turf_probe {
+    } else if args.snow_turf_probe || args.grass_turf_probe {
         let [x, y, z, ..] = args.camera.unwrap();
-        match grass::turf::TurfFixture::from_baked_snow(&args.assets, &sampler, Vec3::new(x, y, z)) {
+        let build = if args.snow_turf_probe {
+            grass::turf::TurfFixture::from_baked_snow
+        } else {
+            grass::turf::TurfFixture::from_baked_grass
+        };
+        match build(&args.assets, &sampler, Vec3::new(x, y, z)) {
             Ok(turf) => Some(turf),
             Err(error) => {
-                eprintln!("error: snow turf probe: {error}");
+                eprintln!("error: turf probe: {error}");
                 return AppExit::error();
             }
         }

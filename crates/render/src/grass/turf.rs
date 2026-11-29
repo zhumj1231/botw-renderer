@@ -118,9 +118,6 @@ impl TurfFixture {
         terrain: &HeightSampler,
         eye: Vec3,
     ) -> Result<Self, String> {
-        // SI-GRS-TURF-SNOW: a fixed work budget, not the native density or LOD.
-        const RADIUS_CELLS: i32 = 8;
-        const CANDIDATES_PER_CELL: usize = 64;
         let table: MaterialTable = asset_format::read_ron(&assets.join(paths::TERRAIN_MATERIALS))
             .map_err(|error| error.to_string())?;
         let snow = table
@@ -133,6 +130,54 @@ impl TurfFixture {
                     .then_some(material.mean_albedo)
             })
             .collect::<Vec<_>>();
+        Self::around(terrain, eye, |root, sample| {
+            let material = terrain.material_at(root.x, root.y)?;
+            let blend = f32::from(material.blend) / 255.0;
+            let first = snow.get(usize::from(material.material0)).copied().flatten();
+            let second = snow.get(usize::from(material.material1)).copied().flatten();
+            let [r, g, b] = if sample < 1.0 - blend { first? } else { second? };
+            Some([r, g, b, 1.0])
+        })
+    }
+
+    /// Use the baked grass coverage and terrain material blend at each root.
+    pub(crate) fn from_baked_grass(
+        assets: &Path,
+        terrain: &HeightSampler,
+        eye: Vec3,
+    ) -> Result<Self, String> {
+        let table: MaterialTable = asset_format::read_ron(&assets.join(paths::TERRAIN_MATERIALS))
+            .map_err(|error| error.to_string())?;
+        Self::around(terrain, eye, |root, _| {
+            if terrain.grass_at(root.x, root.y)?.height < super::LEAST_GRASS {
+                return None;
+            }
+            let m = terrain.material_at(root.x, root.y)?;
+            let color = |index| {
+                table
+                    .materials
+                    .get(usize::from(index))
+                    .map(|m| Vec3::from(m.mean_albedo))
+            };
+            let first = color(m.material0)?;
+            let second = color(m.material1).unwrap_or(first);
+            Some(
+                first
+                    .lerp(second, f32::from(m.blend) / 255.0)
+                    .extend(1.0)
+                    .to_array(),
+            )
+        })
+    }
+
+    fn around(
+        terrain: &HeightSampler,
+        eye: Vec3,
+        mut albedo: impl FnMut(Vec2, f32) -> Option<[f32; 4]>,
+    ) -> Result<Self, String> {
+        // Fixed diagnostic budget. Native density and LOD are separate.
+        const RADIUS_CELLS: i32 = 8;
+        const CANDIDATES_PER_CELL: usize = 64;
         let center = (Vec2::new(eye.x, eye.z) / SIZE).floor().as_ivec2();
         let mut cache = HashMap::new();
         let mut meshes = Vec::new();
@@ -149,19 +194,7 @@ impl TurfFixture {
                 };
                 let seed = (cell.x as u32).wrapping_mul(0x9e37_79b9)
                     ^ (cell.y as u32).wrapping_mul(0x85eb_ca6b);
-                let mesh = build_tile(terrain, &mut cache, &tile, seed, true, |root, sample| {
-                    let material = terrain.material_at(root.x, root.y)?;
-                    let blend = f32::from(material.blend) / 255.0;
-                    let first = snow.get(usize::from(material.material0)).copied().flatten();
-                    let second = snow.get(usize::from(material.material1)).copied().flatten();
-                    // Assign each blend interval to its material. Non-snow intervals emit no blades.
-                    let [r, g, b] = if sample < 1.0 - blend {
-                        first?
-                    } else {
-                        second?
-                    };
-                    Some([r, g, b, 1.0])
-                })?;
+                let mesh = build_tile(terrain, &mut cache, &tile, seed, true, &mut albedo)?;
                 if let Some(mesh) = mesh {
                     meshes.push(mesh);
                 }

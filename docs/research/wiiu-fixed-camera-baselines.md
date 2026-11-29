@@ -386,6 +386,30 @@ This locates phase and horizontal drift differences before the
 vertex shader. The result does not account for the screen-space
 coverage gap until those inputs are changed and the draws replayed.
 
+For a frozen 85916 age-phase control, pass `--warm-precipitation`
+and set `BOTW_NEAR_RAIN_WARM_LAST_CALC=1`. It selects the last
+warmup Calc clock for the near draw. In the Vulkan readback both
+runs upload identical particle bytes. The dynamic draw clock changes
+from 25 to 24 and the age-valid count rises from 240 to 250. There
+are ten records per age across 0–24, matching the native histogram.
+The bottom 240 rows change from 245 to 270 HDR pixels at
+`max(abs(delta.rgb)) >= 1/256`. The native count is 1,314.
+Far rain remains at 2,517 changed pixels. The first two launches
+exposed a near/far sort tie because the camera and emitter set
+share their origin. Apply the sibling sort offset along view +Z
+for the camera's `FieldRain01`. Bevy then draws near before far,
+as in the native sequence. Fresh stock E22146/E22149 and
+last-Calc E22275/E22278 readbacks confirm that order and repeat
+245 versus 270 bottom-row pixels. The age control applies to
+warmed frozen shots.
+
+The existing post-VS samples already locate some of the coverage
+loss before scene-depth and texture-alpha tests. Of 302 native near
+quads touching the viewport with positive vertex alpha, 10 have
+centres in the bottom 240 rows. The stock viewer has 2 of 314.
+Compare the per-copy post-VS screen distribution and age-matched
+emitter inputs before attributing the shortfall to depth or blending.
+
 | Wii U capture | 2×2 box and 5-tap binomial MAE (R16_UNORM codes) | 2×2 box and 9-tap Gaussian MAE (R16_UNORM codes) |
 | --- | ---: | ---: |
 | Hillside rain 85916 (fit) | 36.52 | 0.48 |
@@ -565,6 +589,57 @@ texture-free fragment shader, and vertex bindings for the
 256² mow, 512² wide mow, 128² terrain summary and 320×64
 wind swell match the DrawTurf signature also observed in snow.
 [Nearer AO taps by blocker class](../../captures/research-figures/hillside-clear-ao-nearer-taps.png)
+
+The independent `--grass-turf-probe` control reuses SI-GRS-12's
+procedural template. It accepts roots from the baked grass-density
+threshold and blends the two terrain-material mean albedos. For 78333,
+render with the registered camera, `--terrain-deferred`,
+`--freeze-animation`, and `BOTW_RENDERER_AO_CORNER=0,0`. Capture
+the stock and probe variants separately. At the two Expand events
+(E21393 stock and E22157 probe here), compare B in the same common
+class-4 ROI, using the same depth tolerance for both variants.
+
+| 78333 foreground AO cohort | Pixels | Stock MAE (UNORM8 codes) | Turf probe MAE (UNORM8 codes) |
+| --- | ---: | ---: | ---: |
+| Matched in both variants | 15,498 | 9.30 | 11.07 |
+| Native active, stock neutral within that cohort | 1,198 | 120.30 | 119.53 |
+
+The blocker at (370,273) remains at 8.344 m in both viewer runs,
+against 7.730 m native. AO B at receiver (376,276) stays at 255
+against native 41. Pixels with depth more than 5 cm nearer than
+native inside the common class-4 box increase from 2,073 to 2,198.
+This control adds depth at other positions while leaving the
+diagnosed blocker absent. Keep the approximation opt-in.
+
+[Hillside final images and foreground crops](../../captures/research-figures/hillside-turf-rain-controls.png)
+
+Read E6069's `ufBlock_var` at byte 16 and the indexed draw to
+trace this blocker upstream. The tile is 3×3 m at world XZ
+(3180, −1653). Base vertex is 0, with consecutive U16 indices
+starting at 19,200. At the bound 8-byte vertex stride, that
+starts at byte 153,600, the second unsorted 6,400-triangle
+template. The 1,515 submitted triangles contain roots in all
+16 Morton bins. This draw takes a full-template prefix of
+[0.23671875, 0.236875) by count, unlike the binned snow draws
+below. Project the native post-VS triangles with the draw
+viewport and test the sample at (740.5, 546.5). Four triangles
+contain it. Triangle 1,448 of the unsorted template is nearest,
+at 7.72994 m by reciprocal-W interpolation, matching the D32
+readback. Template selection and prefix length are required
+before tuning material or wind inputs.
+
+The JP v208 default seed is traceable without replay. Virtual
+table base `0x103381f8` resolves slot `+0xec` to
+`0x03910b14`, which returns type 0. The shared constructor
+calls `sead::Random::init` at `0x03909c44` for the RNG at
+`sp+0x84`. If object seed `+0x60` is unset, the constructor
+reads the seed from `0x10337f54 + 28*type`. Entry 0 is
+`0x01234567`. The virtual call at `0x0390a1e0` passes this
+same RNG address in r8 to slot `+0x104`, the Turf writer
+`0x0390b01c`. There is a draw on this RNG at `0x0390a1a4`
+before entering the writer. Check the other RNG consumers and
+compare both generated templates against the capture before
+assuming the default seed reproduces the bound buffers.
 
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse

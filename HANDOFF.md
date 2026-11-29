@@ -22,7 +22,13 @@ For shader-only questions, start with the
 [verified offline SPIR-V cache lookup](docs/research/wiiu-cemu-sessions.md#windows-vulkan-cache-cross-check).
 Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
-night/day. End-to-end acceptance remains 0/3. The latest snow-night viewer
+night/day. End-to-end acceptance remains 0/3. Advance hillside first:
+the clear DrawTurf probe misses the traced AO blocker, whose native E6069
+uses a 1,515-triangle prefix of the second unsorted template. The
+[hillside readbacks](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
+record the packed generator and A/B. Near-rain age matching leaves the
+bottom-row deficit largely intact. Compare post-VS positions before
+changing particle alpha. The latest snow-night viewer
 readback confirms the wind-based ad hoc fog fix and validates the baked
 YFog interval in the controlled run. Keep the YFog flag opt-in because
 the Tarrey controls show a different height component. Use the
