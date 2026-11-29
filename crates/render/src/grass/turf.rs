@@ -1,5 +1,7 @@
 //! Procedural three-vertex turf for field G-buffer experiments.
 
+mod native;
+
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -65,6 +67,7 @@ struct State {
     tiles: Vec<Tile>,
     /// Measured median horizontal-to-vertical lean of the reference blades.
     lean_xz: [f32; 2],
+    native: Option<native::Native>,
 }
 
 pub(crate) struct TurfFixture {
@@ -90,6 +93,10 @@ impl TurfFixture {
             })
         {
             return Err("invalid turf lean, tile origin or triangle count".into());
+        }
+        if let Some(native) = state.native {
+            return native.build(terrain, &state.tiles)
+                .map(|meshes| Self { meshes, lean: Vec2::ZERO });
         }
 
         let mut cache = HashMap::new();

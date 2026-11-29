@@ -882,6 +882,69 @@ The consumer inputs are now traceable to a real terrain-summary
 render pass. Next reproduce the producer sampling coordinates
 and tile/layer selection using the independent terrain bake.
 
+##### Independent terrain-summary depth control
+
+E6069 reads a 128² ring with 0.375 m texel pitch and 48 m
+period. The phase corner for this comparison is XZ
+(3144, −1656) m. E117, E126, E129 and E138 each draw a
+16×16 patch and use array layer 7 at mip 1 for the inner height
+and mip 2 for the outer height. Layer 7 is a runtime array
+page. The blocker reads near texel (101, 12), outside those four
+patches, so its source is resident ring data.
+
+On the 143 texels around that blocker, centering the finest
+available LOD7 bake samples gives 5.66 mm height MAE, versus
+12.80 mm on an endpoint-aligned grid. Applying the same
+mapping over the whole ring gives 324 mm MAE. The error is
+concentrated in parts of the ring whose page residency is
+still unresolved.
+
+The opt-in `native` variant of `--turf-fixture` generates both
+6,400-record blade templates, samples height and finite-difference
+normals from the viewer's bake, then writes the startup mesh to
+the field G-buffer. It uses neutral mow and the fixed-camera
+wind and material parameters. The captured geometry is the
+reference; the renderer reads no captured geometry or textures.
+The frame 78333 Vulkan control uses 1,515 records from template 1
+at XZ (3180, −1653) m with `lean_xz` set to zero:
+
+```json
+{
+  "tiles": [{"origin": [3180, -1653], "triangles": 1515}],
+  "lean_xz": [0, 0],
+  "native": {
+    "template": 1,
+    "eye": [3190.150879, 301.845490, -1652.333496],
+    "summary_origin": [3144, -1656],
+    "length_focus_uv": [0.662745118, 0.43921569],
+    "wind_strength": 0.427971333,
+    "wind_phase": 0.024166666,
+    "sample_directions_xz": [[0.707106829, -0.707106709], [0.708173931, -0.706037939]],
+    "wind_basis": [[0.707106829, -0.707106709], [0, 0]],
+    "base_color": [0.082352944, 0.090196081, 0.035294119],
+    "tip_color": [0.12, 0.22, 0.01]
+  }
+}
+```
+
+| Clear-frame measurement | Wii U | Viewer stock | Terrain-summary control |
+| --- | ---: | ---: | ---: |
+| Tap depth at half pixel (370, 273), m | 7.72993 | 8.34355 | 7.73646 |
+| Expand B at receiver (376, 276), UNORM8 code | 41 | 255 | 13 |
+| Expand B MAE over 1,198 contact receivers, UNORM8 codes | — | 120.303 | 118.231 |
+| Expand B MAE over 15,520 matched ROI pixels, UNORM8 codes | — | 9.286 | 9.553 |
+| RGB MAE over full screenshot, UNORM8 codes | — | 12.607 | 12.557 |
+
+The common half-resolution ROI is `[320, 592) × [272, 336)`
+with class 4 and depth agreement within max(0.5 m, 2%).
+Contact receivers also require native Expand B below 255 and
+stock Expand B equal to 255. The control recovers the primary
+blocker to within 6.53 mm and darkens its receiver. It also
+increases samples more than 5 cm nearer than native from
+2,073 to 2,093. Investigate the tile submission and coverage
+before replacing the default grass path. This fixed-camera
+control provides no measurement of ongoing deformation cost.
+
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse
 range 0.00333333 m⁻¹. The viewer clear control binds RGB

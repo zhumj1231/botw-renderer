@@ -1,0 +1,252 @@
+//! Native packed DrawTurf template and fixed-camera terrain-summary control.
+use std::collections::HashMap;
+
+use asset_format::terrain;
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::PrimitiveTopology;
+use bevy::prelude::*;
+use serde::Deserialize;
+
+use super::Tile;
+use crate::grass::{buffer::SeadRandom, wind::SwellTexture};
+use crate::heights::HeightSampler;
+
+const TEMPLATE_SIZE: usize = 6400;
+const SUMMARY_PITCH: f32 = 0.375;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Native {
+    template: usize,
+    eye: [f32; 3],
+    summary_origin: [f32; 2],
+    length_focus_uv: [f32; 2],
+    wind_strength: f32,
+    wind_phase: f32,
+    sample_directions_xz: [[f32; 2]; 2],
+    wind_basis: [[f32; 2]; 2],
+    base_color: [f32; 3],
+    tip_color: [f32; 3],
+}
+
+impl Native {
+    pub(super) fn build(
+        &self,
+        terrain: &HeightSampler,
+        tiles: &[Tile],
+    ) -> Result<Vec<Mesh>, String> {
+        let finite = self
+            .eye
+            .iter()
+            .chain(&self.summary_origin)
+            .chain(&self.length_focus_uv)
+            .chain(self.sample_directions_xz.iter().flatten())
+            .chain(self.wind_basis.iter().flatten())
+            .chain(&self.base_color)
+            .chain(&self.tip_color)
+            .all(|v| v.is_finite());
+        if self.template > 1
+            || !finite
+            || !self.wind_phase.is_finite()
+            || !(0.0..=1.0).contains(&self.wind_strength)
+            || tiles.iter().any(|tile| tile.bins.is_some())
+        {
+            return Err("invalid DrawTurf control parameters or binned tile".into());
+        }
+        let templates = templates();
+        let swell = SwellTexture::new();
+        let mut summary = Summary {
+            terrain,
+            origin: Vec2::from_array(self.summary_origin),
+            samples: HashMap::new(),
+        };
+        tiles
+            .iter()
+            .map(|tile| self.mesh(&mut summary, &swell, tile, &templates[self.template]))
+            .collect()
+    }
+
+    fn mesh(
+        &self,
+        summary: &mut Summary,
+        swell: &SwellTexture,
+        tile: &Tile,
+        template: &[[u8; 6]],
+    ) -> Result<Mesh, String> {
+        let count = tile.triangles * 3;
+        let mut positions = Vec::with_capacity(count);
+        let mut normals = Vec::with_capacity(count);
+        let mut colors = Vec::with_capacity(count);
+        let eye = Vec3::from_array(self.eye);
+        let origin = Vec2::from_array(tile.origin);
+        for &[x, z, phase, length, lean_x, lean_z] in &template[..tile.triangles] {
+            let uv = Vec2::new(f32::from(x), f32::from(z)) / 255.0;
+            let xz = origin + (2.0 * uv - 0.5) * super::SIZE;
+            let (height, normal) = summary
+                .surface(xz)
+                .ok_or_else(|| format!("missing DrawTurf terrain near {xz}"))?;
+            let root = Vec3::new(xz.x, height, xz.y);
+            let to_root = root - eye;
+            let fade = (10.0 * normal.y - 6.0).clamp(0.0, 1.0);
+            let side = Vec2::new(-to_root.z, to_root.x).normalize_or_zero() * (0.012 * fade);
+            let relative = uv - Vec2::from_array(self.length_focus_uv);
+            let length =
+                f32::from(length) / 255.0 * 0.1 * (3.0 - 2.5 * relative.length_squared()).max(1.0);
+            let phase = f32::from(phase) / 255.0;
+            let scroll = phase * 0.224_265_53 + self.wind_phase * 403.677_95;
+            let pulse = (phase + self.wind_phase) * 314.159_27;
+            let strength = self.wind_strength;
+            let oscillation = 0.01 * (2.0 * strength.min(1.0 - strength)) * pulse.sin()
+                + 0.028_572 * (strength - 0.3).max(0.0) * (4.0 * pulse).sin();
+            let mut bend = Vec2::ZERO;
+            for (direction, basis) in self.sample_directions_xz.iter().zip(self.wind_basis) {
+                let u = (scroll - xz.dot(Vec2::from_array(*direction))) * 0.022_295;
+                let wave = swell.sample_mirrored(Vec2::new(u, strength));
+                bend += (oscillation + length * 5.0 * wave) * Vec2::from_array(basis);
+            }
+
+            // SI-GRS-12 control uses the undisturbed small mow texel 127/127
+            // and white wide mow. Terrain comes from the viewer's baked tiles.
+            let mow = Vec2::new(-1.0, 1.0) / 255.0;
+            let lean = Vec2::new(f32::from(lean_x as i8), f32::from(lean_z as i8)) / 127.0;
+            let tip_xz = bend + 0.5 * length * (mow + 2.0 * lean);
+            let tip = Vec3::new(tip_xz.x, length * (1.0 - mow.length_squared()), tip_xz.y)
+                .normalize_or_zero()
+                * (length * fade * (to_root.length_squared() + 0.1).clamp(0.0, 1.1));
+            let side = Vec3::new(side.x, 0.0, side.y);
+            for (position, rgb) in [
+                (root - side, self.base_color),
+                (root + side, self.base_color),
+                (root + tip, self.tip_color),
+            ] {
+                positions.push(position.to_array());
+                normals.push(normal.to_array());
+                colors.push([rgb[0], rgb[1], rgb[2], 1.0]);
+            }
+        }
+        Ok(Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        // World-space deformation has already been applied to these vertices.
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0; 2]; count]))
+    }
+}
+
+struct Summary<'a> {
+    terrain: &'a HeightSampler,
+    origin: Vec2,
+    samples: HashMap<IVec2, Vec3>,
+}
+
+impl Summary<'_> {
+    fn surface(&mut self, world: Vec2) -> Option<(f32, Vec3)> {
+        let point = (world - self.origin) / SUMMARY_PITCH - 0.5;
+        let cell = point.floor().as_ivec2();
+        let f = point - cell.as_vec2();
+        let samples = [
+            self.texel(cell)?,
+            self.texel(cell + IVec2::X)?,
+            self.texel(cell + IVec2::Y)?,
+            self.texel(cell + IVec2::ONE)?,
+        ];
+        let s = samples[0]
+            .lerp(samples[1], f.x)
+            .lerp(samples[2].lerp(samples[3], f.x), f.y);
+        let n = s.xy() * 2.0 - 1.0;
+        let normal = Vec3::new(n.x, (1.0 - n.length_squared()).max(0.0).sqrt(), n.y);
+        let height = terrain::hght::raw_to_world(terrain::hght::world_to_raw(s.z));
+        Some((height, normal))
+    }
+
+    fn texel(&mut self, cell: IVec2) -> Option<Vec3> {
+        if let Some(value) = self.samples.get(&cell) {
+            return Some(*value);
+        }
+        let world = self.origin + (cell.as_vec2() + 0.5) * SUMMARY_PITCH;
+        let height = |offset: Vec2| {
+            let p = world + offset * SUMMARY_PITCH;
+            self.terrain.height_at_with_phase(p.x, p.y, true)
+        };
+        let slope_x = height(-Vec2::X)? - height(Vec2::X)?;
+        let slope_z = height(-Vec2::Y)? - height(Vec2::Y)?;
+        let n = Vec3::new(slope_x, 2.0 * SUMMARY_PITCH, slope_z).normalize();
+        let unorm = |x: f32| ((x * 0.5 + 0.5) * 65535.0).round() / 65535.0;
+        let h = terrain::hght::raw_to_world(terrain::hght::world_to_raw(height(Vec2::ZERO)?));
+        let result = Vec3::new(unorm(n.x), unorm(n.z), h);
+        self.samples.insert(cell, result);
+        Some(result)
+    }
+}
+
+fn gaussian_pair(rng: &mut SeadRandom) -> Vec2 {
+    let mut sample = || {
+        let u = rng.unit();
+        let u = if u == 0.0 { 0.5 } else { u };
+        let v = rng.unit();
+        (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * v).sin()
+    };
+    Vec2::new(sample(), sample())
+}
+
+fn templates() -> [Vec<[u8; 6]>; 2] {
+    let mut rng = SeadRandom::new(0x0123_4567);
+    let mut cluster_rng = SeadRandom::new(0x9876_5432);
+    let centers: [Vec2; 5] = std::array::from_fn(|_| 0.8 * gaussian_pair(&mut cluster_rng));
+    [false, true].map(|clustered| {
+        let mut accepted = Vec::with_capacity(TEMPLATE_SIZE);
+        let mut occupied = [false; 128 * 128];
+        while accepted.len() < TEMPLATE_SIZE {
+            let index = rng.below(if clustered { 5 } else { 1 }) as usize;
+            let spread = gaussian_pair(&mut rng);
+            let local = if clustered {
+                0.5 * spread + centers[index]
+            } else {
+                spread
+            };
+            let root =
+                ((local * (1.0 / 6.0) + 0.5).clamp(Vec2::ZERO, Vec2::ONE) * 255.0).as_uvec2();
+            let lean = Vec2::new(rng.unit(), rng.unit()) - 0.5;
+            let lean = lean * (127.0 / (1.0 + lean.length_squared()).sqrt());
+            let phase = rng.below(256) as u8;
+            let attenuation = if clustered {
+                (1.0 - 0.5 * spread.length()).clamp(0.2, 1.0)
+            } else {
+                1.0
+            };
+            let length = ((0.8 * attenuation + 0.2 * rng.unit()) * 255.0) as u8;
+            let key = ((root.y & 127) * 128 + (root.x & 127)) as usize;
+            if !occupied[key] {
+                occupied[key] = true;
+                accepted.push([
+                    root.x as u8,
+                    root.y as u8,
+                    phase,
+                    length,
+                    lean.x as i8 as u8,
+                    lean.y as i8 as u8,
+                ]);
+            }
+        }
+        accepted
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn both_drawturf_templates_match_the_verified_payloads() {
+        let digests = super::templates().map(|records| {
+            records
+                .iter()
+                .flatten()
+                .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+                    (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+                })
+        });
+        assert_eq!(digests, [0xe849_434d_0db3_15ee, 0x3e77_e529_d875_65bb]);
+    }
+}
