@@ -189,9 +189,11 @@ counts suggested. E13504 submits 102 instances, each with lifetime 200.
 Its original vertex shader rejects ages outside `[0, life)`. The
 uploaded tick is 1835 and the birth clocks are spaced by five ticks.
 Only 40 of the 102 submitted instances are alive. The viewer probe
-reports 100 live particles after 200 unit steps. The independent
-`--field-haze-warm-step 5` control gives 40 active particles, while
-camera-attached rain remains at 460 in both runs. The bright streak
+reports 100 uploaded particles after 200 unit steps. The independent
+`--field-haze-warm-step 5` control uploads 40 particles, while
+camera-attached rain remains at 460 in both runs. Direct buffer
+inspection shows viewer ages 5–200, with age 200 rejected by the VS.
+Native ages are 2–197 and all 40 pass the lifetime gate. The bright streak
 in the native foreground still does not appear in the same crop.
 Use the five-tick control to trace placement and contribution on
 matched screen locations before adjusting the material.
@@ -217,9 +219,42 @@ fragment with alpha 0.000269. At (276,234) in the native half viewport,
 two overlapping fragments have alpha 0.08247 and 0.10716. The lighting
 correction and the alpha/placement residual can be tested independently.
 
+The viewer fragment at (552,468) has `color0.a = 0.007353`,
+`color1.a = 2.10`, the two texture alphas 0.52753 and 0.03308,
+and saturated soft depth. Its color0 alpha matches the last
+interval of the authored track at age 195. The native high-alpha
+fragments at the corresponding location match ages 62 and 72.
+The independent renderer is therefore showing a different particle
+population at the same location even under comparable lighting.
+
+To test the cause, transform the native Sem6 birth position using the
+three recorded emitter matrix rows and compare its world Y with the
+independent baked terrain height at world XZ. All 40 alive records
+give 0.0531 m MAE and +0.0326 m mean bias against the baked height.
+The authored emission type is a filled XZ circle with zero position
+randomness. The independent emitter's 40 uploaded particles have
+post-simulation local Y in [−3.50, 0.00] m, while the native birth
+positions already span [−7.58, +2.08] m. The viewer probe now offers
+`--field-haze-ground-projection` to project each birth onto the
+baked terrain before simulation. The same-camera rain crop shows a
+localized change along the slope. It still lacks the native bright
+streak at the same screen location.
+
+The Wii U shader-3 callback at `0x0387225c` confirms the behavior.
+The emission routine calls its `+0x1c` table entry at `0x03b6f23c`.
+The `0x40000` flag checks whether the birth position is rejected.
+The `0x8000` branch uses a world-space RayCheck at `0x03872d60`
+or `0x038730c0`. Its selected height replaces world Y before the
+inverse emitter transform and a write back to the per-particle
+buffer. Both arms add CSDP[14] for this shader, and the Haze
+resource records 0.0. The once-per-birth baked terrain projection
+approximates this path. The scene-dependent ray branch and collision
+surfaces other than terrain remain outside that control.
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Rain haze, lifetime and simulation cadence A/B](../../captures/research-figures/hillside-haze-cadence.png) ·
 [Rain haze, LightAnalyzer route A/B](../../captures/research-figures/hillside-haze-light-analyzer.png) ·
+[Rain haze, birth projection A/B](../../captures/research-figures/hillside-haze-ground-projection.png) ·
 [Effect and draw analysis](eft-shaders.md) ·
 [`trace_precipitation_draws.py`](../../tools/research/trace_precipitation_draws.py)

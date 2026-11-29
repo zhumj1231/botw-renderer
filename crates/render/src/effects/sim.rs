@@ -939,6 +939,8 @@ pub struct SetParams {
     pub emission_scale: Vec3,
     /// Emitter volume scale (`set+0xa8`).
     pub volume_scale: Vec3,
+    /// Project the new particle's world-space origin to terrain before simulation.
+    pub project_spawn_to_terrain: bool,
     /// All-direction, directional and random velocity scales
     /// (`set+0x154`, `+0x174`, `+0x158`) and an extra world velocity
     /// (`set+0x15c`).
@@ -970,6 +972,7 @@ impl Default for SetParams {
             particle_scale: Vec3::ONE,
             emission_scale: Vec3::ONE,
             volume_scale: Vec3::ONE,
+            project_spawn_to_terrain: false,
             omni_velocity_scale: 1.0,
             directional_velocity_scale: 1.0,
             velocity_random_scale: 1.0,
@@ -1962,6 +1965,14 @@ impl Emitter {
         vel += set.rt.transposed_vector(set.params.add_velocity);
         if p.calc == 2 {
             pos += vel;
+        }
+        if set.params.project_spawn_to_terrain
+            && let Some(terrain) = &set.env.ground
+        {
+            let world = self.world_srt.point(pos);
+            if let Some(height) = terrain(world.x, world.z) {
+                pos = self.world_srt.inverse().point(Vec3::new(world.x, height, world.z));
+            }
         }
         // Scale.
         let easl = self.anim[EASL];

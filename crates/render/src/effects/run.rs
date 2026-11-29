@@ -118,7 +118,7 @@ pub(crate) enum HazeStage {
 #[derive(Resource, Clone, Default, bevy::render::extract_resource::ExtractResource)]
 pub(crate) struct HazeDraws(pub Vec<(HazeStage, Handle<Mesh>, ParticleMaterial)>);
 
-fn set_params(set: &EffectSet) -> SetParams {
+fn set_params(set: &EffectSet, probe: Option<&super::FieldHazePlusProbe>) -> SetParams {
     SetParams {
         scale: set.scale,
         offset: set.offset,
@@ -131,6 +131,7 @@ fn set_params(set: &EffectSet) -> SetParams {
         emission_ratio: set.emission_rate,
         interval_scale: set.emission_interval,
         life_scale: set.life_scale,
+        project_spawn_to_terrain: probe.is_some_and(|probe| probe.ground_projection),
         emission_scale: Vec3::splat(set.emission_scale),
         ..default()
     }
@@ -216,7 +217,7 @@ pub fn run_sets(
                 file,
                 index,
                 matrix,
-                set_params(set),
+                set_params(set, field_haze_probe),
                 tables.clone(),
                 &mut runtime.random,
                 set_random,
@@ -224,7 +225,7 @@ pub fn run_sets(
             if let Some(warmup) = warmup {
                 // The fixed-camera runner pauses virtual time. Give this diagnostic
                 // one authored lifetime before capturing the steady batch.
-                let step = field_haze_probe.map_or(1, |probe| probe.0);
+                let step = field_haze_probe.map_or(1, |probe| probe.warm_step);
                 let mut remaining = warmup;
                 sim.set_stream_out_env(env.clone());
                 while remaining > 0 {
@@ -244,7 +245,7 @@ pub fn run_sets(
             continue;
         };
         let run = &mut *run;
-        let params = set_params(set);
+        let params = set_params(set, field_haze_probe);
         if run.sim.params() != &params {
             run.sim.update_params(|p| *p = params);
         }
