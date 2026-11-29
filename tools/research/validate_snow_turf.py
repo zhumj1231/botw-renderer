@@ -592,39 +592,42 @@ def compare_viewer(replay, native, expected_triangles, native_cross):
             draws.append(action)
         if len(pixel_resources) == 1 and action.numIndices == 4446 * 6:
             cross = action
-    assert draws, "viewer capture has no procedural turf draws"
-    replay.SetFrameEvent(draws[-1].eventId, True)
+    assert draws or (cross and native_cross), "viewer capture has no comparable ground-cover draws"
+    reference_draw = draws[-1] if draws else cross
+    replay.SetFrameEvent(reference_draw.eventId, True)
     pipe = replay.GetPipelineState()
     albedo = pipe.GetOutputTargets()[1].resource
     depth = pipe.GetDepthTarget().resource
     end = field_tail.eventId
     depth_after = read(replay, end, depth)
     albedo_after = read(replay, end, albedo)
-    if cross:
-        depth_before = depth_without_draw(replay, draws[0].eventId, end, depth)
-    else:
-        depth_before = read(replay, draws[0].eventId - 1, depth)
-    viewer = turf_surface(depth_after, depth_before, albedo_after)
-    assert viewer, "procedural turf did not write visible camera depth"
+    result = {}
+    if draws:
+        if cross:
+            depth_before = depth_without_draw(replay, draws[0].eventId, end, depth)
+        else:
+            depth_before = read(replay, draws[0].eventId - 1, depth)
+        viewer = turf_surface(depth_after, depth_before, albedo_after)
+        assert viewer, "procedural turf did not write visible camera depth"
 
-    scale_y = 1.0 / math.tan(math.radians(25.0))
-    scale_x = scale_y * HEIGHT / WIDTH
-    widths, tips, angles = [], [], []
-    for action in draws:
-        replay.SetFrameEvent(action.eventId, True)
-        width, tip, lean, _ = vertex_distances(replay, scale_x, scale_y)
-        widths.extend(width)
-        tips.extend(tip)
-        angles.extend(lean)
-    if os.environ.get("BOTW_SNOW_TURF_INDEPENDENT") == "1":
-        assert 0 < len(widths) <= 197 * 64, "baked turf exceeds its work budget"
-    else:
-        assert len(widths) == expected_triangles, "unexpected procedural turf triangle count"
+        scale_y = 1.0 / math.tan(math.radians(25.0))
+        scale_x = scale_y * HEIGHT / WIDTH
+        widths, tips, angles = [], [], []
+        for action in draws:
+            replay.SetFrameEvent(action.eventId, True)
+            width, tip, lean, _ = vertex_distances(replay, scale_x, scale_y)
+            widths.extend(width)
+            tips.extend(tip)
+            angles.extend(lean)
+        if os.environ.get("BOTW_SNOW_TURF_INDEPENDENT") == "1":
+            assert 0 < len(widths) <= 197 * 64, "baked turf exceeds its work budget"
+        else:
+            assert len(widths) == expected_triangles, "unexpected procedural turf triangle count"
 
-    result = {
-        "draws": len(draws), "first_event": draws[0].eventId, "last_event": draws[-1].eventId,
-        **vertex_summary(widths, tips, angles), **compare_surfaces(native, viewer),
-    }
+        result = {
+            "draws": len(draws), "first_event": draws[0].eventId, "last_event": draws[-1].eventId,
+            **vertex_summary(widths, tips, angles), **compare_surfaces(native, viewer),
+        }
     if cross and native_cross:
         without_cross = depth_without_draw(replay, cross.eventId, end, depth)
         cross_surface = turf_surface(depth_after, without_cross, albedo_after)
@@ -638,8 +641,10 @@ def compare_viewer(replay, native, expected_triangles, native_cross):
             replay.SetFrameEvent(display_event, True)
             target = replay.GetPipelineState().GetOutputTargets()[0].resource
             display = read(replay, display_event, target)
-            for key, event in (("turf_display_warmth", draws[0].eventId),
-                               ("cross_display_warmth", cross.eventId)):
+            warm_draws = [("cross_display_warmth", cross.eventId)]
+            if draws:
+                warm_draws.append(("turf_display_warmth", draws[0].eventId))
+            for key, event in warm_draws:
                 suppressed = depth_without_draw(replay, event, display_event, target)
                 result[key] = compare_warmth(display, suppressed, formats[target])
             result["glint_inputs"], viewer_hdr = trace_glint_inputs(

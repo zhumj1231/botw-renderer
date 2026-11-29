@@ -1050,6 +1050,39 @@ selecting the camera-nearest wrapped texel also gives the wrong
 world copy for some outer patches. Use atlas layer contents and an
 initialization or recenter frame to trace the inner snow patch.
 
+Reading the atlas at E4467 gives a source candidate for the cached
+region. On a 24×24 training patch, fit the two address offsets
+for each layer, mip and candidate source world span. Hold the
+offsets fixed in the rest of the centered 64×64 m region.
+Array layer 7, mip 1, with a 125 m span gives **0.780 codes
+MAE (0.95 cm)** on the 3,520 holdout texels. Layers 7/mip 2 and
+6/mip 2 give 1.115 and 1.493 codes respectively under the same
+search. The fit identifies the atlas source that best explains
+the available samples. It does not observe the historical
+writer or establish every tile's residency transition.
+
+The bake supplies a 256² height tile in this region. A separate
+fitted bilinear phase gives 3.106 codes MAE on the same holdout,
+compared with 11.309 for the stock 255-interval coordinates.
+This fitted scale and phase are local controls. The terrain
+tile upload and mip generation need a source-based explanation
+before promoting the phase to runtime.
+
+With the recorded normals and measured tile controls held fixed,
+the test builds B from the 256² baked height data and renders
+all 4,446 DrawCross cards without the separate tall turf draw.
+For the same 42 first-tile cards, the root Y MAE is 0.66 cm and
+the screen Y MAE is 0.82 px. The foreground cutout shares
+854 of 1,432 native depth pixels, compared with 107 in the
+archived unshifted baked-B control and 1,103 with recorded B.
+Its per-overlap depth and albedo MAEs are 0.49 cm and 5.58
+sRGB8 codes. The intersection differs across these controls.
+The local phase shows the effect of improving the B channel.
+The bake, recorded normals, and selection controls still need a
+runtime implementation driven by the actual atlas writer.
+
+[Evidence figure and metric caveats](experiment-appendix.md#a2-ao-and-drawcross-depth)
+
 #### Short-grass warmth before display mapping
 
 Run `validate_snow_turf.py` with `BOTW_SNOW_SHORT_SCATTER=1`
