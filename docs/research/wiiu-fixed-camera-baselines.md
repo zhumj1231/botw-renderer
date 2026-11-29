@@ -945,6 +945,45 @@ increases samples more than 5 cm nearer than native from
 before replacing the default grass path. This fixed-camera
 control provides no measurement of ongoing deformation cost.
 
+The added tile changes 60 matched AO receivers. It improves
+18 and worsens 42, including 40 whose native Expand B is 255.
+The sum of absolute errors drops by 2,482 codes on native-active
+receivers and rises by 6,624 codes on native-neutral receivers.
+Use the [local signed-error footprint](../../captures/research-figures/hillside-turf-ao-footprint.png)
+to locate the extra occlusion. Green marks reduced absolute
+error and red marks increased error. The
+[local presented-image comparison](../../captures/research-figures/hillside-native-baked-turf.png)
+shows the tile's contribution at display scale.
+
+#### Rainy hillside air moisture control
+
+Frame 85916's native Pre-Shading E10343 has ad hoc B strength
+0.5063931 and sky attenuation 2.4306872. The latter matches
+the field-palette factor `4.8 * moisture`. Use the fixed-camera
+85916 recipe at 09:00 with warmed precipitation, then repeat
+with `--air-moisture 50.63931`. This supplies an observed
+endpoint for the A/B. It does not determine the precipitation
+history that reached that value.
+
+| Measurement | Default | Fixed moisture |
+| --- | ---: | ---: |
+| Look 16.w, ad hoc B strength | 0.513184 | 0.506348 |
+| Look 18.x, sky attenuation | 2.462891 | 2.431641 |
+| Transmittance MAE beyond 120 m, UNORM8 codes | 1.26945 | 0.63021 |
+| Fog RGB MAE beyond 120 m, linear | (0.001897, 0.002669, 0.001066) | (0.000328, 0.000511, 0.000308) |
+| Full presented RGB MAE, UNORM8 codes | 9.1627 | 9.0141 |
+
+The far cohort contains 887 samples matched in all three
+captures. Between the two independent renders, Class, Depth
+and Expand readbacks match byte for byte. Ad hoc B RGB and
+Look 17's range and ground attenuation stay constant. The
+[local screenshot comparison](../../captures/research-figures/hillside-rain-humidity-ab.png)
+includes HUD and actors in the native image. This setting
+reduces the far fog residual in the rain sample. The pair
+still has visible foreground and atmosphere differences.
+
+#### Snowy daylight ad hoc surface fog
+
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse
 range 0.00333333 m⁻¹. The viewer clear control binds RGB
