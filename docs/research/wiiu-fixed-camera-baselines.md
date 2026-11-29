@@ -367,9 +367,11 @@ counts 250 and 210, capacity 256 each and three EP04 copies each.
 The near/far steps are (2.3, 1, 6) and (18, 15, 23) metres,
 respectively, matching the original per-copy offsets in 85917.
 The original 85916 submits 270 near and 230 far instances per draw.
-Recover native active counts independently before treating the
-20-slot gaps as missing particles. The source lifetimes, per-instance
-positions, alpha and cover gate still need separate comparisons.
+Its post-VS lifetime sentinel rejects slots 118–137 in each of the
+six draws, leaving 250 and 210 live instances, the same as the viewer.
+The screen-space residual therefore cannot be attributed to a
+shortfall of active particles. Per-instance positions and the cover
+gate still need separate comparisons.
 
 | Wii U capture | 2×2 box and 5-tap binomial MAE (R16_UNORM codes) | 2×2 box and 9-tap Gaussian MAE (R16_UNORM codes) |
 | --- | ---: | ---: |
@@ -398,6 +400,42 @@ custom-3 top-down gate; older quarter-only fixtures retain their
 quarter-map gate for comparison. The receiver uses the nine-tap
 approximation above. These changes do not resolve the producer centre
 or terrain LOD residual.
+
+#### Native rain Vertex Shader routes
+
+Read the Cemu SPIR-V cache for native near VS `675d8d29d48f00f0`
+and far VS `a3ae2415764e1942` (VS 57/56 in the native EFT archive).
+Both read `uniformBlockVS7[93].xy`, which contains the near fade pair.
+Neither reads `.zw`, which contains the far fade pair. The actual
+85916 UBO holds (0, 6, 80, 100) for near E13902 and (5, 15, 80, 100)
+for far E13925. The authored 80–100 m values are inert in these two
+shader variants. The far shader also uses the effect LightAnalyzer
+entries, with UV base 8.5 of 12 and the rain param track.
+
+Use [`capture_rain_billboards.py`](../../tools/research/capture_rain_billboards.py)
+with the six original or two viewer draw IDs and a fresh output
+directory for each capture. Then run
+[`summarize_rain_billboards.py`](../../tools/research/summarize_rain_billboards.py)
+with the report and add `--viewer` for the renderer. Counts below
+are quads with nonzero vertex alpha and a projected viewport
+intersection, before scene depth and texture-alpha tests.
+
+| Far rain, 85916 | Quads over three copies | Largest intersecting clip W (m) | HDR pixels at delta ≥ 1/256 |
+| --- | ---: | ---: | ---: |
+| Original | 293 | 185.08 | 2,568 |
+| Previous viewer | 61 | 100.85 | 1,121 |
+| Viewer with effect LightAnalyzer route | Same geometry | Same geometry | 1,365 |
+| Viewer with both changes | 286 | 187.41 | 2,517 |
+
+The near draw is unchanged at the measured HDR threshold. Far coverage
+is still distributed differently. Rows 0–119 gain 1,290 changed
+viewer pixels against 979 native, while rows 120–239 have 706
+against 1,188. Near rain remains sparse in the bottom 240 rows. These
+are screen-space residuals, separate from ground wetness and low haze.
+The stationary 85917 original EP04 box and the corrected 85916 viewer
+box have centres agreeing within 0.26 mm and exactly equal half-extents.
+Varying the copy offset or emission count without a shader or input
+discrepancy would overfit this frame's placement.
 
 ### Camera precipitation in fixed screenshots
 

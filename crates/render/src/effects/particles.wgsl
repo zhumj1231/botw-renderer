@@ -593,7 +593,9 @@ fn vertex(in: Vertex) -> Varyings {
             factor *= saturate((z - na.x) / (na.y - na.x));
         }
         let fa = sv2(0x5d8u);
-        if fa.y > fa.x {
+        // Both rain vertex programs read only the near pair at 0x5d0.
+        // The authored 80–100 m far pair is unused by those programs.
+        if draw.swizzles.w != 1u && fa.y > fa.x {
             factor *= 1.0 - saturate((z - fa.x) / (fa.y - fa.x));
         }
         factor *= area_fade;

@@ -201,7 +201,7 @@ passes. A close controlled pass is evidence for that pass and setup.
 | Pair | Closest verified result | Visible differences in the available viewer images |
 | --- | --- | --- |
 | Village clear day / clear night (4188 / 12902) | The AO kernel agrees within one 8-bit code when replayed with each frame's depth. The native-projection night shadow control reaches 1.21 codes MAE on its audited subset after excluding player-shadow candidates. | Grass and ground contact differ in daylight. Night windows, nearby lighting and ground coverage still differ. |
-| Hillside clear / rain (78333 / 85916) | Both conditions reproduce the same RGB on repeated frozen shots. Precipitation and wetness use separate 192² and 96² sky-cover inputs. Rain Expand R MAE is 1.93 codes. | Rain streak coverage, low haze, vegetation and cloud pattern still differ. Validate the sky-cover source and centre. |
+| Hillside clear / rain (78333 / 85916) | Both conditions reproduce the same RGB on repeated frozen shots. Precipitation and wetness use separate 192² and 96² sky-cover inputs. The corrected far-rain draw reaches 2,517 vs 2,568 native HDR pixels at the shared delta threshold. | Rain streak coverage, low haze, vegetation and cloud pattern still differ. Validate the sky-cover source and centre. |
 | Snowy slope night / day (133790 / 142924) | The YFog candidate gives 0.000841 night Fog RGB MAE on matched terrain. Registered daytime pre-shading shadow reaches 2.06 UNORM8 codes MAE. | Low night haze and particles remain distinct. The daytime cloud phase still needs a live producer, and ground-cover density and color differ. |
 
 The [paired readbacks](wiiu-fixed-camera-baselines.md) and

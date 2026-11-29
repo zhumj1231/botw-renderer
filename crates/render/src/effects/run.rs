@@ -562,7 +562,7 @@ fn program_family(pixel: &str) -> u32 {
 /// and 9.
 fn light_family(vertex: &str) -> u32 {
     match vertex.get(..12) {
-        Some("e0a9f75d496f") => 1,
+        Some("e0a9f75d496f" | "6a878ec00ca3") => 1,
         Some("ef1612941174") => 2,
         _ => 0,
     }
