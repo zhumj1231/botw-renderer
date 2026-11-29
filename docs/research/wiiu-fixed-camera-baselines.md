@@ -870,6 +870,18 @@ The fixed draw establishes the vertex algorithm. For the live
 viewer, next generate the 128² summary, share the mow and wind
 inputs, and compare full G-buffer depth, albedo and AO.
 
+The 128² summary in this draw is written earlier in frame 78333
+by E117, E126, E129 and E138. These indexed draws use VS
+`8f5670e2d6c21968` and PS `74316e470307edba_000000000001ff6d`.
+The producer binds terrain arrays at PS0–2 with observed
+dimensions and formats 64² RGBA8_UNORM, 1024² R16_UNORM,
+and 512² RGBA8_UNORM. The captured fragment variant samples
+height through PS1 and horizontal normal through PS2, and
+interpolates two PS0 samples into its separate color output.
+The consumer inputs are now traceable to a real terrain-summary
+render pass. Next reproduce the producer sampling coordinates
+and tile/layer selection using the independent terrain bake.
+
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse
 range 0.00333333 m⁻¹. The viewer clear control binds RGB
