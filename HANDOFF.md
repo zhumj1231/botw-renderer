@@ -55,7 +55,11 @@ haze uses the depth-aware ReducedBuffer composite at E13578. The
 viewer reproduces the reduced route for the controlled probe with
 `BOTW_FIELD_HAZE_REDUCED=1`. The matched A/B shows that its missing
 near-camera coverage persists through that composite. Trace the
-particle birth positions and the effect manager's trigger next.
+particle birth positions next. The authored trigger is now identified
+as `Player_GameRom::FieldEnvEffect_Plus` on Open World scene type,
+with a player Root and speed-driven placement. The ELink bake includes
+the user. Runtime playback still needs the player's transform and
+horizontal speed.
 
 The hillside [clear/rain checkpoint](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
 isolates ad hoc fog B as the clear far-distance transmission

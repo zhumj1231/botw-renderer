@@ -326,6 +326,24 @@ and 6,105 pixels changing by at least two codes in the crop, versus
 code in both, while the original reaches 56. The half-resolution
 route is verified as a structural match and does not account for
 the missing dense haze in this crop.
+[Forward and reduced display contribution](../../captures/research-figures/hillside-haze-reduced-display.png)
+
+The authored owner is `Player_GameRom` (CRC32 `0xa0fceb75`). The raw Wii U
+v208 ELink property trigger selects root call 27, `FieldEnvEffect_Plus`,
+when global `シーンタイプ` equals `オープンワールド`. This is separate
+from the camera's `FieldEnvEffect`. The root checks ecosystem area,
+Blood Moon, spores and indoor state before selecting climate and weather
+leaves. Eleven leaves resolve to `GameResident/FieldHaze_Plus`
+(the resident set at zero-based index 270).
+
+All eleven use `Matrix=1`, `Root`, `RotateSource=0` and local
+`(0, +5 m, z)`. The local horizontal-speed property `水平速度`
+drives the linear curves. The `z` endpoints are `(-0.01, -1)` and
+`(0.27, 15)`, emission rate is `(0.05, 0.5)` to `(0.27, 1)`, and
+life scale is `(0.05, 1)` to `(0.27, 0.4)`. A fresh local ELink
+bake verifies the root, trigger and eleven resolved resident leaves.
+The viewer next needs the player's Root transform and speed. The
+free-camera weather selector does not provide either input.
 
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·

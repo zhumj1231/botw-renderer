@@ -1,7 +1,8 @@
 //! `effects/elink.ron`: the effect links (ELink, xlink2) the renderer
 //! evaluates — the camera's (`Camera`: rain, snow, thunder, wind,
 //! sandstorm, haze, volume masks), the chemical one's (`Chemical`:
-//! lightning) and those of the map's actors that play a container by their
+//! lightning), the player controller's (`Player_GameRom`, localized
+//! field haze), and those of the map's actors that play a container by their
 //! key `Always` (the distant weather: `Rain_Distance` …), with where those
 //! actors stand. Reads what the `effects` step wrote (which effect files
 //! are baked) and the ELink database itself.
@@ -66,8 +67,8 @@ pub const EFFECT_FILES: &[&str] = &[
     "ValleyEffectLocater",
 ];
 
-/// Users played without an actor: the camera's and the chemical one's.
-const SYSTEM_USERS: [&str; 2] = ["Camera", "Chemical"];
+/// System-level ELink users, including the player controller.
+const SYSTEM_USERS: [&str; 3] = ["Camera", "Chemical", "Player_GameRom"];
 
 pub fn bake(roots: &ContentRoots, out: &Path) -> Result<(), String> {
     let started = std::time::Instant::now();
