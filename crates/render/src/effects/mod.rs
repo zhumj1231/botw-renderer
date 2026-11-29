@@ -177,6 +177,7 @@ pub(crate) struct FieldHazePlusProbe {
     reduced: bool,
     lcg_seed: Option<u32>,
     warm_wind: Option<[f32; 4]>,
+    warm_uv_wind: Option<Vec2>,
 }
 
 impl FieldHazePlusProbe {
@@ -196,6 +197,7 @@ impl FieldHazePlusProbe {
                         .ok()
                 }),
             warm_wind: if warm { Self::warm_wind_override() } else { None },
+            warm_uv_wind: if warm { Self::warm_uv_wind_override() } else { None },
         }
     }
 
@@ -213,6 +215,18 @@ impl FieldHazePlusProbe {
             return Some([*open, *sheltered, *x, *z]);
         }
         warn!("BOTW_FIELD_HAZE_WARM_WIND needs open,sheltered,x,z");
+        None
+    }
+
+    fn warm_uv_wind_override() -> Option<Vec2> {
+        let value = std::env::var("BOTW_FIELD_HAZE_UV_WIND").ok()?;
+        if let Some((u, v)) = value.split_once(',')
+            && let (Ok(u), Ok(v)) = (u.parse::<f32>(), v.parse::<f32>())
+            && u.is_finite() && v.is_finite()
+        {
+            return Some(Vec2::new(u, v));
+        }
+        warn!("BOTW_FIELD_HAZE_UV_WIND needs the two finite cus2 accumulators");
         None
     }
 }

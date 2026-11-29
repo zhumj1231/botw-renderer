@@ -54,6 +54,7 @@ struct Dynamic {
     step: vec4<f32>,
     fade: vec4<f32>,
     half_size: vec4<f32>,
+    // Area-loop cut height (x) and cus2 wind UV accumulators (yz).
     cut: vec4<f32>,
     // `sysCustomShaderReservedUniformBlockParam` (the `CSDP` node).
     reserved: array<vec4<f32>, 8>,
@@ -294,12 +295,20 @@ fn slot_uv(s: u32, corner: vec2<f32>, age: f32, life: f32, r: vec4<f32>) -> vec2
     let rep = sv2(base + 0x40u) / div;
     // SI-EFX-20: which random component each slot's animation takes (the
     // game switches it by `0x54 & 1`) is taken as x.
-    let rnd = r.x;
+    let rnd = select(vec2<f32>(r.x), r.xy, draw.swizzles.w == 2u && s == 0u);
     let scale = age * sv2(base + 0x18u) + rnd * sv2(base + 0x28u) + sv2(base + 0x20u) + sv2(base + 0x28u);
     let scroll = age * sv2(base + 0x00u) + sv2(base + 0x08u) + sv2(base + 0x10u) * (1.0 - 2.0 * rnd);
     let u = x * (scale.x - 1.0) + rep.x * (x + 0.5 + col) - scroll.x;
     let v = y * (1.0 - scale.y) - rep.y * (y - 0.5 - row) - scroll.y;
     return vec2<f32>(u, v);
+}
+
+fn field_haze_uv1(uv: vec2<f32>, random: f32) -> vec2<f32> {
+    let angle = -sf(0x348u) * random;
+    let c = cos(angle);
+    let s = sin(angle);
+    let q = uv - 0.5;
+    return vec2<f32>(c * q.x - s * q.y, s * q.x + c * q.y) * sv2(0x330u) + 0.5;
 }
 
 // `vs_6681f1af414d` emits the primitive's texture coordinates in Sem8.
@@ -615,7 +624,13 @@ fn vertex(in: Vertex) -> Varyings {
     if draw.shape.w == 2u {
         uv0 = volume_mask_uv(in.uv, age, r.xy);
     }
-    out.uv01 = vec4<f32>(uv0, slot_uv(1u, texture_corner, age, life, r));
+    var uv1 = slot_uv(1u, texture_corner, age, life, r);
+    if draw.swizzles.w == 2u {
+        let uv_wind = sf(0x2c4u) * dyn.reserved[2].w * dyn.cut.yz;
+        uv0 += uv_wind * vec2<f32>(1.0, dyn.reserved[3].w);
+        uv1 = field_haze_uv1(in.uv, r.x);
+    }
+    out.uv01 = vec4<f32>(uv0, uv1);
     out.uv2 = slot_uv(2u, texture_corner, age, life, r);
     out.vertex_color = in.color;
     out.normal = n;

@@ -3,6 +3,7 @@
 Set BOTW_NATIVE_FX_CAPTURE and BOTW_NATIVE_FX_REPORT. By default this uses
 the 85916 original Wii U capture. For the frozen viewer probe set
 BOTW_FIELD_HAZE_VIEWER=1 and provide BOTW_SPIRV_CROSS. All output stays local.
+For another native capture set BOTW_FIELD_HAZE_NATIVE_EVENT to its haze draw.
 Set BOTW_FIELD_HAZE_PARTICLES=1 to include the live per-particle inputs.
 Set BOTW_FIELD_HAZE_HDR=1 to save the draw's RGBA16F attachment for the A/B.
 Set BOTW_FIELD_HAZE_ALPHA=1 with BOTW_FIELD_HAZE_HDR=1 to export summed alpha.
@@ -39,10 +40,12 @@ def select_targets(replay, is_viewer):
     textures = {r.resourceId: r for r in replay.GetTextures()}
     actions = list(flatten(replay.GetRootActions()))
     if not is_viewer:
+        event = int(os.environ.get("BOTW_FIELD_HAZE_NATIVE_EVENT", "13504"))
         present, = [a for a in actions if a.flags & rd.ActionFlags.Present]
-        return next(a for a in actions if a.eventId == 13504), present.eventId, present.copyDestination
+        haze, = [a for a in actions if a.eventId == event and a.numIndices == MESH_INDICES]
+        return haze, present.eventId, present.copyDestination
 
-    haze = []
+    candidates = []
     display = []
     for action in actions:
         if not (action.flags & rd.ActionFlags.Drawcall):
@@ -55,12 +58,25 @@ def select_targets(replay, is_viewer):
         capacity, remainder = divmod(action.numIndices, MESH_INDICES)
         if remainder or capacity < 16 or capacity & (capacity - 1):
             continue
-        replay.SetFrameEvent(action.eventId, True)
-        pipe = replay.GetPipelineState()
-        bound = [textures.get(b.descriptor.resource) for b in pipe.GetReadOnlyResources(PIXEL)]
-        if any(t and (t.width, t.height) == (200, 200) for t in bound):
-            haze.append(action)
-    assert len(haze) == 1, haze
+        candidates.append(action)
+    # Check the reduced target first. Live weather can share mesh counts
+    # and textures, and replaying every candidate is expensive.
+    reduced = [
+        action for action in candidates
+        if any((target := textures.get(resource)) and (target.width, target.height) == (640, 360)
+               and target.format.Name() == "R16G16B16A16_FLOAT" for resource in action.outputs)
+    ]
+    haze = []
+    for group in (reduced, candidates):
+        for action in group:
+            replay.SetFrameEvent(action.eventId, True)
+            pipe = replay.GetPipelineState()
+            bound = [textures.get(b.descriptor.resource) for b in pipe.GetReadOnlyResources(PIXEL)]
+            if any(t and (t.width, t.height) == (200, 200) for t in bound):
+                haze.append(action)
+        if haze:
+            break
+    assert len(haze) == 1, [action.eventId for action in haze]
     assert display, "did not find the screenshot target"
     last, resource = display[-1]
     return haze[0], last, resource
@@ -86,6 +102,8 @@ def live_ages(replay, pipe, include_particles=False):
     result = {"frame": frame, "uploaded_count": count, "capacity": capacity,
               "ages": list(map(age, records)), "accepted_by_age": len(live)}
     if include_particles:
+        # DrawDynamic.cut.yz follow the area-loop cut height.
+        result["wind_uv"] = struct.unpack_from("<2f", dynamic, 388)
         result["live_particles"] = [
             {"age": age(row), "position": row[:3], "velocity": row[4:7],
              "scale": row[12:16], "random": row[16:20], "birth_matrix": row[32:44]}

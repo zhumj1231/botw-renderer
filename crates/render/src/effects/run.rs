@@ -95,6 +95,8 @@ pub struct SetRun {
     draws: Vec<Entity>,
     faded: bool,
     mask_frame_remainder: f32,
+    tracks_wind_uv: bool,
+    wind_uv: Vec2,
 }
 
 /// One emitter's draw entity.
@@ -214,6 +216,10 @@ pub fn run_sets(
                     .unwrap_or(0)
                     .min(480)
             });
+            let tracks_wind_uv = file.file.sets[index]
+                .emitters
+                .iter()
+                .any(|emitter| emitter.params.custom_switches[1] & 0x40 != 0);
             let set_random = runtime.random.next();
             let mut sim = EmitterSetSim::new(
                 file,
@@ -253,6 +259,8 @@ pub fn run_sets(
                 draws: Vec::new(),
                 faded: false,
                 mask_frame_remainder: 0.0,
+                tracks_wind_uv,
+                wind_uv: field_haze_probe.and_then(|probe| probe.warm_uv_wind).unwrap_or_default(),
             });
             continue;
         };
@@ -263,6 +271,12 @@ pub fn run_sets(
         }
         run.sim.set_matrix(matrix);
         run.sim.set_stream_out_env(env.clone());
+        if run.tracks_wind_uv && frames > 0.0 {
+            let right = camera_rotation * Vec3::X;
+            let right = Vec2::new(right.x, right.z).normalize_or_zero();
+            let cross = right.dot(Vec2::new(env.wind_direction.x, env.wind_direction.z));
+            run.wind_uv += Vec2::new(cross, -(1.0 - cross.abs())) * runtime.wind[0] * (0.05 * frames);
+        }
         if set.fading && !run.faded {
             run.sim.fade();
             run.faded = true;
@@ -400,7 +414,9 @@ pub fn run_sets(
             uploads
                 .0
                 .push((particles, particle_bytes(view.particles).into()));
-            let extra = extra_for(p, &view.dynamic, eye, camera_rotation);
+            let mut extra = extra_for(p, &view.dynamic, eye, camera_rotation);
+            extra.cut.y = run.wind_uv.x;
+            extra.cut.z = run.wind_uv.y;
             let counts = [
                 count as u32,
                 capacity as u32,

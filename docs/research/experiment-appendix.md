@@ -526,7 +526,7 @@ the dropout attachment gives the accumulated fragment alpha. The
 compiled GLSL round trip is pixel-identical in both replays. Mean
 sum alpha in the crop is 0.01538 (native) versus 0.03936 (viewer).
 For the 12,169 pixels where both summed alphas exceed 0.01, the
-viewer-to-native ratio of the alpha-weighted luminance inputs is
+viewer-to-native ratio of effective RGB per unit alpha is
 (0.918, 0.932, 0.802) by RGB. The haze is too extensive and opaque
 even though its RGB per unit alpha is lower.
 
@@ -566,6 +566,56 @@ deviate by more than 0.15 m, versus 26 in the viewer. This suggests
 the viewer's height-field approximation is activating its per-step
 collision more often. Birth projection and the stream-out collision
 test should be controlled independently.
+
+### Particle UV and the clear-weather holdout
+
+The byte-verified E13504 vertex program exports UV0 with
+per-axis `Random.xy`, and exports UV1 as a centered rotation of
+primitive UV. On the 640 live native vertices, the decoded UV0
+centers agree within 2.03e−7. The UV1 rotation agrees within
+8.67e−7 across 1,280 scalar components. The reserved and custom
+banks map the UV0 wind increment to
+`static[0x2c4] · CSDP[0x02c] · cus2[0x008/0x00c]`, with the
+additional V multiplier `CSDP[0x03c]`. The renderer integrates the
+raw smoothed WindMgr speed projected onto camera-right XZ while
+the set runs. The frozen baseline can supply the measured final
+cus2 state using
+`BOTW_FIELD_HAZE_UV_WIND=-207.39111328125,-399.78192138671875`.
+Without that override, frozen warmup starts from zero UV phase.
+
+The 85916 Vulkan A/B uses identical particle states and the
+equivalent historical wind from the prior positional test.
+
+| Shader control | Mean accumulated alpha | Alpha MAE vs native | Alpha MAE on depth-matched pixels |
+|---|---:|---:|---:|
+| Native | 0.01538 | — | — |
+| Localized RGB, generic UV | 0.03936 | 0.02858 | 0.01927 |
+| Native UV math, zero wind phase | 0.04449 | 0.03252 | 0.02466 |
+| Native UV math, measured wind phase | 0.04931 | 0.03664 | 0.02719 |
+
+The common depth cohort contains 5,832 pixels where the two bound
+R32 NLD inputs differ by less than 5 cm. At half-pixel (296,236)
+the receiver depth is approximately 9.54 m nearer in the original.
+That mismatch can strongly affect local visibility, but the
+residual grows even on the common depth cohort. The modeled UV
+operations improve some points, including (357,229), and do not
+resolve the aggregate excess. Use the already-matched particle
+cohort to isolate the vertical collision gate and test alpha on
+common fragments before considering any opacity adjustment.
+[Display and accumulated alpha A/B](../../captures/research-figures/hillside-haze-alpha-controls.png)
+
+The 78333 clear frame contains an independent native holdout.
+E15763 submits 102 instances of the same 66-index mesh to
+ReducedBuffer. The VS bytes and the 19,224-byte PS SHA-256 match
+rain E13504. It has 40 live ages
+3–198 in five-tick steps and the same newest emitter anchor.
+The oldest live LCG state is `0x34cb9f02` and all 39 adjacent
+births are separated by 14 LCG advances. This predicts a viewer
+seed of `0x8c8e4823` at a 199-tick unit-step warmup. That clear
+viewer seed has not yet been rendered. The isolated mean crop
+alpha is 0.00375. The original
+clear-vs-rain haze difference can now be validated with the same
+tool by setting `BOTW_FIELD_HAZE_NATIVE_EVENT=15763` for 78333.
 
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
 [Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·

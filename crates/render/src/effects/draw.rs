@@ -39,7 +39,7 @@ pub struct Extra {
     pub fade: Vec4,
     /// Half-size (xyz), cut mode (w).
     pub half_size: Vec4,
-    /// Cut height (x).
+    /// Area-loop cut height (x) and cus2 wind UV accumulators (y, z).
     pub cut: Vec4,
     /// `sysCustomShaderReservedUniformBlockParam` (32 floats).
     pub reserved: [Vec4; 8],
