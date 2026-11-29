@@ -137,6 +137,17 @@ draws reuse particle records with distinct wrap offsets. These tests
 explain visibility at screenshot time. Ground impacts, low-haze
 coverage and the outdoor trigger still need independent matches.
 
+A second comparison addresses the rain low-haze layer. The viewer drew
+100 live particles at the measured anchor, versus 102 native instances.
+Whole-frame screenshots also differ elsewhere because each launches a
+separate simulation. Reading the attachment immediately before and
+after each draw isolated the effect. Native frame 85916 E13504 changed
+66,144 pixels in a 640×368 HDR allocation. The viewer draw E22732
+changed zero pixels in its 1280×720 HDR attachment. These are different
+target grids. The comparison establishes a missing contribution, and the
+counts are not an equal-area error metric.
+
 [Cold and warmed fixed-camera comparison](../../captures/research-figures/precipitation-warmup.png) ·
+[Rain haze, three-view contact sheet](../../captures/research-figures/hillside-haze-comparison.png) ·
 [Effect and draw analysis](eft-shaders.md) ·
 [`trace_precipitation_draws.py`](../../tools/research/trace_precipitation_draws.py)
