@@ -18,6 +18,9 @@ Use the [experiment appendix](docs/research/experiment-appendix.md) for
 comparison figures, failed hypotheses and the tests that resolved them.
 Its figure links point to the ignored local `captures/research-figures/`
 folder, which travels separately from the Git checkout.
+For shader-only questions, start with the
+[verified offline SPIR-V cache lookup](docs/research/wiiu-cemu-sessions.md#windows-vulkan-cache-cross-check).
+Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
 night/day. End-to-end acceptance remains 0/3. The latest snow-night viewer
 readback confirms the wind-based ad hoc fog fix and validates the baked

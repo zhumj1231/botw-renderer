@@ -112,6 +112,10 @@ The vertex peer `shader_977a84e084888dda_0000000000000000` also
 matches byte-for-byte. Its second cache key is `000000000a16374c`,
 size is 216,372 bytes and digest is
 `527c9c0747e4a3f5213c79be3f030535a5806938b5287f7ab93bf6ee7585915c`.
+The vertex module passes universal SPIR-V 1.3 validation. The Vulkan 1.1
+validator flags a `DescriptorSet` decoration on a vertex input.
+Treat the byte-identical modules as Cemu translation evidence and
+inspect environment-specific validation separately.
 See the [Vulkan module cache implementation](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/HW/Latte/Renderer/Vulkan/RendererShaderVk.cpp#L268)
 and [FileCache payload reader](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cemu/FileCache/FileCache.cpp#L491).
 

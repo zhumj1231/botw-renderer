@@ -10,10 +10,23 @@ platform, revision and scene it applies to. Keep developer statements,
 original-game capture and static evidence, independent renderer results,
 inferences and open questions distinct.
 
+For Wii U Vulkan shader investigation, check the local title's Cemu
+`shaderCache/precompiled/*_spirv.bin` first. Use the
+[offline cache inspector](tools/research/inspect_cemu_spirv_cache.py)
+and verify a known variant against the captured module's SHA-256.
+Use the transferable cache or game resource bytecode for the original
+Latte program. Use RenderDoc to establish draw resources, constants,
+render state and pass order or to identify a cache miss.
+
 At each milestone, update the relevant module note and capture checklist
 with reproducible evidence and the next unresolved check. Record algorithm
 and pass behavior before fitting parameters or measuring savings. Follow
 the repository's rules for keeping game assets and raw captures local.
+
+Track the PID of each automated RenderDoc replay. After its report is
+written and verified, check whether the launched GUI exited and close
+that process and its own crash handler if they linger. Keep interactive
+windows and other sessions' replays available.
 
 ## Parallel work and model budget
 
