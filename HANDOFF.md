@@ -34,6 +34,16 @@ The native PS0 mip chain comes from the Tex2 image pointer. Re-run
 control. Use separate native and viewer replay processes for large
 captures and compare their stage snapshots offline.
 
+The hillside [clear/rain checkpoint](docs/research/wiiu-fixed-camera-baselines.md#hillside-clear-far-fog-control)
+isolates ad hoc fog B as the clear far-distance transmission
+error. The measured B inputs reduce far-cohort MAE from 20.09
+to 1.56 UNORM8 codes. Match native humidity history before
+making this a runtime change. `--field-grass-gbuffer` writes live
+vegetation and its depth to the class-4 field passes. Its first
+common-cohort test improved wet coverage counts and increased
+pixelwise wetness and AO errors. Keep it opt-in while matching
+placement. Add `--warm-precipitation` to frozen weather shots.
+
 Item 6 has a two-attachment Vulkan viewer test and a guarded
 [reconstruction of both RGB lobes](docs/research/wiiu-fixed-camera-baselines.md#reconstructed-primary-and-secondary-local-light-outputs)
 in native E12706. The independent Vulkan fixture writes both lobes

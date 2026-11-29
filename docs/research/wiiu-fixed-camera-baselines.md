@@ -276,6 +276,16 @@ reached the deferred lighting and HDR composition passes.
 Leave the separate `BOTW_GRASS_PREPASS` and GPU occlusion
 culling off for this control.
 
+Use a common depth/class cohort for the forward-grass and G-buffer-grass
+comparison. The G-buffer route changes the receiver surface and
+therefore also changes each individual pair's selected sample count.
+On 44,339 common samples, native wet coverage is 35,183 pixels,
+forward grass is 43,682, and G-buffer grass is 35,436. Wetness
+MAE changes from 27.73 to 30.34 codes and Expand AO MAE changes
+from 21.07 to 27.32 codes. A closer wet count alone therefore
+does not establish pixel-level parity. Preserve the opt-in
+switch while matching grass depth and placement.
+
 ### Camera precipitation in fixed screenshots
 
 Keep the registered camera, clock and preset for 85916 and
@@ -311,6 +321,25 @@ identical in 788 matched pixels beyond 120 m. Transmission is
 MAE in linear units. Trace the distance and ad hoc fog terms for
 this hillside view. The YFog parameter discrepancy is observable
 in uniforms but does not explain this distant cohort.
+
+Set `BOTW_STAGE_SCATTER_FOG_AB=1` for separate substitutions
+of the original scatter A and ad hoc B parameters. In this
+viewer capture, `Look[16].w` is 0.216919 and `Look[18].x` is
+1.041016. The native B values in e30.w and e29.z are 0.086821
+and 0.500000. The 788-pixel far cohort is the same as above.
+
+| Viewer inputs replaced | Transmission MAE (UNORM8 codes) | Fog RGB MAE (linear) |
+| --- | ---: | --- |
+| None | 20.086 | (0.052714, 0.046069, 0.019371) |
+| Scatter A parameters | 21.148 | (0.052939, 0.046649, 0.020757) |
+| Ad hoc B strength | 1.788 | (0.007102, 0.007584, 0.004240) |
+| Ad hoc B strength and shape | 1.558 | (0.000415, 0.001871, 0.002174) |
+| Scatter A and ad hoc B | 0.383 | (0.000520, 0.002425, 0.003272) |
+
+The tests keep the viewer's fog RGB inputs. The native B strength
+explains most of the transmission error in this cohort. The
+viewer needs the native runtime inputs before the change can be
+enabled without reference state.
 
 In 142924 the native pre-shading pass binds ad hoc surface fog
 RGB (0.39711, 0.80952, 0.88356), strength 0.60000 and inverse

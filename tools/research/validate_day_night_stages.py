@@ -5,9 +5,11 @@ BOTW_STAGE_FIELD_LIGHTING=1 also audits the terrain composition inputs.
 BOTW_STAGE_PAIRS can specify a JSON map of frame IDs to viewer capture paths.
 BOTW_STAGE_NATIVE_BINDINGS_ONLY=1 exports native Pre-Shading uniforms without
 opening a paired viewer capture.
+BOTW_STAGE_SCATTER_FOG_AB=1 compares measured scatter and ad hoc inputs in 78333.
 BOTW_STAGE_SNAPSHOT=original or renderer exports stage images for one side.
 Run with BOTW_STAGE_SNAPSHOT=compare to compare those images without GPU replay.
 Use the same frame selection, options, and fresh BOTW_FOG_OUT for all three runs.
+BOTW_STAGE_CONTROL_SNAPSHOT adds a second renderer snapshot for a common cohort.
 """
 import base64
 import json, math, os, re, struct, subprocess, sys, traceback
@@ -25,6 +27,7 @@ field_lighting = match_field and os.environ.get("BOTW_STAGE_FIELD_LIGHTING") == 
 capture_preshading_bindings = os.environ.get("BOTW_STAGE_PRESHADING_BINDINGS") == "1"
 native_bindings_only = os.environ.get("BOTW_STAGE_NATIVE_BINDINGS_ONLY") == "1"
 adhoc_ab = os.environ.get("BOTW_STAGE_ADHOC_AB") == "1"
+scatter_ab = os.environ.get("BOTW_STAGE_SCATTER_FOG_AB") == "1"
 height_ab = os.environ.get("BOTW_STAGE_HEIGHT_FOG_AB") == "1"
 height_off = os.environ.get("BOTW_STAGE_HEIGHT_FOG_OFF") == "1"
 wetness_ab = os.environ.get("BOTW_STAGE_WETNESS_AB") == "1"
@@ -282,7 +285,10 @@ def read_replay(c, frame, native):
     result["pre_event"]=e
     if capture_preshading_bindings:
         result["preshading_bindings"] = preshading_bindings(c, p, frame, native)
-    if (adhoc_ab or height_ab) and not native:
+    if scatter_ab and not native:
+        assert frame == 78333, "Scatter-fog A/B uses the measured clear hillside record"
+        result["adhoc_ab"] = scatter_fog_inputs_ab(c, p, e, read, result)
+    elif (adhoc_ab or height_ab) and not native:
         result["adhoc_ab"] = preshading_adhoc_ab(c, p, frame, e, read, result)
     if height_off:
         result["height_off"] = height_fog_off(c, p, e, read, result, native)
@@ -349,6 +355,39 @@ def preshading_glsl(pipe):
     return subprocess.check_output(
         [os.environ.get("BOTW_SPIRV_CROSS", "spirv-cross"), "-", "--vulkan-semantics"],
         input=bytes(shader.rawBytes)).decode("utf-8")
+
+
+def scatter_fog_inputs_ab(replay, pipe, event, read, stock):
+    source = preshading_glsl(pipe)
+    # Native 78333 e26/e27 and e28/e29/e30. Convert metre-based t to km:
+    # z * k - bias = (z * .001 - start_km) * (1000 * k).
+    a_amplitude = (0, "[0].w = 0.8500000238418579;")
+    a_range = (1, "[1].xy = vec2(0.03325567740830593, -0.0700550276980689);")
+    a_power = (1, "[1].z = 42.03302001953125;")
+    b_strength = (0, "[0].w = 0.08682098984718323;")
+    b_phase = ((1, "[1].xyz = vec3(3.3333334140479565, 0.0, 4.0);"),
+               (2, "[2].xy = vec2(0.5, 0.699999988079071);"))
+
+    def patch(text, offset, edits):
+        anchor = rf"(\b(_\d+\._m\d+)\[(_\d+)\] = texelFetch\(_\d+, ivec2\({offset} \+ \3, 0\), 0\);)"
+        def add(match):
+            line, field, index = match.groups()
+            return line + "".join(f"\n    if ({index} == {slot}) {field}{code}" for slot, code in edits)
+        changed, count = re.subn(anchor, add, text)
+        assert count == 1, (event, offset, count)
+        return changed
+
+    a_all = patch(source, 4, (a_amplitude, a_range, a_power))
+    variants = {
+        "a_range": patch(source, 4, (a_range,)),
+        "a_power": patch(source, 4, (a_power,)),
+        "a_all": a_all,
+        "b_strength": patch(source, 16, (b_strength,)),
+        "b_phase": patch(source, 16, b_phase),
+        "b_all": patch(source, 16, (b_strength,) + b_phase),
+        "a_and_b": patch(a_all, 16, (b_strength,) + b_phase),
+    }
+    return preshading_replacements(replay, pipe, event, read, stock, source, variants, ("shadow", "fog"))
 
 
 def wetness_inputs_ab(replay, pipe, event, read, stock):
@@ -832,7 +871,7 @@ def pixel(image,x,y):
         return struct.unpack_from("<2f", data, offset)
     raise ValueError(fmt)
 
-def compare(a,b):
+def compare(a,b,control=None):
     errors=[0.]*7
     adhoc_errors = {label: [0.0] * 2 for label in b.get("adhoc_ab", {})}
     adhoc_far_errors = {label: [0.0] * 4 for label in adhoc_errors}
@@ -844,6 +883,7 @@ def compare(a,b):
     shadow_ranges={label:[0,0,0,0,0] for label in ("under_20m","20_to_120m","over_120m")}
     atmosphere_ranges = {label: [0.0] * 9 for label in shadow_ranges}
     ao_active=[0,0,0,0,0]
+    common = {key: [0] * 8 for key in ("matched", "within_2cm")}
     classes = {"native_terrain":0,"both_terrain":0,"depth_matched":0}
     depth_points=((272,237),(236,188),(493,154))
     sample=[]
@@ -891,6 +931,19 @@ def compare(a,b):
                 for j,v in enumerate((1,abs(ax[2]-bx[2]),ax[2]<255,bx[2]<255,bx[2]-ax[2])):
                     ao_active[j]+=v
             as_,bs=pixel(a["shadow"],x,y),pixel(b["shadow"],x,y)
+            if control and pixel(control["class"], x, y) == 1028:
+                depth = pixel(control["depth"], 2*x + match_corner[0], 2*y + match_corner[1])
+                control_dz = abs(1.0 / depth - z[0]) if depth > 0.0 else math.inf
+                if control_dz <= max(0.5, 0.02*z[0]):
+                    wet = pixel(control["shadow"], x, y)[1]
+                    ao = pixel(control["expand"], x, y)[2]
+                    tight = max(control_dz, abs(z[1] - z[0])) < 0.02
+                    values = (1, abs(wet-as_[1]), abs(bs[1]-as_[1]), abs(ao-ax[2]),
+                              abs(bx[2]-ax[2]), as_[1]>0, wet>0, bs[1]>0)
+                    for i, value in enumerate(values):
+                        common["matched"][i] += value
+                        if tight:
+                            common["within_2cm"][i] += value
             tx = bs[2] - as_[2]
             fog_signed = [v - u for u, v in zip(pixel(a["fog"], x, y)[:3], pixel(b["fog"], x, y)[:3])]
             if height_off:
@@ -975,6 +1028,17 @@ def compare(a,b):
         report["native_shadow_projection"] = a["shadow_projection"]
     if match_field:
         report["full_resolution_field_material"] = compare_field_material(a, b)
+    if control:
+        report["common_depth_cohort"] = {}
+        for cohort, values in common.items():
+            count, wet_control, wet_current, ao_control, ao_current, active_native, active_control, active_current = values
+            if count:
+                report["common_depth_cohort"][cohort] = {
+                    "samples": count,
+                    "wetness_mae_codes": {"control": wet_control / count, "current": wet_current / count},
+                    "ao_mae_codes": {"control": ao_control / count, "current": ao_current / count},
+                    "wet_pixels": {"original": active_native, "control": active_control, "current": active_current},
+                }
     if capture_preshading_bindings:
         report["preshading_bindings"] = {
             "original": a["preshading_bindings"], "renderer": b["preshading_bindings"]}
@@ -1035,14 +1099,18 @@ with (out/(report_name+".log")).open("w",encoding="utf-8",buffering=1) as log:
         paths = json.loads(os.environ.get("BOTW_STAGE_PAIRS", "{}"))
         frames = tuple(int(value) for value in os.environ.get("BOTW_DAY_NIGHT_FRAMES", "4188,12902").split(","))
         snapshot = os.environ.get("BOTW_STAGE_SNAPSHOT")
+        control_path = os.environ.get("BOTW_STAGE_CONTROL_SNAPSHOT")
         assert snapshot in (None, "original", "renderer", "compare"), snapshot
         assert not (snapshot and native_bindings_only), "snapshot excludes native-bindings-only mode"
+        assert not control_path or (snapshot == "compare" and len(frames) == 1)
         for frame in frames:
             snapshot_paths = {side: out / f"stage-{frame}-{side}.json" for side in ("original", "renderer")}
             if snapshot == "compare":
                 data = [decode_snapshot(json.loads(path.read_text(encoding="utf-8")))
                         for path in snapshot_paths.values()]
-                report[frame] = compare(*data)
+                control = (decode_snapshot(json.loads(Path(control_path).read_text(encoding="utf-8")))
+                           if control_path else None)
+                report[frame] = compare(*data, control=control)
                 print(frame, json.dumps(report[frame]))
                 continue
             data = []
