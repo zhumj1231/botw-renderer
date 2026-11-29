@@ -262,6 +262,9 @@ only cover height gives 0.19473. With depth within 2 cm
 falls to 0.05196 with the normal or 0.05761 with the flag.
 Class 4 contains both native terrain (flag 1) and grass (flag 0).
 Locate the writers before changing terrain's constant flag.
+[`validate_wetness_gate.py`](../../tools/research/validate_wetness_gate.py)
+replays the receiver probes and compares the two stage snapshots.
+Take the viewer event ID from its exported stage snapshot.
 
 ### Camera precipitation in fixed screenshots
 
