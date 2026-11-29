@@ -1085,6 +1085,30 @@ per scene, 8,257,536 total. It identifies the mip reduction rule.
 The base-level atlas contents still depend on source-tile upload
 and residency.
 
+The local Wii U v208 `Pack/TitleBG.pack` contains the terrain
+shader archive at
+`Terrain/System/tera_resource.Cafe_Cafe_GX2.release.ssarc`.
+Matching raw GX2 bytes against the transferable cache identifies
+the 400-byte `gen_mipmap_height` FS at binaries 77 and 83 in
+`tera_common.sharcb`. They share the `SOURCE_TYPE_2DARRAY` and
+`PROC_TYPE_MIX` choices and differ in partial rendering. Cemu
+base hash `8e73a399f08802fd` recovers the compiled SPIR-V.
+The fragment program returns one sampled R value from
+`cTexHeight`. Filtering at the 2×2 center is consistent with
+the exact reduction found above. These frames do not contain
+the atlas writes, so the matching shader alone does not prove
+the writer invocation or sampler state for a particular scene.
+
+The same cache matches `draw_texture_height_spec` binary 119
+under base hash `ce24834ec5d5d4f7`. Its fragment shader returns
+base height plus `cOffsetInfo.x` times two material offsets mixed
+by the packed material B value. It decodes each R/G material ID
+by integer truncation of `63.75 * channel + 0.125` for the row
+and of four times the fractional part for the lane. This is a
+source-backed candidate for the height-atlas material offset.
+The producer, transform and offset table at actual uploads still
+need to be linked to the resident atlas bytes.
+
 The bake supplies a 256² height tile in this region. A separate
 fitted bilinear phase gives 3.106 codes MAE on the same holdout,
 compared with 11.309 for the stock 255-interval coordinates.
