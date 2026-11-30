@@ -46,6 +46,9 @@ struct State {
     /// Opt-in B-channel phase for the recorded-summary comparison.
     #[serde(default)]
     summary_baked_height_texel_centers: bool,
+    /// Recompute density for clipped tiles using the camera and baked heights.
+    #[serde(default)]
+    density_from_terrain: bool,
     tiles: Vec<Tile>,
 }
 
@@ -86,8 +89,9 @@ impl CrossCardFixture {
         assets: &Path,
         sampler: &HeightSampler,
         camera: [f32; 5],
+        vertical_fov: f32,
     ) -> Result<Self, String> {
-        let state: State = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+        let mut state: State = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         if state.tiles.is_empty()
             || !camera[..3].iter().all(|v| v.is_finite())
@@ -130,6 +134,15 @@ impl CrossCardFixture {
             ..default()
         });
         let eye = Vec3::new(camera[0], camera[1], camera[2]);
+        if state.density_from_terrain {
+            let projection_y = (vertical_fov * 0.5).tan().recip();
+            for tile in &mut state.tiles {
+                if tile.bin_mask.is_some() {
+                    tile.density =
+                        baked_density(sampler, Vec2::from_array(tile.origin), eye, projection_y)?;
+                }
+            }
+        }
         let summary = state
             .summary_rgba16
             .as_ref()
@@ -213,6 +226,32 @@ impl MaterialExtension for CrossExtension {
     fn enable_shadows() -> bool {
         false
     }
+}
+
+fn baked_density(
+    sampler: &HeightSampler,
+    origin: Vec2,
+    eye: Vec3,
+    projection_y: f32,
+) -> Result<f32, String> {
+    let size = super::buffer::TUFT_TILE;
+    let mut min_height = f32::INFINITY;
+    let mut max_height = f32::NEG_INFINITY;
+    for corner in [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE] {
+        let xz = origin + corner * size;
+        let height = sampler
+            .height_at_with_phase(xz.x, xz.y, true)
+            .ok_or_else(|| format!("missing terrain near DrawCross corner {xz}"))?;
+        min_height = min_height.min(height);
+        max_height = max_height.max(height);
+    }
+    let center = origin + size * 0.5;
+    let elevation = (min_height + max_height) * 0.5;
+    let distance = eye.distance(Vec3::new(center.x, elevation, center.y));
+    let code = (distance * (65535.0 / 1000.0)).clamp(0.0, 65535.0).trunc();
+    let distance = code * (1000.0 / 65535.0);
+    let reference_distance = distance / (0.46631 * projection_y);
+    Ok(((46.0 - reference_distance) / 35.0).clamp(0.0, 1.0))
 }
 
 fn make_mesh(

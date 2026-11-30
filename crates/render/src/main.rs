@@ -606,7 +606,13 @@ fn main() -> AppExit {
             eprintln!("error: --cross-card-fixture needs --camera and --screenshot");
             return AppExit::error();
         };
-        match grass::CrossCardFixture::read(path, &args.assets, &sampler, camera) {
+        match grass::CrossCardFixture::read(
+            path,
+            &args.assets,
+            &sampler,
+            camera,
+            args.projection.fov,
+        ) {
             Ok(fixture) => Some(fixture),
             Err(error) => {
                 eprintln!("error: cross-card fixture {}: {error}", path.display());

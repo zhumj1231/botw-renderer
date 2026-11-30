@@ -576,6 +576,22 @@ are obtained with a maximum bake LOD of 7 or 8 for this cohort.
 The observed origins still come from the capture. Independent
 selection of the eligible tiles remains the next verification.
 
+Set `"density_from_terrain": true` in a copy of a DrawCross
+fixture to replace each binned tile's recorded density. The renderer
+uses the viewport's vertical FOV and samples the four baked elevations
+with the texel-centre phase. This control uses the regular height
+sampler and leaves the raw height-code mask to the separate CPU audit.
+It keeps the supplied origins, templates, bin masks and wind inputs.
+
+The Vulkan A/B used baked geometry and the registered cameras in both
+runs. With identical fixture inputs except for density, the 4188 draw
+moves from 4,768 to 4,769 cards and changes 32 of 921,600 final pixels.
+The 142924 draw moves from 4,446 to 4,448 cards and changes 216 pixels.
+The full-frame MAE between the two viewer configurations is 0.00016
+and 0.00342 RGB codes respectively. This isolates the distance and
+density step for both scenes. Automatic tile eligibility and bin
+selection remain separate inputs to verify.
+
 #### Ground-cover material and replay inputs
 
 The JP v208 terrain BFRES maps `TeraFlower/DrawCross__Cross`
