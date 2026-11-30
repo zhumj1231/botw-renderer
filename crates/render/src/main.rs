@@ -98,6 +98,7 @@ usage: render [options]
   --profile        log frame/pass timings and scene counts every 10 seconds
   --terrain-gbuffer  show the experimental terrain G-buffer and class depths
   --temporal-cubemap  enable experimental persistent specular cube publication
+  --cube-no-feedback  omit indirect environment light from cube face cameras
   --terrain-deferred  shade the main view's terrain through the experimental G-buffer
   --field-grass-gbuffer  include live blades and tufts in the experimental field G-buffer
   --local-light-test  add synthetic two-layer lighting with --terrain-deferred
@@ -169,6 +170,7 @@ struct Args {
     occlusion_culling: bool,
     profile: bool,
     temporal_cubemap: bool,
+    cube_no_feedback: bool,
     terrain_gbuffer: Option<terrain_gbuffer::TerrainGBuffer>,
     field_grass_gbuffer: bool,
     screenshot: Option<PathBuf>,
@@ -207,6 +209,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         occlusion_culling: false,
         profile: false,
         temporal_cubemap: false,
+        cube_no_feedback: false,
         terrain_gbuffer: None,
         field_grass_gbuffer: false,
         local_light_test: false,
@@ -340,6 +343,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--occlusion-culling" => args.occlusion_culling = true,
             "--profile" => args.profile = true,
             "--temporal-cubemap" => args.temporal_cubemap = true,
+            "--cube-no-feedback" => args.cube_no_feedback = true,
             "--local-light-test" => args.local_light_test = true,
             "--local-light-fixture" => args.local_light_fixture = Some(value()?.into()),
             "--local-light-fixture-locator" => {
@@ -693,6 +697,7 @@ fn main() -> AppExit {
         cubemap::CubeMapPlugin {
             enabled: baked_sky,
             temporal: args.temporal_cubemap,
+            face_feedback: !args.cube_no_feedback,
         },
     );
     let world_objects = (

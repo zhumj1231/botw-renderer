@@ -80,14 +80,19 @@ pub struct CubeMapPlugin {
     pub enabled: bool,
     /// Replay the terrain-side temporal publication from Bevy's filtered cube.
     pub temporal: bool,
+    /// Let face geometry receive indirect light from the published cube.
+    pub face_feedback: bool,
 }
+
+#[derive(Resource)]
+struct FaceFeedback(bool);
 
 impl Plugin for CubeMapPlugin {
     fn build(&self, app: &mut App) {
         if !self.enabled {
             return;
         }
-        app.add_plugins((
+        app.insert_resource(FaceFeedback(self.face_feedback)).add_plugins((
             ExtractResourcePlugin::<CubeTargets>::default(),
             ExtractResourcePlugin::<DrawnFace>::default(),
         ))
@@ -271,6 +276,7 @@ fn spawn_faces(
 /// strength with the view's.
 fn follow_view(
     mut frame: Local<u32>,
+    feedback: Res<FaceFeedback>,
     mut drawn_face: ResMut<DrawnFace>,
     mut commands: Commands,
     mut views: Query<
@@ -311,6 +317,9 @@ fn follow_view(
         *transform = Transform::from_translation(view.translation()).looking_to(forward, up);
         camera.is_active = face.0 == drawn;
         *face_exposure = exposure;
+        if !feedback.0 {
+            continue;
+        }
         // The faces are lit by the cube map drawn so far, like the view.
         // SI-LGT-13: cube map size, Bevy GGX filter, range and clear are ours.
         match (face_light, light.as_deref()) {

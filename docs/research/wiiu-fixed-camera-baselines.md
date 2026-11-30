@@ -2372,6 +2372,56 @@ lighting entering the face render, then isolate filtering at
 equal face size. Keep the exposure and lookup defaults while
 testing the producer.
 
+An equal-resolution control on 78333 reduced the viewer mip 0 from
+256 to 64 pixels per face, then applied the same 2×2 box downsampling
+to both cubes until 8 pixels per face. The table uses solid-angle
+weights across all six faces. Each value is relative to the
+corresponding original channel.
+
+| Comparison | Red excess | Green excess | Blue excess |
+| --- | ---: | ---: | ---: |
+| At 64×64, before common downsampling | +31.81% | +31.57% | +40.53% |
+| At 8×8, after common downsampling | +32.00% | +31.62% | +40.49% |
+| At 8×8, actual bound textures | +47.85% | +46.30% | +77.90% |
+
+The original bound 8×8 mip sits 10.87%, 10.07%, and 21.02%
+below its own box-filtered result in RGB. The viewer mip stays within
+0.17% in every channel. On the original bound texture, E12443/E12447
+copy mip 1 for faces 2/3 from `tex_3d207000_fmt0816`, E12451/E12455
+copy mip 2 from `tex_3d20f000_fmt0816`, and E12459/E12463 copy mip 3
+from `tex_3d211000_fmt0816`. The 8×8 difference includes the original
+filter and accumulated face history. The shared box control leaves
+almost the entire 64×64 difference intact, so raw face input is the
+first variable to isolate. The local control and event report are
+`field-ambient-78333/bound-cubes/filter-chain-control.json` and
+`cube-provenance.json` in the same directory.
+
+The viewer's face cameras normally receive indirect lighting from the
+previously published environment map. A Vulkan A/B at the same 78333
+camera and frozen scene clock disabled only that feedback
+(`--cube-no-feedback`). Both variants reached the main-view `preshade`
+draw (E19125 stock and E22074 without feedback). The solid-angle
+weighted mip 0 blue mean fell from 0.19966 to 0.18550. Relative to the
+original mean of 0.14211, this removes about 25% of the blue excess.
+At the sampled 8×8 mip the blue mean fell from 0.19929 to 0.18519
+against the original 0.11204. The final screenshots differed by
+0.447/0.180/0.152 codes per channel on average (8-bit RGB). Only
+647 of 921,600 pixels changed by more than three codes in any channel.
+The default keeps feedback. Compare raw capture camera placement and
+terrain/sky coverage next. The local A/B report is
+`field-ambient-78333/feedback-ab/feedback-summary.json`.
+
+The same original frame contains an indexed raw face draw at E1282
+into face 5 of `tex_3ce62000_fmt0816`. The consecutive rigid view
+and 90° projection rows begin at vec4 15 in the live vertex
+`ufBlock_var`. Solving the view gives world XYZ
+`(3186.06434, 302.83846, -1651.25449)` m and forward +Z.
+The viewer's main-camera origin is 4.341 m away. The projection
+depth terms are `(-1.00001991, -0.20000198)`, consistent with the
+near-0.1 m, far-of-order-10 km projection in the other JP v208
+captures. This gives a measured world-space origin for the next
+face-render A/B. The raw draw is upstream of the sampled PS7 texture.
+
 #### Field composition with matched G-buffer receivers
 
 Used `validate_day_night_stages.py` with
