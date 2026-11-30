@@ -2942,12 +2942,43 @@ Both draws bind the authored `GameResident` texture pair
 `fe827e34` and `7f730a68` by exact mip-0 hashes. The same pair is
 used by multiple emitter sets, including `Chemical_Fire`; the
 texture pair alone leaves the exact emitter and actor binding
-open. Match the vertex program and emitter transform before
-playing the effect through the scene runtime.
+open.
+
+The repeated draws have a verified actor transform. In frames
+4188 and 12902, search for indexed draws with 360 indices and Cemu
+VS key `0a97c84d6aa69830`. Read translations from the bound
+vertex `uf_remappedVS` vec4s `[21,20,22].w` in world XYZ order.
+All six hits share PS key `a959c1a210b5294e` and origin
+`(3946.687012, 233.668579, -1603.175659)` m. This resolves to
+`Item_CookSet` HashId 3778344531 in I-3, within 0.05 mm of its
+baked translation. This draw family is present at both times.
+
+| Frame | Draws with the same VS, PS and origin |
+| --- | --- |
+| 4188 day | E13450, E13454, E13458 |
+| 12902 night | E11814, E11818, E11822 |
+
+E11818 and E11822 have byte-identical captured VS and PS uniform
+blocks. Two vertex-buffer offsets change by 640 bytes. This links
+them to the same render configuration and placement. Distinguishing
+separate emitter instances from submission splits requires the
+streamed particle records or emitter identifiers.
+
+The authored static blocks match remapped VS vec4s 37–39 for
+four candidate sets: `Chemical_Fire`, `Chemical_Fire_Shield`,
+`Chemical_Fire_Arrow`, and `Chemical_Fire_SSword`. This is a
+vector match, with one authored offset per candidate, and the
+vectors are shared across those candidates. The placement makes
+`Chemical_Fire/Fire` a plausible candidate. Match the native
+Latte program bytes to the authored GFX2 code to settle the
+program identity. The local baked EffectFile records program
+hashes while its resource blob holds emitter data.
 
 Local evidence under the `fire` run includes
 `native-fire-pixel-history.json`, `fire-material-readback.json`,
-`fire-effect-texture-matches.json` and `cookset-material-ab.json`.
+`fire-effect-texture-matches.json`, `fire-native-emitter-inputs.json`,
+`fire-day-night-draws.json`, `fire-emitter-uniform-matches.json` and
+`cookset-material-ab.json`.
 
 #### Tarrey night ad hoc fog input
 
