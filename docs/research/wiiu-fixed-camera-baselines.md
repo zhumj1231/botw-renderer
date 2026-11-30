@@ -2348,6 +2348,30 @@ smaller residual. The next comparison is the incoming scene
 cubemap and its mip generator before applying the shader's
 exposure and LightAnalyzer normalization.
 
+The 78333 texture readback locates the difference before the ambient
+lookup. Original E12655 binds PS7 to six faces of a 64-pixel
+`R11G11B10_FLOAT` cube. Viewer E23329 selects array element 0
+of its cube binding, with six 256-pixel `RGBA16_FLOAT` faces.
+The viewer probe intensity and view exposure uniforms give
+`intensity_for_view / 0.5 * view.exposure = 1.000000016`.
+The sampled texture values are already effectively in the units
+used by the viewer's ambient shader.
+
+| Face-texel mean across all six faces | Original RGB | Viewer RGB |
+| --- | --- | --- |
+| Mip 0 | (0.28073, 0.23519, 0.13799) | (0.37629, 0.31054, 0.19305) |
+| Ambient lookup, 8×8 faces (native mip 3, viewer mip 5) | (0.27376, 0.22305, 0.11212) | (0.40182, 0.32468, 0.19852) |
+
+All six viewer faces have higher mean RGB at the ambient mip.
+At mip 0 the aggregate viewer blue channel is 39.9% higher.
+At the sampled mip it is 77.1% higher. These are arithmetic
+face-texel means without a solid-angle correction or receiver
+weighting. The blue difference already exists at mip 0 and
+the two mip chains change it further. Compare the geometry and
+lighting entering the face render, then isolate filtering at
+equal face size. Keep the exposure and lookup defaults while
+testing the producer.
+
 #### Field composition with matched G-buffer receivers
 
 Used `validate_day_night_stages.py` with
