@@ -15,12 +15,13 @@ import base64
 import json, math, os, re, struct, subprocess, sys, traceback
 import statistics
 from pathlib import Path
-import renderdoc as rd
+if os.environ.get("BOTW_STAGE_SNAPSHOT") != "compare":
+    import renderdoc as rd
 from collections import Counter
 
 out = Path(os.environ["BOTW_FOG_OUT"])
 reference = Path(os.environ["BOTW_DAY_NIGHT_DIR"])
-stage = rd.ShaderStage.Pixel
+stage = rd.ShaderStage.Pixel if os.environ.get("BOTW_STAGE_SNAPSHOT") != "compare" else None
 check_ao = os.environ.get("BOTW_COMPARE_EXPAND_INPUTS") == "1"
 match_field = os.environ.get("BOTW_STAGE_MATCH_FIELD") == "1"
 field_lighting = match_field and os.environ.get("BOTW_STAGE_FIELD_LIGHTING") == "1"
@@ -629,6 +630,7 @@ def compare_composition(a, b, cohort):
     before_composition = {key: [] for key in inputs}
     checkpoints = {end: [] for _, end, _, _ in a["composition"]["diffuse_checkpoints"]}
     diffuse_probes = []
+    diffuse_by_sun = {"lit_on_both": [], "visibility_within_two_codes": [], "visibility_differs": []}
     for x, y in cohort:
         hx, hy = x / 2 - 0.25, y / 2 - 0.25
         tx, ty = math.floor(hx), math.floor(hy)
@@ -671,6 +673,15 @@ def compare_composition(a, b, cohort):
             before_composition[key].append((sample(a[key], weights[0]), native,
                                             sample(b[key], weights[1]), viewer,
                                             sample(b[key], weights[0])))
+        native_sun, viewer_sun, _ = by_stage["shadow"][-1]
+        diffuse = before_composition["diffuse"][-1]
+        row = (diffuse[0], diffuse[4])
+        if abs(native_sun[0] - viewer_sun[0]) <= 2:
+            diffuse_by_sun["visibility_within_two_codes"].append(row)
+        else:
+            diffuse_by_sun["visibility_differs"].append(row)
+        if min(native_sun[0], viewer_sun[0]) >= 254:
+            diffuse_by_sun["lit_on_both"].append(row)
         previous = sample(a["diffuse"], weights[0])
         increment = [v - u for u, v in zip(previous, by_stage["diffuse"][-1][0])]
         diffuse_probes.append((max(increment), (x, y), increment))
@@ -687,6 +698,10 @@ def compare_composition(a, b, cohort):
 
     return {"samples": len(by_stage["compose_hdr"]),
             "receiver_samples": len(cohort),
+            "diffuse_preshading_by_sun_visibility": {
+                name: {"samples": len(rows), **differences(rows, 0, 1)}
+                for name, rows in diffuse_by_sun.items() if rows
+            },
             "events": [side["composition"]["event"] for side in sides],
             "native_diffuse_increase_probes": [
                 {"xy": xy, "increment": rgb}

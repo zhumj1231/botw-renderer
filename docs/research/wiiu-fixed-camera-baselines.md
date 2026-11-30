@@ -2285,6 +2285,17 @@ with HUD and player included is 9.148 RGB MAE in
 and atmospheric differences remain visible in the
 overall scene.
 
+The 78333 offline snapshot comparison also groups the 58 shared
+receivers by weighted Shadow.R, with native weights on both sides.
+Fifty are lit on both sides (at least 254 of 255) and also agree
+within two visibility codes. Their Pre-Shading Diffuse B has 0.10436
+linear MAE, with a viewer-minus-native median of +0.10590. The
+eight remaining samples have 0.14129 B MAE. The native and viewer
+Diffuse values receive no subsequent additions on this cohort.
+These observations isolate a blue input difference even on lit
+receivers. Use the lighting setup and probe inputs on that cohort
+for the next A/B, with material and guide weights fixed.
+
 #### Field composition with matched G-buffer receivers
 
 Used `validate_day_night_stages.py` with
