@@ -556,6 +556,26 @@ height phase also matches 17/19. This validates a useful
 independent distance input while the specific height producer
 and eligibility remain unverified.
 
+Snow-day frame 142924 provides a separate distance holdout. Use
+`index_prefixes.partial_density_distance_codes` from the native
+DrawCross report and the registered 142924 camera from
+`render_fixed_baselines.ps1`. Sample the baked terrain in the
+four corners of each recorded 10 m origin. Average the minimum
+and maximum elevations, then truncate
+`length(vec3(tile_x + 5, elevation, tile_z + 5) - eye) * 65535 / 1000`.
+
+| 142924 height input | Exact codes / 18 | Within one code | MAE (codes) |
+| --- | ---: | ---: | ---: |
+| Bilinear height at the centre, texel-centre sampling | 1 | 5 | 12.89 |
+| Corner extrema midpoint, endpoint sampling | 10 | 17 | 0.50 |
+| Corner extrema midpoint, texel-centre sampling | 11 | 18 | 0.39 |
+| Corner extrema midpoint, texel-centre sampling, raw u16 samples masked with 0xFFFC | 13 | 18 | 0.28 |
+
+The final setting has five errors of -1 code. The same results
+are obtained with a maximum bake LOD of 7 or 8 for this cohort.
+The observed origins still come from the capture. Independent
+selection of the eligible tiles remains the next verification.
+
 #### Ground-cover material and replay inputs
 
 The JP v208 terrain BFRES maps `TeraFlower/DrawCross__Cross`
