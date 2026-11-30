@@ -618,6 +618,17 @@ frustum as a direct replacement. Verify the CPU visibility inputs and
 whether the native bounds cover full card extents before substituting
 a runtime mask.
 
+A Vulkan A/B substitutes the 3D AABB masks while keeping the recorded
+density, full-template draws and baked vertex inputs fixed. In 4188,
+the submission drops from 4,768 to 4,217 cards, but only 29 of
+921,600 presented pixels change. The RGB MAE between viewer variants
+is 0.00035 codes. In 142924, the submission drops from 4,446 to
+3,997 cards and the two presented images are pixel-identical.
+These cases distinguish submitted geometry from visible coverage.
+Exact bin selection is still relevant to draw parity and workload.
+Prioritize shared terrain shading and tile eligibility for the
+current visual acceptance.
+
 #### Ground-cover material and replay inputs
 
 The JP v208 terrain BFRES maps `TeraFlower/DrawCross__Cross`
