@@ -592,6 +592,32 @@ and 0.00342 RGB codes respectively. This isolates the distance and
 density step for both scenes. Automatic tile eligibility and bin
 selection remain separate inputs to verify.
 
+#### DrawCross bin visibility controls
+
+Use the 4188 and 142924 fixture tile origins and the registered
+camera. Decode each bin into 2.5 m XZ bounds from its four-bit Morton
+index. Skip bins whose verified prefix count is zero at the recorded
+density. For the 3D control, use the min/max of the four baked corner
+heights with 0.25 m vertical padding and test the resulting AABB against
+the registered 50-degree vertical-FOV frustum and 1 m near plane.
+For the horizontal control, use the same 2.5 m rectangle, camera yaw,
+1 m near plane and 79.32-degree horizontal FOV (16:9).
+
+| Mask reconstruction | 4188 exact / 21 | 4188 differing bits | 142924 exact / 19 | 142924 differing bits |
+| --- | ---: | ---: | ---: | ---: |
+| Horizontal AABB | 14 | 20 | 12 | 29 |
+| 3D AABB | 14 | 21 | 14 | 16 |
+
+With the 3D test, 4188 has 20 missing and one extra bin, and
+142924 has 16 missing and zero extra bins. Several groups get
+rejected in full. For example, the snow tile (-3680, -2820)
+submits mask `0x0b00` while the simple 3D test gives zero.
+Wider FOV and vertical padding reduce some errors but still
+leave both captures unmatched. This rules out the tested camera
+frustum as a direct replacement. Verify the CPU visibility inputs and
+whether the native bounds cover full card extents before substituting
+a runtime mask.
+
 #### Ground-cover material and replay inputs
 
 The JP v208 terrain BFRES maps `TeraFlower/DrawCross__Cross`
