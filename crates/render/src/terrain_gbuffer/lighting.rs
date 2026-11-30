@@ -26,7 +26,7 @@ use bevy::render::{RenderApp, RenderStartup};
 use crate::clouds::{CloudParams, CloudShadows};
 use crate::deferred_light::{CubeMean, SolarIrradiation, SsaoNoise};
 use crate::look::LookTexture;
-use crate::local_light_fixture::{LocalLightFixture, LocalLightParams};
+use crate::local_light_fixture::{LocalLightFixtures, LocalLightParams};
 use crate::object_material::ObjectMaterial;
 
 use super::{
@@ -57,9 +57,9 @@ impl Plugin for TerrainLightingPlugin {
             ExtractResourcePlugin::<SsaoNoise>::default(),
             ExtractResourcePlugin::<FieldPreshading>::default(),
         ));
-        let local_light_fixture = app.world().contains_resource::<LocalLightFixture>();
+        let local_light_fixture = app.world().contains_resource::<LocalLightFixtures>();
         if local_light_fixture {
-            app.add_plugins(ExtractResourcePlugin::<LocalLightFixture>::default());
+            app.add_plugins(ExtractResourcePlugin::<LocalLightFixtures>::default());
         }
         app.insert_resource(FieldPreshading {
             local_light_test: self.local_light_test,
@@ -393,7 +393,7 @@ type LightingPipelineIds = ([CachedRenderPipelineId; 3], Option<CachedRenderPipe
 struct LightingState {
     pipelines: HashMap<MeshPipelineKey, LightingPipelineIds>,
     clouds: UniformBuffer<CloudParams>,
-    local_light: UniformBuffer<LocalLightParams>,
+    local_lights: Vec<UniformBuffer<LocalLightParams>>,
 }
 
 pub(super) struct LightingPasses {
@@ -409,7 +409,7 @@ pub(super) struct LightingPasses {
     pre_inputs: BindGroup,
     compose_inputs: BindGroup,
     diffuse: TextureView,
-    local_light: Option<(RenderPipeline, TextureView, Option<BindGroup>)>,
+    local_light: Option<(RenderPipeline, TextureView, Vec<BindGroup>)>,
     guides: TextureView,
     shadow: TextureView,
 }
@@ -432,7 +432,7 @@ fn prepare_lighting(
         Option<Res<CubeMean>>,
         Option<Res<CloudShadows>>,
         Option<Res<SolarIrradiation>>,
-        Option<Res<LocalLightFixture>>,
+        Option<Res<LocalLightFixtures>>,
     ),
     mut state: Local<LightingState>,
 ) {
@@ -502,29 +502,34 @@ fn prepare_lighting(
         if layer1.texture.size() != diffuse.texture.size() {
             return;
         }
-        let inputs = if shared.local_light_fixture {
-            let Some(fixture) = fixture.filter(|fixture| fixture.ready) else { return };
-            let (Some(ray), Some(sphere)) = (
-                images.get(&fixture.ray_cube),
-                images.get(&fixture.sphere_lut),
-            ) else { return };
-            state.local_light.set(fixture.params.clone());
-            state.local_light.write_buffer(&device, &queue);
-            Some(device.create_bind_group(
-                "field local-light fixture inputs",
-                &cache.get_bind_group_layout(&layouts.local_light_fixture),
-                &BindGroupEntries::with_indices((
-                    (0, &out.albedo.default_view),
-                    (1, &out.normal.default_view),
-                    (17, state.local_light.binding().unwrap()),
-                    (18, &ray.texture_view),
-                    (19, &sphere.texture_view),
-                    (20, &sphere.sampler),
-                )),
-            ))
-        } else {
-            None
-        };
+        let mut inputs = Vec::new();
+        if shared.local_light_fixture {
+            let Some(fixtures) = fixture else { return };
+            state.local_lights.resize_with(fixtures.0.len(), UniformBuffer::default);
+            for (fixture, uniform) in fixtures.0.iter().zip(&mut state.local_lights) {
+                if !fixture.ready {
+                    return;
+                }
+                let (Some(ray), Some(sphere)) = (
+                    images.get(&fixture.ray_cube),
+                    images.get(&fixture.sphere_lut),
+                ) else { return };
+                uniform.set(fixture.params.clone());
+                uniform.write_buffer(&device, &queue);
+                inputs.push(device.create_bind_group(
+                    "field local-light fixture inputs",
+                    &cache.get_bind_group_layout(&layouts.local_light_fixture),
+                    &BindGroupEntries::with_indices((
+                        (0, &out.albedo.default_view),
+                        (1, &out.normal.default_view),
+                        (17, uniform.binding().unwrap()),
+                        (18, &ray.texture_view),
+                        (19, &sphere.texture_view),
+                        (20, &sphere.sampler),
+                    )),
+                ));
+            }
+        }
         Some((pipeline.clone(), layer1.texture_view.clone(), inputs))
     } else {
         None
@@ -687,24 +692,23 @@ fn draw_lighting(
     if let Some((pipeline, layer1, fixture_inputs)) = local_light {
         let mut layer0 = color(diffuse).unwrap();
         layer0.ops.load = LoadOp::Load;
-        draw(
-            &mut render,
-            if fixture_inputs.is_some() {
-                "field half local-light fixture (two lobes)"
-            } else {
-                "field half local-light test (two additive layers)"
-            },
-            pipeline,
-            bindings,
-            fixture_inputs.as_ref().unwrap_or(pre_inputs),
-            &out.half,
-            if fixture_inputs.is_some() {
-                &[FIELD_CLASS]
-            } else {
-                &[FIELD_CLASS, FIELD_OBJECT_CLASS]
-            },
-            &[Some(layer0), color(layer1)],
-        );
+        let mut layer1 = color(layer1).unwrap();
+        if fixture_inputs.is_empty() {
+            draw(
+                &mut render, "field half local-light test (two additive layers)",
+                pipeline, bindings, pre_inputs, &out.half,
+                &[FIELD_CLASS, FIELD_OBJECT_CLASS], &[Some(layer0), Some(layer1)],
+            );
+        } else {
+            for inputs in fixture_inputs {
+                draw(
+                    &mut render, "field half local-light fixture (two lobes)",
+                    pipeline, bindings, inputs, &out.half,
+                    &[FIELD_CLASS], &[Some(layer0.clone()), Some(layer1.clone())],
+                );
+                layer1.ops.load = LoadOp::Load;
+            }
+        }
     }
     classify(&mut render, "terrain class full", full, classes, &out.full);
     draw(

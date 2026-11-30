@@ -103,8 +103,8 @@ usage: render [options]
   --terrain-deferred  shade the main view's terrain through the experimental G-buffer
   --field-grass-gbuffer  include live blades and tufts in the experimental field G-buffer
   --local-light-test  add synthetic two-layer lighting with --terrain-deferred
-  --local-light-fixture <json>  replay one captured sphere light with --terrain-deferred
-  --local-light-fixture-locator <actor>/<prefix>  use the corresponding live locator in the capture fixture
+  --local-light-fixture <json>  replay a captured sphere light with --terrain-deferred (repeatable)
+  --local-light-fixture-locator <actor>/<prefix>  resolve the first fixture against a live locator
   --local-light-fixture-repack <matched|authored>  repack the capture fixture's radiance from the live profile
   --locational-light-audit <json>  list authored light rigs and live model locators with --screenshot
   --field-haze-plus-probe x,y,z,yaw  spawn the baked emitter at an explicit world transform
@@ -138,7 +138,7 @@ const FLY_SPEED: f32 = 60.0;
 
 struct Args {
     local_light_test: bool,
-    local_light_fixture: Option<PathBuf>,
+    local_light_fixtures: Vec<PathBuf>,
     local_light_fixture_locator: Option<local_light_fixture::LocatorSelector>,
     local_light_fixture_radiance: local_light_fixture::FixtureRadiance,
     locational_light_audit: Option<PathBuf>,
@@ -216,7 +216,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         terrain_gbuffer: None,
         field_grass_gbuffer: false,
         local_light_test: false,
-        local_light_fixture: None,
+        local_light_fixtures: Vec::new(),
         local_light_fixture_locator: None,
         local_light_fixture_radiance: Default::default(),
         locational_light_audit: None,
@@ -362,7 +362,7 @@ fn parse_args() -> Result<Option<Args>, String> {
                 args.cube_origin = Some(origin);
             }
             "--local-light-test" => args.local_light_test = true,
-            "--local-light-fixture" => args.local_light_fixture = Some(value()?.into()),
+            "--local-light-fixture" => args.local_light_fixtures.push(value()?.into()),
             "--local-light-fixture-locator" => {
                 args.local_light_fixture_locator = Some(local_light_fixture::LocatorSelector::parse(&value()?)?);
             }
@@ -442,7 +442,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         }
     }
     if args.local_light_fixture_locator.is_some()
-        && (args.local_light_fixture.is_none() || args.camera.is_none() || args.screenshot.is_none())
+        && (args.local_light_fixtures.is_empty() || args.camera.is_none() || args.screenshot.is_none())
     {
         return Err("--local-light-fixture-locator requires --local-light-fixture, --camera and --screenshot".into());
     }
@@ -451,7 +451,7 @@ fn parse_args() -> Result<Option<Args>, String> {
     {
         return Err("--local-light-fixture-repack requires --local-light-fixture-locator".into());
     }
-    if args.local_light_fixture.is_some() {
+    if !args.local_light_fixtures.is_empty() {
         if args.local_light_test {
             return Err("--local-light-fixture conflicts with --local-light-test".into());
         }
@@ -534,17 +534,16 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
-    let local_light_fixture = if let Some(path) = &args.local_light_fixture {
+    let mut local_light_fixtures = Vec::with_capacity(args.local_light_fixtures.len());
+    for path in &args.local_light_fixtures {
         match local_light_fixture::LocalLightCapture::read(path) {
-            Ok(fixture) => Some(fixture),
+            Ok(fixture) => local_light_fixtures.push(fixture),
             Err(error) => {
                 eprintln!("error: local-light fixture {}: {error}", path.display());
                 return AppExit::error();
             }
         }
-    } else {
-        None
-    };
+    }
     let sky_cover_fixture = if let Some(path) = &args.sky_cover_fixture {
         match sky_occlusion::SkyCoverFixture::read(path) {
             Ok(fixture) => Some(fixture),
@@ -787,8 +786,9 @@ fn main() -> AppExit {
             ..default()
         });
     app.add_plugins(plugins);
-    if let Some(fixture) = local_light_fixture {
-        fixture.install(
+    if !local_light_fixtures.is_empty() {
+        local_light_fixture::LocalLightCapture::install(
+            local_light_fixtures,
             &mut app,
             args.local_light_fixture_locator.clone(),
             args.local_light_fixture_radiance,

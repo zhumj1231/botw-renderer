@@ -290,9 +290,17 @@ DRAW_CASES = {
     12902: (11038, 11040, (430, 223), range(11036, 11045, 2)),
 }
 
+def draw_case(frame):
+    event = os.environ.get("BOTW_LIGHTPREPASS_DRAW_EVENT")
+    if (frame, event) == (12902, "11050"):
+        return 11048, 11050, (393, 214), (11050,)
+    if event is not None and event != str(DRAW_CASES[frame][1]):
+        raise ValueError("Unregistered light draw for this frame")
+    return DRAW_CASES[frame]
+
 
 def report(replay, out, frame):
-    previous, event, probe, neighbors = DRAW_CASES[frame]
+    previous, event, probe, neighbors = draw_case(frame)
     replay.SetFrameEvent(event, True)
     pipe = replay.GetPipelineState()
     color = pipe.GetOutputTargets()
@@ -696,7 +704,7 @@ def variant_ab(replay, original, diffuse, layers):
 out = Path(os.environ["BOTW_FOG_OUT"])
 inventory_frame = os.environ.get("BOTW_LIGHTPREPASS_INVENTORY_FRAME")
 frame = int(inventory_frame or os.environ.get("BOTW_LIGHTPREPASS_DRAW_FRAME", "4188"))
-stem = f"lightprepass-frame-{frame}" if inventory_frame else f"lightprepass-e{DRAW_CASES[frame][1]}"
+stem = f"lightprepass-frame-{frame}" if inventory_frame else f"lightprepass-e{draw_case(frame)[1]}"
 with (out / (stem + ".log")).open("w", encoding="utf-8") as log:
     capture = rd.OpenCaptureFile()
     replay = None

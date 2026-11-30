@@ -2987,6 +2987,44 @@ Use E11050 with E11040 to test local-light accumulation on the
 same receivers. These increment sums measure the half-resolution
 buffers before HDR composition and display mapping.
 
+##### Two-lamp accumulation control
+
+Export the usual E11040 fixture, then set
+`BOTW_LIGHTPREPASS_DRAW_FRAME=12902` and
+`BOTW_LIGHTPREPASS_DRAW_EVENT=11050` with a separate
+`BOTW_LIGHTPREPASS_FIXTURE_OUT` to export the second. Use the
+registered 12902 camera, `--air-moisture 28.15956`, and repeat
+`--local-light-fixture <json>` to pass both into the independent
+renderer. For the order control, supply the two fixture paths in
+reverse. The optional live locator resolves the first fixture.
+This run uses the two captured parameter and texture sets.
+
+RenderDoc finds different uniform buffers for E22433/E22447 in the
+paired viewer capture, and equal Pre-Shading results in all four
+viewer captures. The output of each first draw matches its standalone
+run exactly in both attachments. Compare the final primary as
+`A + B − PreShading` and the final secondary as `A + B`. All channel
+deviations fit the sum of the four relevant FP16 code spacings.
+After the second draw, zero texels are lost in regions affected by
+only the first light. The reversed order gives identical secondary
+RGB. The largest primary difference from reversing order is
+0.00390625 linear.
+
+| 12902 presented case | Full-frame RGB MAE (8-bit codes) | Lamp pool RGB MAE (8-bit codes) |
+| --- | ---: | ---: |
+| Observed moisture only | 11.817 | 24.679 |
+| E11040 | 11.771 | 22.119 |
+| E11050 | 11.808 | 23.573 |
+| E11040 + E11050 | 11.754 | 21.062 |
+
+The E11040 screenshot matches the previous single-light fixture
+byte-for-byte. The paired lamps recover 3.62 display codes in the
+lamp pool. Both native centers map to different instances of
+`TwnObj_Village_IchikaraLamp_A_06` within 0.66 mm in XZ.
+Resolve their live locators and occlusion next. The stage report
+`lamp-stages.json`, two-attachment A/B `lamp-ab-summary.json`,
+and the four viewer images are local under the `two-lamp` run.
+
 #### LightPrePass two-layer draw in frame 4188
 
 Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`

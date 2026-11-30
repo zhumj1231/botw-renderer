@@ -43,13 +43,16 @@ pub(crate) struct LocalLightParams {
     screen_attenuation: Vec4,
 }
 
-#[derive(Resource, Clone, ExtractResource)]
+#[derive(Clone)]
 pub(crate) struct LocalLightFixture {
     pub params: LocalLightParams,
     pub ready: bool,
     pub ray_cube: Handle<Image>,
     pub sphere_lut: Handle<Image>,
 }
+
+#[derive(Resource, Clone, ExtractResource)]
+pub(crate) struct LocalLightFixtures(pub Vec<LocalLightFixture>);
 
 pub(crate) struct LocalLightCapture {
     params: LocalLightParams,
@@ -61,7 +64,7 @@ impl LocalLightCapture {
     pub fn read(path: &Path) -> Result<Self, String> {
         let json = fs::read(path).map_err(|error| error.to_string())?;
         let capture: Capture = serde_json::from_slice(&json).map_err(|error| error.to_string())?;
-        if !matches!((capture.native_frame, capture.native_draw), (4188, 12706) | (12902, 11040)) {
+        if !matches!((capture.native_frame, capture.native_draw), (4188, 12706) | (12902, 11040 | 11050)) {
             return Err("expected a registered Tarrey sphere-light fixture".into());
         }
         let point = |slot| required_vector(&capture.point_light, "point_light", slot);
@@ -110,7 +113,7 @@ impl LocalLightCapture {
     }
 
     pub fn install(
-        self,
+        captures: Vec<Self>,
         app: &mut App,
         locator: Option<LocatorSelector>,
         radiance: FixtureRadiance,
@@ -119,13 +122,13 @@ impl LocalLightCapture {
         let terrain_rays =
             std::env::var("BOTW_LOCAL_LIGHT_TERRAIN_RAYS").is_ok_and(|value| value == "1");
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
-        let fixture = LocalLightFixture {
-            params: self.params,
-            ready: locator.is_none(),
-            ray_cube: images.add(self.ray_cube),
-            sphere_lut: images.add(self.sphere_lut),
-        };
-        app.insert_resource(fixture);
+        let fixtures = captures.into_iter().enumerate().map(|(index, capture)| LocalLightFixture {
+            params: capture.params,
+            ready: index != 0 || locator.is_none(),
+            ray_cube: images.add(capture.ray_cube),
+            sphere_lut: images.add(capture.sphere_lut),
+        }).collect();
+        app.insert_resource(LocalLightFixtures(fixtures));
         if let Some(locator) = locator {
             app.insert_resource(LiveFixture {
                 locator,
@@ -206,7 +209,7 @@ fn point_range(color_radius: Vec4, cap: f32) -> (f32, f32) {
 
 fn resolve_locator(
     live: Res<LiveFixture>,
-    mut fixture: ResMut<LocalLightFixture>,
+    mut fixtures: ResMut<LocalLightFixtures>,
     objects: Res<Objects>,
     models: Res<ModelLibrary>,
     environment: Res<Environment>,
@@ -217,9 +220,10 @@ fn resolve_locator(
     mut exit: MessageWriter<AppExit>,
 ) {
     const MATCH_TOLERANCE: f32 = 0.01;
-    if fixture.ready || !objects.is_settled() || loading.is_loading() {
+    if fixtures.0[0].ready || !objects.is_settled() || loading.is_loading() {
         return;
     }
+    let fixture = &mut fixtures.0[0];
     let Ok(camera) = cameras.single() else {
         return;
     };
@@ -295,7 +299,7 @@ fn resolve_locator(
     fixture.params.gate_params.y = reciprocal_squared_range;
     fixture.params.light_world = center.extend(1.0);
     if let Some(terrain) = &live.terrain {
-        rebuild_terrain_occlusion(&mut fixture, &mut images, terrain, *center);
+        rebuild_terrain_occlusion(fixture, &mut images, terrain, *center);
     }
     fixture.ready = true;
     info!(
