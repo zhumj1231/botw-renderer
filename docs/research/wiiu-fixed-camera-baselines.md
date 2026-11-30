@@ -85,6 +85,32 @@ The default registered recipe also passes its measured cloud offset.
 `BOTW_RENDERER_CAPTURE_PATTERN=renderer-registered-%d_capture.rdc`
 recognizes the registered output in the stage validator.
 
+### Registered presented-image checkpoint
+
+Vulkan viewer build `24dee17`, registered mode, warmed precipitation
+where applicable. This is a single comparable rerun with the default
+live renderer plus the registered 142924 cloud offset. It excludes the
+separate moisture, local-light, and vegetation A/B fixtures.
+
+| Pair | Frame | Full-frame RGB MAE (8-bit codes) | Pixel MAE 90th percentile (8-bit codes) |
+| --- | ---: | ---: | ---: |
+| Tarrey | 4188 | 12.555 | 27.67 |
+| Tarrey | 12902 | 17.680 | 29.33 |
+| Hillside | 78333 | 12.607 | 27.33 |
+| Hillside | 85916 | 9.163 | 18.00 |
+| Snow | 133790 | 12.773 | 27.33 |
+| Snow | 142924 | 11.471 | 30.67 |
+
+These scores compare all RGB channels of the 1280×720 presented PNGs,
+including the original HUD and moving entities. The pixel percentile
+uses mean absolute RGB error per pixel. Pair acceptance still requires
+visual inspection and matched-receiver evidence. Tarrey night shows the
+largest full-frame error, with mean signed RGB error
+`(-11.05, -15.80, -9.15)` codes (viewer minus original). The
+[night moisture control](#tarrey-night-ad-hoc-fog-input) already reduces
+a major part of that visible error. Recover the upstream live input
+before treating its camera-specific setting as a general fix.
+
 Run [validate_day_night_stages.py](../../tools/research/validate_day_night_stages.py)
 with `BOTW_DAY_NIGHT_DIR` pointing to the weather captures,
 `BOTW_FOG_OUT` to viewer captures, `BOTW_DAY_NIGHT_FRAMES=78333,85916,133790,142924`,

@@ -45,9 +45,10 @@ the Tarrey controls show a different height component. Use the
 to trace that input alongside the remaining local mist and foreground
 grass differences. A native shader dropout and exact asset fingerprint
 identify the [low mist as FieldHaze_Plus](docs/research/wiiu-fixed-camera-baselines.md#snow-night-localized-fieldhaze_plus).
-The independent baked turf probe supplies live
-ground cover and has 4,335 versus 16,011 original foreground depth
-pixels. Match its density and albedo before enabling it by default.
+The separate baked turf probe supplies 4,335 foreground depth pixels.
+The per-bin turf fixture reaches 15,145 versus 16,011 original pixels,
+with 3,369 in common. Use the [spatial coverage control](docs/research/wiiu-fixed-camera-baselines.md#spatial-coverage-and-the-shorter-scatter-layer)
+to compare blade placement and terrain inputs.
 
 The hillside rain [wetness readback](docs/research/wiiu-fixed-camera-baselines.md#rain-terrain-cover-and-the-wetness-residual)
 separates the depth-of-sky quarter map, cover gate and noise pulse.
