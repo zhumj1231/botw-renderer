@@ -108,6 +108,8 @@ establish a whole-module visual score.
 
 The [experiment appendix](experiment-appendix.md) maps comparison figures,
 rejected hypotheses and reproduction notes to the seven research items.
+Start with the [pixel-difference heatmap method](experiment-appendix.md#a0-pixel-difference-heatmaps-for-registered-images)
+to compare registered screenshots or pass readbacks.
 
 **Checkpoint: 2026-11-29.** None of the three fixed-camera pairs below has
 met end-to-end visual acceptance. This table covers representative outdoor

@@ -12,6 +12,66 @@ The Git checkout carries this appendix, the capture identifiers and the
 comparison code. Original captures and figure PNGs come from the local
 evidence set and can be carried separately to another machine.
 
+## A0. Pixel-difference heatmaps for registered images
+
+A heatmap answers where two renders differ. The reference and candidate
+should have the same camera pose, projection, viewport, resolution,
+exposure and color encoding when those inputs are held fixed. Check the
+original-size images before downsampling the comparison sheet. A small
+camera or viewport offset lights up object outlines even when their
+shading agrees.
+
+For two presented RGB8 images, compute the signed difference
+`candidate − reference` in a signed type. Average the absolute RGB
+differences at each pixel to get a scalar error in 8-bit codes. The
+Tarrey figure displays that scalar as `(clamp(4e), clamp(2e), 0)`,
+with each channel clamped to 0–255. This palette makes small differences
+visible. Large errors saturate, so use the same palette and gain when
+comparing heatmaps. Use the original numeric differences for statistics.
+
+```python
+import numpy as np
+from PIL import Image
+
+def read_rgb(path):
+    return np.asarray(Image.open(path).convert("RGB"), dtype=np.int16)
+
+reference = read_rgb("reference.png")
+candidate = read_rgb("candidate.png")
+if reference.shape != candidate.shape:
+    raise ValueError("Compare images at the same resolution")
+delta = candidate - reference
+error = np.abs(delta).mean(axis=2)
+heat = np.stack((4 * error, 2 * error, np.zeros_like(error)), axis=2)
+Image.fromarray(np.clip(heat, 0, 255).astype(np.uint8)).save("difference.png")
+print("RGB MAE (8-bit codes)", error.mean())
+print("Signed RGB bias (8-bit codes)", delta.mean(axis=(0, 1)))
+print("Pixel mean error P90 (8-bit codes)", np.percentile(error, 90))
+```
+
+Use the full image to find hotspots, then measure fixed rectangles or
+masks with pixel counts. Select corresponding receivers for shader
+comparisons by intersecting depth and material class masks. Exclude HUD,
+moving characters, and disocclusions where the question is shading
+agreement. Keep such differences visible in a whole-frame map when
+the question is final appearance. For an A/B, reuse the same mask and
+report the signed bias alongside MAE to distinguish darker and lighter
+regions. Presented RGB8 error measures displayed differences in code
+values. For pass-level HDR comparisons, decode each target to the same
+linear color space and report errors in those linear units.
+
+In Tarrey night 12902, the source image is top left, the viewer with
+observed moisture is top right, and the absolute difference is bottom
+left. HUD and player produce bright shapes. Among scene features, the
+embers region has 48.56 RGB8 MAE and the lamp pool has 24.68, compared
+with 8.38 in the open-sky rectangle. The lamp pool's signed RGB bias is
+`(-30.45, -20.73, -13.44)`, which directs the next render-pass audit
+toward missing or weaker local illumination. A heatmap locates the
+effect. Pass readbacks and controlled input changes establish its cause.
+
+[Local Tarrey comparison](../../captures/research-figures/tarrey-night-observed-moisture-heatmap.png) ·
+[Fixed-camera inputs and A/B results](wiiu-fixed-camera-baselines.md#registered-presented-image-checkpoint)
+
 ## A1. Shadow cascades and the depth interval
 
 The first projection check assumed that the two outer cascades cover all
