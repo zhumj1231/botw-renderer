@@ -2996,7 +2996,7 @@ Export the usual E11040 fixture, then set
 registered 12902 camera, `--air-moisture 28.15956`, and repeat
 `--local-light-fixture <json>` to pass both into the independent
 renderer. For the order control, supply the two fixture paths in
-reverse. The optional live locator resolves the first fixture.
+reverse. Pass optional live locators in fixture order.
 This run uses the two captured parameter and texture sets.
 
 RenderDoc finds different uniform buffers for E22433/E22447 in the
@@ -3024,6 +3024,42 @@ lamp pool. Both native centers map to different instances of
 Resolve their live locators and occlusion next. The stage report
 `lamp-stages.json`, two-attachment A/B `lamp-ab-summary.json`,
 and the four viewer images are local under the `two-lamp` run.
+
+##### Live locators and occlusion for both lamps
+
+Use the bake with locational light rig metadata and model locators.
+Give both fixtures the selector
+`TwnObj_Village_IchikaraLamp_A_06/IC_Po_OrangeRamp_E` by repeating
+`--local-light-fixture-locator`. Each fixture resolves its own
+instance using its capture center and the 1 cm match tolerance.
+The range, radial falloff and screen attenuation are rebuilt for
+each resolved center. With `BOTW_LOCAL_LIGHT_TERRAIN_RAYS=1`, each
+light also receives a new R8 cube and world AABB from the baked
+heightfield. The sphere LUT and radiance still come from the
+registered fixture in this experiment.
+
+| Vulkan readback | E11040 lamp | E11050 lamp |
+| --- | ---: | ---: |
+| Live center error from original (mm) | 0.563 | 0.585 |
+| Terrain-only R8 matches (of 54) | 30 | 30 |
+| Original hits missed by terrain-only | 20 | 18 |
+| Additional terrain-only hits | 0 | 0 |
+| MAE on jointly blocked rays (R8 codes) | 3.154 | 15.889 |
+| Heightfield AABB floor below original (mm) | 4.97 | 14.62 |
+
+The recorded-cube locator control matches all 54 R8 values for
+both lights. Terrain-only preserves down-ray code 1 for both,
+while enlarging the AABBs by several metres on their open sides.
+The paired recorded screenshot is byte-identical across the basic
+and locational-metadata bakes. In the lamp-pool rectangle,
+presented RGB MAE is 21.062 codes with captured parameters,
+21.063 with live locators, and 21.056 with live locators and terrain
+rays. No pixel in either live control differs from the paired
+recorded screenshot by more than three displayed RGB codes.
+This fixed-camera result supports the locator and accumulation
+paths. Scene occluders remain necessary for faithful ray cubes.
+The local evidence is in `two-lamp/live/live-ray-cubes.json` and
+`live-light-presented.json`.
 
 #### LightPrePass two-layer draw in frame 4188
 

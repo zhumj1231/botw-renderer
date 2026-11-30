@@ -115,7 +115,7 @@ impl LocalLightCapture {
     pub fn install(
         captures: Vec<Self>,
         app: &mut App,
-        locator: Option<LocatorSelector>,
+        locators: Vec<LocatorSelector>,
         radiance: FixtureRadiance,
         sampler: HeightSampler,
     ) {
@@ -124,14 +124,14 @@ impl LocalLightCapture {
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let fixtures = captures.into_iter().enumerate().map(|(index, capture)| LocalLightFixture {
             params: capture.params,
-            ready: index != 0 || locator.is_none(),
+            ready: index >= locators.len(),
             ray_cube: images.add(capture.ray_cube),
             sphere_lut: images.add(capture.sphere_lut),
         }).collect();
         app.insert_resource(LocalLightFixtures(fixtures));
-        if let Some(locator) = locator {
+        if !locators.is_empty() {
             app.insert_resource(LiveFixture {
-                locator,
+                locators,
                 radiance,
                 terrain: terrain_rays.then_some(sampler),
             })
@@ -169,7 +169,7 @@ impl FixtureRadiance {
 
 #[derive(Resource)]
 struct LiveFixture {
-    locator: LocatorSelector,
+    locators: Vec<LocatorSelector>,
     radiance: FixtureRadiance,
     terrain: Option<HeightSampler>,
 }
@@ -220,92 +220,98 @@ fn resolve_locator(
     mut exit: MessageWriter<AppExit>,
 ) {
     const MATCH_TOLERANCE: f32 = 0.01;
-    if fixtures.0[0].ready || !objects.is_settled() || loading.is_loading() {
+    if !objects.is_settled()
+        || loading.is_loading()
+        || fixtures.0.iter().take(live.locators.len()).all(|fixture| fixture.ready)
+    {
         return;
     }
-    let fixture = &mut fixtures.0[0];
     let Ok(camera) = cameras.single() else {
         return;
     };
-    let captured = fixture.params.light_world.truncate();
-    let selector = &live.locator;
-    let mut matches = Vec::new();
-    for (actor, transform) in &placed {
-        if actor.0.as_ref() != selector.actor.as_str() {
+    for (fixture, selector) in fixtures.0.iter_mut().zip(&live.locators) {
+        if fixture.ready {
             continue;
         }
-        for (_, model, locator) in models.point_light_locators(&actor.0) {
-            if !matches_prefix(&locator.name, &selector.prefix) {
+        let captured = fixture.params.light_world.truncate();
+        let mut matches = Vec::new();
+        for (actor, transform) in &placed {
+            if actor.0.as_ref() != selector.actor.as_str() {
                 continue;
             }
-            let center = (transform.to_matrix()
-                * Mat4::from_cols_array(&locator.model_from_locator))
-                .w_axis
-                .truncate();
-            if center.distance(captured) > MATCH_TOLERANCE {
-                continue;
-            }
-            if let ProfileMatch::Matched { profile } =
-                match_profile(&environment.renderer.locational_lights, model, &locator.name)
-            {
-                matches.push((model, locator.name.as_str(), center, profile.authored));
+            for (_, model, locator) in models.point_light_locators(&actor.0) {
+                if !matches_prefix(&locator.name, &selector.prefix) {
+                    continue;
+                }
+                let center = (transform.to_matrix()
+                    * Mat4::from_cols_array(&locator.model_from_locator))
+                    .w_axis
+                    .truncate();
+                if center.distance(captured) > MATCH_TOLERANCE {
+                    continue;
+                }
+                if let ProfileMatch::Matched { profile } =
+                    match_profile(&environment.renderer.locational_lights, model, &locator.name)
+                {
+                    matches.push((model, locator.name.as_str(), center, profile.authored));
+                }
             }
         }
-    }
-    let [(model, locator, center, rig)] = matches.as_slice() else {
-        error!(
-            "local-light hybrid fixture: {}/{} found {} uniquely profiled locators within {MATCH_TOLERANCE} m of capture center {captured}",
-            selector.actor, selector.prefix, matches.len(),
-        );
-        exit.write(AppExit::error());
-        return;
-    };
-    let captured_color = fixture.params.color_radius;
-    if live.radiance != FixtureRadiance::Captured {
-        let intensity = match live.radiance {
-            FixtureRadiance::Matched => captured_color.truncate().dot(LUMA) * captured_color.w.powi(2),
-            FixtureRadiance::Authored => rig.intensity,
-            FixtureRadiance::Captured => unreachable!(),
-        };
-        let Some(radiance) = authored_sphere_luminance(rig, intensity) else {
-            error!("local-light hybrid fixture: {model}/{locator} has invalid authored radiance");
+        let [(model, locator, center, rig)] = matches.as_slice() else {
+            error!(
+                "local-light hybrid fixture: {}/{} found {} uniquely profiled locators within {MATCH_TOLERANCE} m of capture center {captured}",
+                selector.actor, selector.prefix, matches.len(),
+            );
             exit.write(AppExit::error());
             return;
         };
-        fixture.params.color_radius = radiance;
-        info!("local-light hybrid fixture: {:?} intensity {intensity:.6}, P3 {radiance}",
-              live.radiance);
+        let captured_color = fixture.params.color_radius;
+        if live.radiance != FixtureRadiance::Captured {
+            let intensity = match live.radiance {
+                FixtureRadiance::Matched => captured_color.truncate().dot(LUMA) * captured_color.w.powi(2),
+                FixtureRadiance::Authored => rig.intensity,
+                FixtureRadiance::Captured => unreachable!(),
+            };
+            let Some(radiance) = authored_sphere_luminance(rig, intensity) else {
+                error!("local-light hybrid fixture: {model}/{locator} has invalid authored radiance");
+                exit.write(AppExit::error());
+                return;
+            };
+            fixture.params.color_radius = radiance;
+            info!("local-light hybrid fixture: {:?} intensity {intensity:.6}, P3 {radiance}",
+                  live.radiance);
+        }
+        let view_center = camera.to_matrix().inverse().transform_point3(*center);
+        let (range, reciprocal_squared_range) = point_range(
+            fixture.params.color_radius,
+            fixture.params.gate_params.z,
+        );
+        if !view_center.is_finite() || view_center.z.abs() < 1e-4 || range <= 0.0
+            || !reciprocal_squared_range.is_finite() || reciprocal_squared_range <= 0.0
+        {
+            error!("local-light hybrid fixture: cannot derive screen attenuation for live camera and capture range");
+            exit.write(AppExit::error());
+            return;
+        }
+        // P[6].xy = Cview.xy / Cview.z and P[6].z = (Cview.z / P[0].x)^2.
+        fixture.params.screen_attenuation = Vec4::new(
+            view_center.x / view_center.z,
+            view_center.y / view_center.z,
+            (view_center.z / range).powi(2),
+            fixture.params.screen_attenuation.w,
+        );
+        fixture.params.gate_params.x = range;
+        fixture.params.gate_params.y = reciprocal_squared_range;
+        fixture.params.light_world = center.extend(1.0);
+        if let Some(terrain) = &live.terrain {
+            rebuild_terrain_occlusion(fixture, &mut images, terrain, *center);
+        }
+        fixture.ready = true;
+        info!(
+            "local-light hybrid fixture: {model}/{locator} at {center}, {:.6} m from capture center; rebuilt range {range:.6} m, captured sphere LUT retained",
+            center.distance(captured),
+        );
     }
-    let view_center = camera.to_matrix().inverse().transform_point3(*center);
-    let (range, reciprocal_squared_range) = point_range(
-        fixture.params.color_radius,
-        fixture.params.gate_params.z,
-    );
-    if !view_center.is_finite() || view_center.z.abs() < 1e-4 || range <= 0.0
-        || !reciprocal_squared_range.is_finite() || reciprocal_squared_range <= 0.0
-    {
-        error!("local-light hybrid fixture: cannot derive screen attenuation for live camera and capture range");
-        exit.write(AppExit::error());
-        return;
-    }
-    // P[6].xy = Cview.xy / Cview.z and P[6].z = (Cview.z / P[0].x)^2.
-    fixture.params.screen_attenuation = Vec4::new(
-        view_center.x / view_center.z,
-        view_center.y / view_center.z,
-        (view_center.z / range).powi(2),
-        fixture.params.screen_attenuation.w,
-    );
-    fixture.params.gate_params.x = range;
-    fixture.params.gate_params.y = reciprocal_squared_range;
-    fixture.params.light_world = center.extend(1.0);
-    if let Some(terrain) = &live.terrain {
-        rebuild_terrain_occlusion(fixture, &mut images, terrain, *center);
-    }
-    fixture.ready = true;
-    info!(
-        "local-light hybrid fixture: {model}/{locator} at {center}, {:.6} m from capture center; rebuilt range {range:.6} m, captured sphere LUT retained",
-        center.distance(captured),
-    );
 }
 
 /// SI-LGT-TERRAIN-RAYS: use the baked heightfield as the only ray blocker.

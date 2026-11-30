@@ -104,7 +104,7 @@ usage: render [options]
   --field-grass-gbuffer  include live blades and tufts in the experimental field G-buffer
   --local-light-test  add synthetic two-layer lighting with --terrain-deferred
   --local-light-fixture <json>  replay a captured sphere light with --terrain-deferred (repeatable)
-  --local-light-fixture-locator <actor>/<prefix>  resolve the first fixture against a live locator
+  --local-light-fixture-locator <actor>/<prefix>  resolve a fixture against a live locator (in fixture order)
   --local-light-fixture-repack <matched|authored>  repack the capture fixture's radiance from the live profile
   --locational-light-audit <json>  list authored light rigs and live model locators with --screenshot
   --field-haze-plus-probe x,y,z,yaw  spawn the baked emitter at an explicit world transform
@@ -139,7 +139,7 @@ const FLY_SPEED: f32 = 60.0;
 struct Args {
     local_light_test: bool,
     local_light_fixtures: Vec<PathBuf>,
-    local_light_fixture_locator: Option<local_light_fixture::LocatorSelector>,
+    local_light_fixture_locators: Vec<local_light_fixture::LocatorSelector>,
     local_light_fixture_radiance: local_light_fixture::FixtureRadiance,
     locational_light_audit: Option<PathBuf>,
     field_haze_plus_probe: Option<Transform>,
@@ -217,7 +217,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         field_grass_gbuffer: false,
         local_light_test: false,
         local_light_fixtures: Vec::new(),
-        local_light_fixture_locator: None,
+        local_light_fixture_locators: Vec::new(),
         local_light_fixture_radiance: Default::default(),
         locational_light_audit: None,
         field_haze_plus_probe: None,
@@ -364,7 +364,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--local-light-test" => args.local_light_test = true,
             "--local-light-fixture" => args.local_light_fixtures.push(value()?.into()),
             "--local-light-fixture-locator" => {
-                args.local_light_fixture_locator = Some(local_light_fixture::LocatorSelector::parse(&value()?)?);
+                args.local_light_fixture_locators.push(local_light_fixture::LocatorSelector::parse(&value()?)?);
             }
             "--local-light-fixture-repack" => {
                 args.local_light_fixture_radiance = local_light_fixture::FixtureRadiance::parse(&value()?)?;
@@ -441,13 +441,16 @@ fn parse_args() -> Result<Option<Args>, String> {
             return Err("--locational-light-audit needs a separate output path".into());
         }
     }
-    if args.local_light_fixture_locator.is_some()
+    if !args.local_light_fixture_locators.is_empty()
         && (args.local_light_fixtures.is_empty() || args.camera.is_none() || args.screenshot.is_none())
     {
         return Err("--local-light-fixture-locator requires --local-light-fixture, --camera and --screenshot".into());
     }
+    if args.local_light_fixture_locators.len() > args.local_light_fixtures.len() {
+        return Err("supply at most one --local-light-fixture-locator per --local-light-fixture".into());
+    }
     if args.local_light_fixture_radiance != local_light_fixture::FixtureRadiance::Captured
-        && args.local_light_fixture_locator.is_none()
+        && args.local_light_fixture_locators.is_empty()
     {
         return Err("--local-light-fixture-repack requires --local-light-fixture-locator".into());
     }
@@ -790,7 +793,7 @@ fn main() -> AppExit {
         local_light_fixture::LocalLightCapture::install(
             local_light_fixtures,
             &mut app,
-            args.local_light_fixture_locator.clone(),
+            args.local_light_fixture_locators,
             args.local_light_fixture_radiance,
             sampler.clone(),
         );
