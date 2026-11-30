@@ -99,6 +99,7 @@ usage: render [options]
   --terrain-gbuffer  show the experimental terrain G-buffer and class depths
   --temporal-cubemap  enable experimental persistent specular cube publication
   --cube-no-feedback  omit indirect environment light from cube face cameras
+  --cube-origin x,y,z   pin cube face cameras to a world-space position
   --terrain-deferred  shade the main view's terrain through the experimental G-buffer
   --field-grass-gbuffer  include live blades and tufts in the experimental field G-buffer
   --local-light-test  add synthetic two-layer lighting with --terrain-deferred
@@ -171,6 +172,7 @@ struct Args {
     profile: bool,
     temporal_cubemap: bool,
     cube_no_feedback: bool,
+    cube_origin: Option<Vec3>,
     terrain_gbuffer: Option<terrain_gbuffer::TerrainGBuffer>,
     field_grass_gbuffer: bool,
     screenshot: Option<PathBuf>,
@@ -210,6 +212,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         profile: false,
         temporal_cubemap: false,
         cube_no_feedback: false,
+        cube_origin: None,
         terrain_gbuffer: None,
         field_grass_gbuffer: false,
         local_light_test: false,
@@ -344,6 +347,20 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--profile" => args.profile = true,
             "--temporal-cubemap" => args.temporal_cubemap = true,
             "--cube-no-feedback" => args.cube_no_feedback = true,
+            "--cube-origin" => {
+                let coordinates = value()?
+                    .split(',')
+                    .map(parse_number::<f32>)
+                    .collect::<Result<Vec<_>, _>>()?;
+                let [x, y, z] = coordinates.as_slice() else {
+                    return Err("--cube-origin needs x,y,z".into());
+                };
+                let origin = Vec3::new(*x, *y, *z);
+                if !origin.is_finite() {
+                    return Err("--cube-origin needs finite coordinates".into());
+                }
+                args.cube_origin = Some(origin);
+            }
             "--local-light-test" => args.local_light_test = true,
             "--local-light-fixture" => args.local_light_fixture = Some(value()?.into()),
             "--local-light-fixture-locator" => {
@@ -698,6 +715,7 @@ fn main() -> AppExit {
             enabled: baked_sky,
             temporal: args.temporal_cubemap,
             face_feedback: !args.cube_no_feedback,
+            origin: args.cube_origin,
         },
     );
     let world_objects = (

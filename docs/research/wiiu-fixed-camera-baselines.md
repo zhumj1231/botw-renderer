@@ -2422,6 +2422,22 @@ near-0.1 m, far-of-order-10 km projection in the other JP v208
 captures. This gives a measured world-space origin for the next
 face-render A/B. The raw draw is upstream of the sampled PS7 texture.
 
+The viewer rendered the same frozen baseline twice, changing only the
+cube-face camera origin using
+`--cube-origin 3186.06434,302.83846,-1651.25449`. The solid-angle
+weighted per-texel RGB MAE between viewer variants was
+`(0.08879, 0.05956, 0.03562)` at mip 0 and
+`(0.01504, 0.00871, 0.00629)` at the 8×8 ambient mip. Despite the raw
+texel differences, mean blue increased by 0.00319 and 0.00371
+respectively, increasing the difference from the original. Final
+8-bit RGB MAE between variants was `(0.121, 0.077, 0.106)` codes.
+194 of 921,600 pixels changed by more than three RGB codes in any
+channel. This comparison uses face coordinates, including parallax
+and visibility changes. It justifies keeping the measured origin as
+a diagnostic while deferring camera-placement fitting for this
+color error. The local report is
+`field-ambient-78333/origin-ab/feedback-summary.json`.
+
 #### Field composition with matched G-buffer receivers
 
 Used `validate_day_night_stages.py` with

@@ -82,17 +82,25 @@ pub struct CubeMapPlugin {
     pub temporal: bool,
     /// Let face geometry receive indirect light from the published cube.
     pub face_feedback: bool,
+    /// Fixed origin for a registered comparison.
+    pub origin: Option<Vec3>,
 }
 
 #[derive(Resource)]
-struct FaceFeedback(bool);
+struct FaceSettings {
+    feedback: bool,
+    origin: Option<Vec3>,
+}
 
 impl Plugin for CubeMapPlugin {
     fn build(&self, app: &mut App) {
         if !self.enabled {
             return;
         }
-        app.insert_resource(FaceFeedback(self.face_feedback)).add_plugins((
+        app.insert_resource(FaceSettings {
+            feedback: self.face_feedback,
+            origin: self.origin,
+        }).add_plugins((
             ExtractResourcePlugin::<CubeTargets>::default(),
             ExtractResourcePlugin::<DrawnFace>::default(),
         ))
@@ -276,7 +284,7 @@ fn spawn_faces(
 /// strength with the view's.
 fn follow_view(
     mut frame: Local<u32>,
-    feedback: Res<FaceFeedback>,
+    settings: Res<FaceSettings>,
     mut drawn_face: ResMut<DrawnFace>,
     mut commands: Commands,
     mut views: Query<
@@ -312,12 +320,13 @@ fn follow_view(
     let drawn = (*frame % 6) as u8;
     *frame = frame.wrapping_add(1);
     drawn_face.0 = Some(drawn);
+    let origin = settings.origin.unwrap_or_else(|| view.translation());
     for (entity, face, mut camera, mut transform, mut face_exposure, face_light) in &mut faces {
         let (forward, up) = face_axes(face.0);
-        *transform = Transform::from_translation(view.translation()).looking_to(forward, up);
+        *transform = Transform::from_translation(origin).looking_to(forward, up);
         camera.is_active = face.0 == drawn;
         *face_exposure = exposure;
-        if !feedback.0 {
+        if !settings.feedback {
             continue;
         }
         // The faces are lit by the cube map drawn so far, like the view.
