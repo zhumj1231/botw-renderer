@@ -2322,6 +2322,32 @@ exposure conversion and LightAnalyzer inputs still need separate
 comparison before choosing a runtime change. Direct sunlight is
 written as visibility in Pre-Shading and applied at composition.
 
+A viewer-only sweep on the same E23329 replay and 50 samples
+keeps the cube texture and LightAnalyzer mean intact. The shader
+patches the `cube_at` sample LOD, direction or final RGB scale.
+With a 256-pixel, nine-level cube, the stock ambient lookup is
+mip 5. The original's 64-pixel cubemap uses mip 3. Both are
+nominally 8-pixel faces, with different filter chains.
+
+| Viewer cube lookup at E23329 | R MAE | G MAE | B MAE |
+| --- | ---: | ---: | ---: |
+| Stock | 0.04264 | 0.01361 | 0.10441 |
+| One mip finer | 0.09585 | 0.01697 | 0.10943 |
+| One mip coarser | 0.01446 | 0.01008 | 0.11567 |
+| Two mips coarser | 0.12077 | 0.05619 | 0.04898 |
+| Remove Z flip | 0.04388 | 0.02052 | 0.09983 |
+| Flip X instead | 0.09727 | 0.02170 | 0.10487 |
+| Flip Y instead | 0.16953 | 0.13200 | 0.03880 |
+| Half sampled RGB | 0.13751 | 0.09451 | 0.01510 |
+| Twice sampled RGB | 0.16129 | 0.17428 | 0.32225 |
+
+The no-op round trip and restoration are byte-identical.
+Coarser sampling or reducing exposure can reduce one channel at
+the expense of others. The shared RGB control produces a much
+smaller residual. The next comparison is the incoming scene
+cubemap and its mip generator before applying the shader's
+exposure and LightAnalyzer normalization.
+
 #### Field composition with matched G-buffer receivers
 
 Used `validate_day_night_stages.py` with
