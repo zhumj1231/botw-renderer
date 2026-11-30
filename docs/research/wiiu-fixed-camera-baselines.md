@@ -111,6 +111,49 @@ largest full-frame error, with mean signed RGB error
 a major part of that visible error. Recover the upstream live input
 before treating its camera-specific setting as a general fix.
 
+Add `-ObservedMoisture` to the same runner to supply the original
+field-fog amplitude as `--air-moisture`. This creates
+`renderer-registered-moisture-<frame>` output, which can be compared
+alongside the default registered images. The actual renderer computes
+its normal fog inputs from the supplied percent.
+
+| Frame | Moisture (%) | Default RGB MAE (8-bit codes) | Observed moisture RGB MAE (8-bit codes) |
+| ---: | ---: | ---: | ---: |
+| 4188 | 16.20297 | 12.555 | 13.341 |
+| 12902 | 28.15956 | 17.680 | 11.817 |
+| 78333 | 8.682099 | 12.607 | 15.285 |
+| 85916 | 50.63931 | 9.163 | 9.014 |
+| 133790 | 80.0 | 12.773 | 14.708 |
+| 142924 | 60.0 | 11.471 | 11.471 |
+
+The two 142924 images are identical. For frame 12902 mean signed
+RGB error changes from `(-11.05, -15.80, -9.15)` to
+`(-4.71, -5.24, -0.07)` codes. The three increases in full-frame
+MAE are useful controls for tracking the remaining sky, surface and
+compositing differences. Keep the live weather path and the observed
+input A/B both available.
+
+At both Tarrey and Hillside the local ecosystem lookup resolves
+`TamourPlainClimate` (index 8, `FogType=0`), with a 7.5–37.5%
+base moisture range. Under a settled clear-weather assumption and
+with no retained rain contribution, the 4188 and 12902 observations
+imply hourly roll fractions of about 0.2901 and 0.6887. The actual
+roll, previous state and weather retention remain unobserved.
+At Wii U JP v208 `0x0365d318–0x0365d348`, the roll uses the global
+RNG pointer at `0x1046c948`, the xorshift step `0x030c499c`,
+and a mantissa conversion. The viewer currently derives its roll
+from a local day/hour/climate hash. Switch 1.5.0 provides separate
+corroboration for the global random call and morning bias in
+[`TempMgr::calcRandomMoisture`](https://github.com/zeldaret/botw/blob/master/src/KingSystem/World/worldTempMgr.cpp).
+
+The snow-day percentage comes from native E11337, where Pre-Shading
+uses the same shader as 4188. The native vec4 25.w gives
+`0.600000024` and vec4 18.z gives the corresponding exponent
+`2.880000114`. Frame 78333's measured exponent of 0.5 is at the
+shader input floor. Use the table for fixed-state comparisons.
+Validating the live producer requires a traced hourly transition
+with the current moisture, target draw, weather hold and clock.
+
 Run [validate_day_night_stages.py](../../tools/research/validate_day_night_stages.py)
 with `BOTW_DAY_NIGHT_DIR` pointing to the weather captures,
 `BOTW_FOG_OUT` to viewer captures, `BOTW_DAY_NIGHT_FRAMES=78333,85916,133790,142924`,

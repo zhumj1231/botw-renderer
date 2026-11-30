@@ -7,7 +7,8 @@ param(
     [ValidateSet(4188, 12902, 78333, 85916, 133790, 142924)] [int[]] $Frame = @(4188, 12902, 78333, 85916, 133790, 142924),
     [ValidateSet('registered', 'stock')] [string] $Mode = 'registered',
     [string] $RenderDocCmd,
-    [switch] $WarmPrecipitation
+    [switch] $WarmPrecipitation,
+    [switch] $ObservedMoisture
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,6 +30,23 @@ $cases = @{
     142924 = @{ Assets = $snow; Place = 'dungeon087'; Time = '09:05'; Weather = 'bluesky'; Pose = $snowPose }
 }
 
+# Field-fog amplitude from the matching original capture, converted to percent.
+$observedMoisturePercent = @{
+    4188 = '16.20297'
+    12902 = '28.15956'
+    78333 = '8.682099'
+    85916 = '50.63931'
+    133790 = '80.0'
+    142924 = '60.0'
+}
+if ($ObservedMoisture) {
+    $missing = @($Frame | Where-Object { !$observedMoisturePercent.ContainsKey($_) })
+    if ($missing.Count) {
+        throw "Observed field moisture unavailable for frame(s): $($missing -join ', ')"
+    }
+}
+$label = if ($ObservedMoisture) { "$Mode-moisture" } else { $Mode }
+
 $previousBackend = $env:WGPU_BACKEND
 $previousCorner = $env:BOTW_RENDERER_AO_CORNER
 $previousTemp = $env:TEMP
@@ -40,11 +58,11 @@ try {
     $env:TMP = $out
     foreach ($id in $Frame) {
         $case = $cases[$id]
-        $stem = Join-Path $out "renderer-$Mode-$id"
+        $stem = Join-Path $out "renderer-$label-$id"
         $shot = "$stem.png"
         $rdc = "${stem}_capture.rdc"
         if ((Test-Path -LiteralPath $shot) -or ($launcher -and (Test-Path -LiteralPath $rdc))) {
-            throw "Output already exists for $Mode frame $id. Use a fresh output directory."
+            throw "Output already exists for $label frame $id. Use a fresh output directory."
         }
         $renderArgs = @(
             '--assets', $case.Assets, '--place', $case.Place, '--camera', $case.Pose,
@@ -54,10 +72,13 @@ try {
         if ($Mode -eq 'registered' -and $id -eq 142924) {
             $renderArgs += @('--cloud-shadow-offset', '-0.717248672,-0.063380493')
         }
+        if ($ObservedMoisture) {
+            $renderArgs += @('--air-moisture', $observedMoisturePercent[$id])
+        }
         if ($WarmPrecipitation -and $case.Weather -in 'rain', 'snow') {
             $renderArgs += '--warm-precipitation'
         }
-        Write-Host "Rendering $Mode frame $id ($($case.Time), $($case.Weather))"
+        Write-Host "Rendering $label frame $id ($($case.Time), $($case.Weather))"
         if ($launcher) {
             & $launcher capture -w -c $stem -d (Split-Path -Parent $rendererPath) $rendererPath @renderArgs --renderdoc
         } else {
