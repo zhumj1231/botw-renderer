@@ -2900,6 +2900,55 @@ Trace the emission combiner and the shaded scene contribution before
 fitting an intensity. Latched cubemap updates and local light pools
 still require separate isolation.
 
+#### Tarrey cooking-fire material and particle split
+
+In 12902 the orange feature below the near lamp is the cooking
+fire. Use the full-resolution rectangle `[986,1075) × [430,493)`
+from the [pixel-difference heatmap](experiment-appendix.md#a0-pixel-difference-heatmaps-for-registered-images).
+The initial viewer under observed moisture has 48.56 displayed
+RGB8 MAE in that crop. At pixel (1049,463), the original displayed
+RGB is (255,206,0) and the viewer is (36,52,52).
+
+At native E5513, slot 5 is the emission target. The same image
+`tex_f5c7b800_fmt0816` is reused later as display-input HDR at
+E12258. Interpret Pixel History relative to each target lifetime.
+At (1049,463) opaque draw E2921 writes emission (7.5,0.59375,0).
+Its 3,072 indices match the high-detail `CookSet_A/Mt_Body`
+primitive. The bound PS3 BC1 sRGB mip 0 matches the decompressed
+`CookSet_A_Alb.ktx2` mip byte-for-byte. The pixel program
+samples the PS6 BC4 mask and writes
+`PS6.r × uf_remappedPS[0].rgb × uf_remappedPS[2].x` to slot 5.
+The three captured color components are (24.36501,1.93650,0),
+and the final scalar is 1. The local bake retains the
+`_e0 → CookSet_A_Emm` sampler assignment, with an empty emissive
+texture and zero emission in the cooked material. The original
+authoring or actor-time state that selects the live emission
+branch remains to be traced.
+
+An isolated asset overlay repacked the captured PS6 mip chain
+as a grayscale RGB mask and set just this material's measured
+emission. With the standard live renderer and the 12902 camera,
+the crop MAE drops from 48.56 to 42.17 RGB8 codes and whole-image
+MAE from 11.817 to 11.770. Pixel (1049,463) reaches (255,142,0).
+The overlay is a fixed-input control, with all derived data local.
+It leaves the source bake intact.
+
+A distinct forward effects draw, E11818, uses
+`SrcAlpha, OneMinusSrcAlpha` and changes this pixel's HDR from
+(6.5,0.53125,0.01392) to (11.25,1.125,0.14844). At (1021,462)
+it changes HDR from (4.4375,0.5,0.10352) to
+(11.625,1.09375,0.21094), with a further change at E11822.
+Both draws bind the authored `GameResident` texture pair
+`fe827e34` and `7f730a68` by exact mip-0 hashes. The same pair is
+used by multiple emitter sets, including `Chemical_Fire`; the
+texture pair alone leaves the exact emitter and actor binding
+open. Match the vertex program and emitter transform before
+playing the effect through the scene runtime.
+
+Local evidence under the `fire` run includes
+`native-fire-pixel-history.json`, `fire-material-readback.json`,
+`fire-effect-texture-matches.json` and `cookset-material-ab.json`.
+
 #### Tarrey night ad hoc fog input
 
 The latest 12902 fixed-camera run compares native Pre-Shading E9763
