@@ -2296,6 +2296,32 @@ These observations isolate a blue input difference even on lit
 receivers. Use the lighting setup and probe inputs on that cohort
 for the next A/B, with material and guide weights fixed.
 
+A second 78333 replay isolates the directional cube sample. The
+Wii U Pre-Shading Diffuse draw is E12655. In its Cemu-translated
+fragment shader, replace the first PS7 `textureLod` RGB result with
+linear (0.08, 0.04, 0.02), preserving the downstream LightAnalyzer
+scale, haze, AO and world-sky inputs. The second PS7 lookup is a
+separate control. On the viewer's dual-UV FMAT capture at E23329,
+return the same triplet from its directional cube helper after
+the original radiance conversion. The viewer's separately
+produced cube mean remains live. Both shaders round-trip byte
+for byte as unmodified GLSL and restore their stock Diffuse
+buffers after replacement.
+
+| Common lit 78333 cohort, native interpolation weights | R MAE | G MAE | B MAE |
+| --- | ---: | ---: | ---: |
+| Stock on both sides | 0.04264 | 0.01361 | 0.10441 |
+| Only the second native PS7 lookup overridden | 0.04264 | 0.01361 | 0.10441 |
+| First native PS7 lookup and viewer directional helper use the common RGB | 0.01245 | 0.00545 | 0.00248 |
+
+All rows cover the same 50 G-buffer-matched, sun-lit pixels. The
+common input reduces blue MAE by 97.6% on this tested cohort.
+This isolates sensitivity to the sampled cube radiance. The
+constant is a diagnostic. Probe refresh, sampling direction, mip,
+exposure conversion and LightAnalyzer inputs still need separate
+comparison before choosing a runtime change. Direct sunlight is
+written as visibility in Pre-Shading and applied at composition.
+
 #### Field composition with matched G-buffer receivers
 
 Used `validate_day_night_stages.py` with
