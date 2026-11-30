@@ -108,6 +108,7 @@ usage: render [options]
   --local-light-fixture-repack <matched|authored>  repack the capture fixture's radiance from the live profile
   --locational-light-audit <json>  list authored light rigs and live model locators with --screenshot
   --field-haze-plus-probe x,y,z,yaw  spawn the baked emitter at an explicit world transform
+  --field-haze-probe-emission <ratio>  scale the direct probe's emission rate (0–1)
   --player-haze-root x,y,z,yaw,speed  evaluate field haze from the player Root and ELink speed
   --field-haze-warm-step <ticks> use a fixed positive step for the haze probe warmup
   --field-haze-warm-time <ticks> override the haze probe warmup duration (1–480)
@@ -143,6 +144,7 @@ struct Args {
     local_light_fixture_radiance: local_light_fixture::FixtureRadiance,
     locational_light_audit: Option<PathBuf>,
     field_haze_plus_probe: Option<Transform>,
+    field_haze_probe_emission: Option<f32>,
     player_haze_root: Option<(Transform, f32)>,
     field_haze_warm_step: Option<i32>,
     field_haze_warm_time: Option<i32>,
@@ -221,6 +223,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         local_light_fixture_radiance: Default::default(),
         locational_light_audit: None,
         field_haze_plus_probe: None,
+        field_haze_probe_emission: None,
         player_haze_root: None,
         field_haze_warm_step: None,
         field_haze_warm_time: None,
@@ -278,6 +281,13 @@ fn parse_args() -> Result<Option<Args>, String> {
                 let root = Transform::from_xyz(*x, *y, *z)
                     .with_rotation(Quat::from_rotation_y(yaw.to_radians()));
                 args.player_haze_root = Some((root, *speed));
+            }
+            "--field-haze-probe-emission" => {
+                let ratio = parse_number::<f32>(&value()?)?;
+                if !(0.0..=1.0).contains(&ratio) {
+                    return Err("--field-haze-probe-emission needs a finite ratio from 0 to 1".into());
+                }
+                args.field_haze_probe_emission = Some(ratio);
             }
             "--field-haze-warm-step" => {
                 let step = value()?.parse::<i32>()
@@ -392,6 +402,9 @@ fn parse_args() -> Result<Option<Args>, String> {
     }
     if args.field_haze_plus_probe.is_some() && args.player_haze_root.is_some() {
         return Err("--field-haze-plus-probe and --player-haze-root select different haze sources".into());
+    }
+    if args.field_haze_probe_emission.is_some() && args.field_haze_plus_probe.is_none() {
+        return Err("--field-haze-probe-emission requires --field-haze-plus-probe".into());
     }
     let haze_warm_override = args.field_haze_warm_step.is_some() || args.field_haze_warm_time.is_some();
     if args.field_haze_plus_probe.is_none()
@@ -814,6 +827,7 @@ fn main() -> AppExit {
         effects::install_field_haze_plus_probe(
             &mut app,
             transform,
+            args.field_haze_probe_emission.unwrap_or(1.0),
             args.field_haze_warm_step.unwrap_or(1),
             args.field_haze_warm_time,
             args.field_haze_ground_projection,

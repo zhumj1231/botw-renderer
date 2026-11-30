@@ -63,8 +63,9 @@ def select_targets(replay, is_viewer):
     # and textures, and replaying every candidate is expensive.
     reduced = [
         action for action in candidates
-        if any((target := textures.get(resource)) and (target.width, target.height) == (640, 360)
-               and target.format.Name() == "R16G16B16A16_FLOAT" for resource in action.outputs)
+        if any((target.width, target.height) == (640, 360)
+               and target.format.Name() == "R16G16B16A16_FLOAT"
+               for target in map(textures.get, action.outputs) if target)
     ]
     haze = []
     for group in (reduced, candidates):

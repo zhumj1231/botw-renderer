@@ -2842,6 +2842,67 @@ to 17.15. The warmup also changes particle draws
 that can share the RNG. This is an exploratory
 appearance check with no asset or runtime default change.
 
+##### Matched snow-night particle cohort and wind
+
+A fresh ReducedBuffer run with the direct emitter's default rate
+warms 100 particles and puts its largest luminance change above
+the original low billows. On the same viewer replay, dropping
+E16714 moves displayed RGB by 15.33 codes on average over
+`y=[0,130)`, but by only 0.023 in the low-haze core rectangle
+`[710,959) × [340,509)`. Translation round trip and restoration
+match the viewer display target bit-for-bit.
+
+Read only the particle inputs at native E13818. Of 102 uploaded
+instances, 40 are live at ages 3–198 in steps of five. Their 39
+neighboring birth states advance by 14 calls each. Rewind the
+oldest Sem10.x state `0x79cc3adc` by 15 calls to get the warmup
+seed `0x46a59775`. Read the yaw from the observed birth matrix.
+It is −54.328961774° in the viewer's convention. The positive
+yaw in the earlier probe above gives the mirrored basis.
+
+Use the 133790 baseline with `--air-moisture 80`, frozen time,
+and the warmed native snow selection. The new rate control
+lets the direct emitter use the same age distribution as the
+original, including when the current Player ELink bake does not
+start this leaf for the snowy condition.
+
+```text
+BOTW_FIELD_HAZE_REDUCED=1
+BOTW_FIELD_HAZE_LCG_SEED=46a59775
+--field-haze-plus-probe -3677.6706543,254.5296783,-2803.5024414,-54.328961774
+--field-haze-probe-emission 0.5 --field-haze-warm-time 199
+```
+
+Both viewer variants match all 40 native ages, RNG states,
+and scales, and the birth matrices agree within 1.8e−7.
+The original particles move 6.180 m in XZ on average from
+birth. Transform local displacements through the birth basis.
+Fit one world-space displacement per simulation tick with
+the authored per-particle weights
+`sum(min(t/16,1)) × (1 − 0.05 × Random.x)`. This gives
+0.06789 m/tick toward west. Invert the FCSF displacement
+term using the authored 0.25 coefficient to obtain a mapped
+wind of 2.72773. The two alternating-age holdouts leave 4.47
+and 4.31 cm mean XZ errors in the constant-wind model.
+
+Set `BOTW_FIELD_HAZE_WARM_WIND=2.72773071,2.72773071,-1,0`
+and compare with and without `--field-haze-ground-projection`.
+
+| 133790 matched variant | Mean XZ error (m) | Mean Y error (m) | Haze-core RGB8 MAE | Full-frame RGB8 MAE |
+| --- | ---: | ---: | ---: | ---: |
+| Observed moisture, haze probe off | — | — | 16.374 | 14.708 |
+| Correct yaw and ground projection | 6.180 | 1.376 | 17.999 | 18.159 |
+| FCSF wind, free birth height | 0.0761 | 4.786 | 16.333 | 16.798 |
+| FCSF wind and ground projection | 0.0760 | 0.0810 | 10.506 | 14.736 |
+
+The wind control uses a single inferred speed with a held-out
+position check. The original WindMgr history and snow and clear
+trigger selection remain open. The core improves by 5.87 RGB8
+codes with nearly unchanged full-frame MAE. Retain this registered
+control for tracking remaining opacity, terrain and silhouette
+differences. The local `snow-haze-latest` run contains the particle
+reports, comparison PNGs, wind estimate and `snow-wind-ab.json`.
+
 #### Tarrey daytime ground-cover comparison
 
 At the 4188 fixed camera and 17:30 with the same terrain bake, the

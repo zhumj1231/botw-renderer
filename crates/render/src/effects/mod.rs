@@ -334,13 +334,17 @@ fn read_haze_wind_history() -> Vec<(i32, [f32; 4])> {
 pub(crate) fn install_field_haze_plus_probe(
     app: &mut App,
     transform: Transform,
+    emission_rate: f32,
     warm_step: i32,
     warm_time: Option<i32>,
     ground_projection: bool,
 ) {
     app.add_systems(Startup, move |mut commands: Commands| {
         commands.spawn((
-            EffectSet::new(asset_format::effects::RESIDENT, "FieldHaze_Plus"),
+            EffectSet {
+                emission_rate,
+                ..EffectSet::new(asset_format::effects::RESIDENT, "FieldHaze_Plus")
+            },
             transform,
             Visibility::Inherited,
             FieldHazePlusProbe::new(true, warm_step, warm_time, ground_projection),
