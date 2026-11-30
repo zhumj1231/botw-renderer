@@ -2971,6 +2971,22 @@ Target formats, displacement and receiver coverage differ across
 the two pipelines. Use the layer counts and final-image check
 as separate measurements.
 
+The [registered-image heatmap](experiment-appendix.md#a0-pixel-difference-heatmaps-for-registered-images)
+places the mid-ground lamp pool among the largest remaining local
+deficits after matching moisture. In the full-resolution rectangle
+`[762,976) × [393,453)`, the viewer averages 30.45 red codes below
+the original. Read the packed R11G11B10F targets before and after
+every two-layer draw whose footprint intersects the half-resolution
+rectangle `[381,488) × [196,227)`. Seven draws change a texel there.
+E11040 and E11050 together account for 96.9% of the summed
+primary red increments and 90.8% of the secondary red increments
+in this rectangle. E11050 shares E11040's variant 102 shader and
+changes 531 primary and 716 secondary texels there. The recovered
+light center is `(3954.71148, 233.56275, -1592.40721)` m.
+Use E11050 with E11040 to test local-light accumulation on the
+same receivers. These increment sums measure the half-resolution
+buffers before HDR composition and display mapping.
+
 #### LightPrePass two-layer draw in frame 4188
 
 Run `validate_lightprepass_draw.py` with `BOTW_DAY_NIGHT_DIR`
