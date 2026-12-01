@@ -52,6 +52,7 @@ const LOOK_MASK_REDUCE: f32 = 8.0;
 struct Look {
     // Texels 0–3, light: [0].x diffuse gain, [0].y main-light change ratio,
     // [0].z analyzer shadow ratio.
+    // [1].rgb Effect_Flat irradiance, [1].w enables that particle input.
     light: array<vec4<f32>, 4>,
     // Texels 4–7, air (see `apply_haze` and `fog.rs`): [4].rgb haze colour
     // after exposure, [4].a its share far away (0: no haze); [5].x one over

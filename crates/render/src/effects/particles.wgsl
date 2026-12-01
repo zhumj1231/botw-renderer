@@ -945,9 +945,15 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
     if draw.swizzles.w == 2u {
         // PS302 multiplies the material by the authored vertex color, then
         // uses analyzer light plus a shadow-weighted cubemap lobe.
-        let shadow_ratio = read_look(look_texture).light[0].z;
-        let cube_weight = shadow_ratio * dyn.reserved[0].y * (1.0 - in.factors.w);
-        let light = custom_light(in) + cube_weight * cube_at(normalize(in.normal), 0.0);
+        let look = read_look(look_texture);
+        let cube_weight = look.light[0].z * dyn.reserved[0].y * (1.0 - in.factors.w);
+        var cube_light: vec3<f32>;
+        if look.light[1].w > 0.5 {
+            cube_light = look.light[1].rgb;
+        } else {
+            cube_light = cube_at(normalize(in.normal), 0.0);
+        }
+        let light = custom_light(in) + cube_weight * cube_light;
         return vec4<f32>(c0.rgb * in.vertex_color.rgb * light, alpha);
     }
 

@@ -285,6 +285,8 @@ pub struct Look {
     pub diffuse_gain: f32,
     /// LightAnalyzer's main-light scale during a light switch or flash (texel 0.y).
     pub main_light_change: f32,
+    /// Effect_Flat radiance (texel 1.rgb); .w marks a verified flat map.
+    pub effect_flat_light: Vec4,
     /// Outdoor depth-shadow scale and LightAnalyzer's final reduction multiplier (texel 0.z).
     pub analyzer_shadow_ratio: f32,
     /// Texels 4–7: air and haze (track 2).
@@ -320,6 +322,7 @@ impl Default for Look {
             diffuse_gain: 1.0,
             main_light_change: 1.0,
             analyzer_shadow_ratio: 1.0,
+            effect_flat_light: Vec4::ZERO,
             haze: [Vec4::ZERO; 4],
             sky_occlusion: [Vec4::ZERO; 4],
             spare: [Vec4::ZERO; 4],
@@ -342,6 +345,7 @@ impl Look {
             self.analyzer_shadow_ratio,
             0.0,
         );
+        texels[1] = self.effect_flat_light;
         texels[4..8].copy_from_slice(&self.haze);
         texels[8..12].copy_from_slice(&self.sky_occlusion);
         texels[12..16].copy_from_slice(&self.spare);
@@ -623,6 +627,7 @@ mod tests {
             diffuse_gain: 2.0,
             main_light_change: 0.5,
             analyzer_shadow_ratio: 0.6,
+            effect_flat_light: Vec4::splat(1.5),
             haze: [Vec4::splat(4.0), Vec4::ZERO, Vec4::ZERO, Vec4::splat(7.0)],
             sky_occlusion: [Vec4::splat(8.0); 4],
             spare: [Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, Vec4::splat(15.0)],
@@ -634,6 +639,7 @@ mod tests {
         };
         let texels = look.texels();
         assert_eq!(texels[0], Vec4::new(2.0, 0.5, 0.6, 0.0));
+        assert_eq!(texels[1], Vec4::splat(1.5));
         assert_eq!(
             (texels[4], texels[7], texels[8], texels[15]),
             (

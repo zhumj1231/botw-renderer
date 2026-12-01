@@ -60,6 +60,17 @@ regions. Presented RGB8 error measures displayed differences in code
 values. For pass-level HDR comparisons, decode each target to the same
 linear color space and report errors in those linear units.
 
+For a localized effect, rank fixed tiles by candidate-minus-control
+MAE against the same reference. Report the worst tile with its origin,
+extent and eligible pixel count. A small effect can regress locally
+even when global MAE decreases. Lock animation phase, seeds and
+simulation history. If identical rerenders diverge, quantify the
+repeat-run error before judging a similarly sized A/B difference.
+A count above a small code-value threshold describes the extent of an
+image change. Perceptual acceptance still requires inspecting the scene.
+If an effect alpha target is available, compare the coverage first
+and compare effect color over common coverage.
+
 For cubemaps, compare the same face basis and probe origin.
 Reduce a higher-resolution face in linear RGB using solid-angle
 weights. The texel-center weight is proportional to

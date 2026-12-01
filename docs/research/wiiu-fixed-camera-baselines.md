@@ -1748,6 +1748,18 @@ earlier 133790-to-142624 check has a 0.00210-cycle
 residual, about four such ticks. Absolute cold-start
 phase and preceding wind history remain open.
 
+The Wii U EU v208 CPU trace identifies a source for that phase:
+SkyMgr constructor/reset paths `FUN_0364f620` and `FUN_0364f324`
+draw both offsets from `sead::GlobalRandom`. EnvMgr writes the
+current offsets into the projector each frame. See the
+[cloud-shadow CPU trace](wiiu-render-cpu.md#cloud-shadows-the-projection-shadow-cloudshadowonoff--proj_shadow_off) and
+[SkyMgr random state](wiiu-sky-resources.md). The JP v208 captures
+above support within-run persistence and drift. Capture ID and
+environment assets do not specify the shared RNG state at reset,
+so register the observed phase for fixed-frame comparisons and
+report it as an input. Whether the phase is reset at a specific
+stage transition still needs a before/after capture.
+
 #### Snowy daylight ad hoc surface fog
 
 In 142924 the native pre-shading pass binds ad hoc surface fog
@@ -4867,6 +4879,37 @@ The local `object-wind-first-render` evidence includes
 `registered-wind-six/baseline-residuals.json`, and
 `night-composed-scores.json` with the associated PNGs and logs.
 
+A same-build snow-pair check repeats the shared turf probe with
+live Effect_Flat. The day control holds the registered cloud
+phase and volume haze at 0.35. The night control holds its tree
+wind, FieldHaze seed, precipitation warmup and measured moisture.
+Only the turf probe changes between the two images within each
+frame. The shared foreground crop is x=[140,545), y=[470,685).
+
+| Frame | Full MAE, control → turf | Pixel error P90, control → turf | Foreground MAE, control → turf |
+| --- | ---: | ---: | ---: |
+| 142924 day | 9.047 → 9.147 | 22.00 → 22.67 | 7.433 → 7.566 |
+| 133790 night | 11.775 → 11.017 | 21.33 → 19.67 | 17.745 → 15.790 |
+
+All values are RGB8 codes. The night tile at (320, 540), size
+160×90, improves from 21.269 to 20.251; the day mountain tile
+stays at 19.409. This supports the foreground as a night target
+and leaves the shared turf probe opt-in. The regression in the
+day holdout and the remaining tile errors keep this pair open.
+The local report is `snow-pair-turf-combined-scores.json`.
+
+A CPU check of 128 sub-bins across eight native Morton tiles
+separates submission from sample density. The horizontal
+frustum test on bin centroids predicts 46 of 65 submitted bins
+and adds 9 false positives. Clipping each bin's XZ bounds
+against the horizontal frustum improves that to 54 of 65
+with 16 false positives at the fixed 250 m height. An 8 m
+distance cutoff produces 52 true positives and 54 false
+positives. None reproduces native submission. These controls
+leave the full 3D bounds and baked eligibility unresolved.
+Local scripts and reports are `turf-bin-spatial-audit` and
+`turf-bin-aabb-audit`.
+
 ##### Snow-day mountain depth split
 
 The largest remaining snowy-day cell covers the snow edge and
@@ -5046,6 +5089,22 @@ reconstructs the analyzer ambient from its cube. The local
 `haze-light-alpha-split.json` and `pixel-split-*` folders hold
 the measurement.
 
+For pixels where both passes emit, decompose the signed linear
+RGB difference using midpoint products. Let A be summed alpha,
+C be the added RGB divided by A, and Δ denote independent
+minus Wii U. Then Δ(A·C) = ΔA·mean(C) + mean(A)·ΔC. Exclude
+pixels with A <= 0.001 on either side from the division and
+report their coverage separately. Decode the FP16 attachments
+before subtracting the common background. That preserves the
+identity within floating-point precision, while the original
+FP16 blend quantization can still affect low-alpha estimates.
+
+For the 3,600 jointly covered mountain texels the alpha term
+is (−0.02300, −0.02532, −0.02240) and the per-alpha RGB term
+is (−0.23860, −0.25005, −0.20464), in linear HDR RGB. About
+91% of the signed red deficit comes from the RGB term. Both
+terms sum back to the observed deficit on this crop.
+
 Disable either RGB term independently while preserving all
 other fragment operations. The no-op round trip and restoration
 match the stock target on both sides.
@@ -5104,7 +5163,176 @@ evidence is in `snow-day-depth/effect-cube-native-writer.json`
 and `cube-writer-*-haze-ps-bindings.json`.
 Three-pair visual acceptance is still 0/3.
 
+##### Effect_Flat light map and particle visibility
+
+In the three audited captures the producer binds a 16×16
+RGBA16F unit-direction table and a 128×32 R8_UNORM response LUT.
+For each face, the shader remaps the direction-table vector to
+that face and calculates `u = 0.5 − 0.5·dot(direction, L)`.
+It reads two LUT values and sums their RGB interpolations.
+For these draws both rows are 10, sampled at y=10.5/32. All
+128 bytes in that row equal 255. The baked `common.bagllmap`
+also lists the constant-one `Effect_flat` curve in slot 10.
+Both authored `Effect_Flat` mip inputs name `dir_main` and
+have an effect multiplier of 0.8.
+
+The sum of the shader's two high RGB endpoints agrees with
+0.8 × the same-frame Pre-Shading environment main-light
+RGB within 1e-6 in all six draw checks. Truncating to
+R11G11B10_FLOAT reproduces all six faces of the active
+16×16 region and all six 8×8 faces for each of 142924,
+133790 and 85916, **5,760 / 5,760 texels**. Use
+`tools/research/validate_effect_light_map.py` under RenderDoc
+with `BOTW_NATIVE_BASELINES` and `BOTW_EFFECT_CUBE_REPORT`
+to reproduce. For this flat response a live renderer can
+supply the resulting RGB directly to the particle pass.
+
+A first live renderer candidate obtains the flat RGB from the
+authored map, sky palette and climate/weather light feature. It
+leaves particle visibility and the existing PS light weight in
+place. In a fresh matched Vulkan A/B using the frozen emitter
+controls, the snow-day crop goes from 23.74 to 20.71 RGB8 codes
+MAE (full 9.67 to 9.55). Snow-night core stays at 9.68 codes
+(full 11.77 to 11.78). The rain crop x=[450,1050), y=[360,560)
+regresses from 12.31 to 15.15 codes (full 9.80 to 9.62).
+A conservative rectangle excluding Link leaves 70,000 ROI
+pixels and shifts MAE from 11.03 to 14.40 codes. Their mean
+signed after-minus-before change is (+12.74,+9.02,+4.75)
+RGB8 codes, with the largest error increases at x=810–899,
+y=440–479. This spatial test still includes scene and effect
+color. It does not isolate the affected pass.
+That first rain A/B used synthetic wind and particle coverage.
+A retest pinned the 198-tick FieldHaze_Plus warmup to three
+measured wind intervals, locked UV wind and RNG seeds, disabled
+warmup collision, and matched the near-rain wind and final update.
+The two FieldHaze_Plus warmup reports matched byte for byte.
+The reports do not include FieldRain01 particle states.
+Full-frame MAE went from 8.587 to 8.578 RGB8 codes. The same rain
+ROI went from 10.024 to 10.000, or 7.873 to 7.812 with the Link
+rectangle excluded. The latter mean signed RGB shift was
+(+0.089, +0.093, +0.102) codes. Over the 70,000 eligible pixels,
+0 pixels changed by more than two codes in any channel, versus
+64,781 under the first controls. With 32×32 tiles fixed to the
+ROI origin, the largest tile MAE increase was 0.074 codes
+in the retest and 15.791 in the first test. The large rain regression did not
+reproduce at this particle state. Multiple controls changed between
+tests, so this does not isolate the cause. The result supports
+retaining the candidate for further capture-specific validation.
+The renderer builds, and 194 Rust tests pass with 4 ignored.
+
+At 142924 with registered cloud phase and both field and
+volume haze present, the live Effect_Flat input improves the
+mountain crop x=[320,480), y=[180,270) from 22.314 to 19.409
+RGB8 codes MAE. Full-frame MAE moves from 9.154 to 9.047.
+The pair holds volume haze concentration at 0.35 and uses
+the same 200-tick warmup. The logs show 40 FieldHaze_Plus,
+1 VolumeMaskFog01 and 20 VolumeMaskAdd01test particles in
+each run. This is a matched, live light-source A/B with
+conditioned emitter state. The current visibility term remains
+in place and the crop has a signed mean error of
+(−23.10, −17.20, −11.41) codes after the change.
+
+An E13504 support mask localizes the A/B changes. Use red from
+the isolated alpha-contribution replay, because attachment
+alpha is preserved by the blend state. Ignore the eight padding
+rows of the 640×368 attachment and map each presented pixel to
+its half-resolution texel by integer division. With a 0.005
+support threshold, the mean absolute A/B RGB change inside
+and outside native haze support is 5.973 and 11.241 codes for
+the first control, versus 0.2002 and 0.0080 for the matched
+control. The two masks contain 31,916 and 38,084 pixels after
+the Link exclusion. The original A/B moves pixels outside
+the native haze mask. Those pixels do not identify a specific
+emitter. See local `rain-mask-attribution.json`.
+
+The native packed position's fractional channel and the
+corresponding VS gain give separate evidence for visibility.
+
+| Frame | Live particles | Zero fractions | Mean fraction | Native PS cube gain |
+| ---: | ---: | ---: | ---: | ---: |
+| 142924 | 40 | 21 | 0.437 | 0.500 |
+| 133790 | 40 | 10 | 0.740 | 0.077 |
+| 85916 | 40 | 33 | 0.032 | 0.100 |
+
+The vertex gain is 0.8 in all three frames. The mean over
+all particles differs from the alpha-weighted visibility at
+the selected mountain pixels. Trace the native VS 956
+stream-out shader and its binding of the shadow array
+and second texture for a live producer. A fixed visibility
+override remains a diagnostic.
+
+In 142924, E12563 is the verified writer for E13207's
+`attrDataSem3` position stream. E12567 copies 1,632 bytes
+from resource 619 offset 4,412,928 to resource 682 offset
+20,729,600. The bytes after E12563 match E13207 exactly.
+Compared with E12562, 1,581 bytes change. The scratch range
+is reused, so its previous contents do not represent the same
+particles' prior state. The writer binds a 360×360×3 D16
+shadow array at VS12, a 1024×1024 11-mip BC4 texture at VS7,
+a 32³ RGBA8 texture at VS5 and 1280×720 D32 depth at VS6.
+The local `snow-day-depth/fcsf-writer/verification.json`
+records the copy and resource signatures. The next check is
+to isolate the contribution of VS7 and VS12 to the packed
+position's fractional component.
+
+In the translated vertex shader, the FCSF branch computes
+`target = 1 + (1 − s)·t·U[28].y − t·U[28].y`, where s is
+the cascaded VS12 comparison sample and t is the VS7
+projected lookup at LOD 0. It takes that target at birth
+and moves the previous fraction 5% toward it on later ticks.
+Before writing, it clamps the fraction to [0, 0.999] and
+adds the original w truncated to an integer. Precision and
+sampler semantics still need operand-level replay. The
+local `fcsf-writer/w-formula.md` records the indexed
+cascade matrices and lookup coordinates. E12563 uses linear
+min/mag filtering and wrapping on VS7, with point mip selection.
+VS12 uses linear comparison filtering with LessEqual, clamp
+to border in U and V, and clamp to edge for the layer coordinate.
+The border color and explicit comparison taps remain to be verified.
+U[28].y is 1 in this snapshot. The local `e12563-state.json`
+contains the bound sampler state.
+
+Two stock runs gave matching per-subresource hashes at E12562
+and E12563 across forced replay, cached reads and rewind.
+The Vulkan SPIR-V round trip and its removal each reproduced
+all 1,632 output bytes and the input hashes. Two global VS7=0
+replacements gave the same perturbation: 14 input subresources
+changed before the writer, and 24 output W values changed with
+XYZ intact. The upstream changes prevent assigning this result
+to the E12563 sampler alone. Use stock readbacks to verify
+operands before accepting a perturbation. Local repeat artifacts
+are in `fcsf-writer/parity-control` and `fcsf-writer/frontier-control`.
+
+Stock RenderDoc DebugVertex then confirmed the recurrence without
+shader replacement. Instances 0, 1, 2, 10, 25, 50, 75 and 101
+all produced the exact captured W bit pattern. Independent CPU
+float32 interpolation, clamping and addition also matched all eight
+records when given the traced target, prior fraction and integer
+part. The sampled targets included 0 and 1. Instance 0 used
+s=0, t=1 and prior fraction 0.9680756330490112, then wrote
+0.9696718454360962. See the local `fcsf-writer/debug-samples`
+report and script. CPU sampling from separate stock readbacks
+also matched all eight BC4 samples and all seven in-bounds D16
+comparison samples. Instance 75 sampled entirely outside the
+shadow map with reference depth 0 and returned 1. Each BC4
+footprint had four taps of 1, and each in-bounds comparison
+footprint had four equal comparison results. These plateaus
+leave mixed-tap weights and border color unverified. See local
+`fcsf-writer/stock-textures/cpu-samples.json`. Coverage of the full
+102-instance draw and the mapping to the 40 visible particles
+remain open.
+
 #### Tarrey daytime ground-cover comparison
+
+An additional CPU control holds the 19 partial-density tile
+origins fixed. Sampling the four baked corner elevations at
+256 endpoint scale recovers 18/19 distance codes, compared
+with 17/19 at 255 endpoint scale. The remaining tile has
+origin (3950, −1600) and produces 1496 versus reference 1497.
+This score uses the reference code inverted from fixture
+density. It does not validate tile eligibility or live
+submission. The local `drawcross-audit/run-audit.ps1` runs the
+comparison and writes per-origin `distance-audit.json`.
 
 At the 4188 fixed camera and 17:30 with the same terrain bake, the
 `--grass-turf-probe` control increases full presented RGB MAE

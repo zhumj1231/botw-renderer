@@ -50,6 +50,23 @@ The per-bin turf fixture reaches 15,145 versus 16,011 original pixels,
 with 3,369 in common. Use the [spatial coverage control](docs/research/wiiu-fixed-camera-baselines.md#spatial-coverage-and-the-shorter-scatter-layer)
 to compare blade placement and terrain inputs.
 
+The [Effect_Flat comparison](docs/research/wiiu-fixed-camera-baselines.md#effect_flat-light-map-and-particle-visibility)
+validates 5,760 native cubemap texels and tests a live particle input.
+The initial rain regression disappears when wind, UV phase, warmup
+collision and near-rain state are controlled together. Stock vertex
+debugging can inspect the FCSF sampler operands and temporal recurrence
+without a global shader replacement. Follow the capture-side recurrence
+before adding the live per-particle visibility history.
+
+Prioritize the snow day/night pair. On the same renderer build, the
+turf probe improves the night foreground (17.745 to 15.790 RGB8 MAE
+in codes) but increases the daylight foreground error (7.433 to 7.566).
+Keep it opt-in and compare spatial eligibility and material input on
+both frames. Fixed-height centroid and bounds tests fail to reproduce all
+65 submitted Morton sub-bins. The rain cutout retest already has a fresh
+local viewer capture. Use its preshade normal input, not the output RT0,
+to check material flags before modifying receiver classification.
+
 The hillside rain [wetness readback](docs/research/wiiu-fixed-camera-baselines.md#rain-terrain-cover-and-the-wetness-residual)
 separates the depth-of-sky quarter map, cover gate and noise pulse.
 The native PS0 mip chain comes from the Tex2 image pointer. Re-run

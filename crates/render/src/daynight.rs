@@ -1002,9 +1002,53 @@ fn far_shadow_weights(mut hour: f32) -> Vec3 {
 fn update_light_look(
     time: Res<TimeOfDay>,
     sky: Res<Sky>,
+    environment: Res<Environment>,
     weather: Option<Res<Weather>>,
     mut look: ResMut<crate::look::Look>,
 ) {
+    let maps = &environment.renderer.light_maps;
+    // Captures associate PS302's effect cube with this authored light map;
+    // its live producer still needs independent runtime validation.
+    let flat_light = maps.map("Effect_Flat").and_then(|map| {
+        let mut active = map.inputs.iter().filter(|input| {
+            !input.light.is_empty() && (input.mip0 || input.mip1)
+        });
+        let first = active.next()?;
+        let second = active.next()?;
+        if active.next().is_some() {
+            return None;
+        }
+        let (mip0, mip1) = if first.mip0 && !first.mip1 && second.mip1 && !second.mip0 {
+            (first, second)
+        } else if second.mip0 && !second.mip1 && first.mip1 && !first.mip0 {
+            (second, first)
+        } else {
+            return None;
+        };
+        if [mip0, mip1].iter().any(|light| {
+            light.kind != "DirectionalLight" || light.light != "dir_main"
+        }) || mip0.effect != mip1.effect
+        {
+            return None;
+        }
+        let flat = |name: &str| {
+            maps.curve(name).is_some_and(|curve| {
+                curve.kind == asset_format::envset::CurveKind::Hermit2D
+                    && curve.values.as_slice() == [0.0, 1.0, 0.0, 1.0, 1.0, 0.0]
+            })
+        };
+        (flat(&mip0.lut) && flat(&mip1.lut_mip1)).then_some(mip0)
+    });
+    let effect_flat_light = flat_light.map_or(Vec4::ZERO, |light| {
+        (Vec3::from(sky.palette.light_color)
+            * sky.light_feature
+            * sky.palette.light_intensity
+            * light.effect)
+            .extend(1.0)
+    });
+    if look.effect_flat_light != effect_flat_light {
+        look.effect_flat_light = effect_flat_light;
+    }
     let weights = far_shadow_weights(time.hours);
     if look.far_shadow_weights != weights {
         look.far_shadow_weights = weights;
