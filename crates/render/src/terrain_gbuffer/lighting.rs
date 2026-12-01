@@ -409,9 +409,16 @@ pub(super) struct LightingPasses {
     pre_inputs: BindGroup,
     compose_inputs: BindGroup,
     diffuse: TextureView,
-    local_light: Option<(RenderPipeline, TextureView, Vec<BindGroup>)>,
+    local_light: Option<LocalLightPass>,
     guides: TextureView,
     shadow: TextureView,
+}
+
+struct LocalLightPass {
+    pipeline: RenderPipeline,
+    layer1: TextureView,
+    lights: Vec<(BindGroup, Option<Rect>)>,
+    synthetic: bool,
 }
 
 fn prepare_lighting(
@@ -516,7 +523,7 @@ fn prepare_lighting(
                 ) else { return };
                 uniform.set(fixture.params.clone());
                 uniform.write_buffer(&device, &queue);
-                inputs.push(device.create_bind_group(
+                inputs.push((device.create_bind_group(
                     "field local-light fixture inputs",
                     &cache.get_bind_group_layout(&layouts.local_light_fixture),
                     &BindGroupEntries::with_indices((
@@ -527,10 +534,15 @@ fn prepare_lighting(
                         (19, &sphere.texture_view),
                         (20, &sphere.sampler),
                     )),
-                ));
+                ), fixture.scissor));
             }
         }
-        Some((pipeline.clone(), layer1.texture_view.clone(), inputs))
+        Some(LocalLightPass {
+            pipeline: pipeline.clone(),
+            layer1: layer1.texture_view.clone(),
+            lights: inputs,
+            synthetic: !shared.local_light_fixture,
+        })
     } else {
         None
     };
@@ -584,7 +596,7 @@ fn prepare_lighting(
         .cloned(),
     );
     let compose_layout = if shared.local_light_fixture {
-        let Some((_, layer1, _)) = &local_light else {
+        let Some(LocalLightPass { layer1, .. }) = &local_light else {
             return;
         };
         compose_inputs.extend(BindGroupEntries::with_indices(((21, layer1),)).iter().cloned());
@@ -689,18 +701,28 @@ fn draw_lighting(
             color(guides),
         ],
     );
-    if let Some((pipeline, layer1, fixture_inputs)) = local_light {
+    if let Some(LocalLightPass { pipeline, layer1, lights, synthetic }) = local_light {
         let mut layer0 = color(diffuse).unwrap();
         layer0.ops.load = LoadOp::Load;
         let mut layer1 = color(layer1).unwrap();
-        if fixture_inputs.is_empty() {
+        if *synthetic {
             draw(
                 &mut render, "field half local-light test (two additive layers)",
                 pipeline, bindings, pre_inputs, &out.half,
                 &[FIELD_CLASS, FIELD_OBJECT_CLASS], &[Some(layer0), Some(layer1)],
             );
+        } else if lights.is_empty() {
+            let _pass = render.begin_tracked_render_pass(RenderPassDescriptor {
+                label: Some("clear unused local-light layer"),
+                color_attachments: &[Some(layer1)],
+                ..default()
+            });
+        } else if lights[0].1.is_some() {
+            draw_authored_local_lights(
+                &mut render, pipeline, bindings, &out.half, lights, &[Some(layer0), Some(layer1)],
+            );
         } else {
-            for inputs in fixture_inputs {
+            for (inputs, _) in lights {
                 draw(
                     &mut render, "field half local-light fixture (two lobes)",
                     pipeline, bindings, inputs, &out.half,
@@ -724,6 +746,41 @@ fn draw_lighting(
     if !*logged {
         info!("Terrain deferred chain active: Expand, LightAnalyzer, pre-shading, HDR composition");
         *logged = true;
+    }
+}
+
+fn draw_authored_local_lights(
+    render: &mut RenderContext,
+    pipeline: &RenderPipeline,
+    view: &MeshViewBindGroup,
+    classification: &CachedTexture,
+    lights: &[(BindGroup, Option<Rect>)],
+    colors: &[Option<RenderPassColorAttachment>],
+) {
+    let mut pass = render.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("field half authored sphere lights (two lobes)"),
+        color_attachments: colors,
+        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+            view: &classification.default_view,
+            depth_ops: None,
+            stencil_ops: None,
+        }),
+        ..default()
+    });
+    pass.set_render_pipeline(pipeline);
+    pass.set_bind_group(0, &view.main, &view.main_offsets);
+    pass.set_bind_group(1, &view.binding_array, &[]);
+    let size = classification.texture.size();
+    let extent = Vec2::new(size.width as f32, size.height as f32);
+    let class = u32::from(FIELD_CLASS);
+    for (inputs, scissor) in lights {
+        let rect = scissor.expect("authored local-light screen bounds");
+        let min = (rect.min * extent).floor().as_uvec2();
+        let max = (rect.max * extent).ceil().as_uvec2();
+        let size = max - min;
+        pass.set_scissor_rect(min.x, min.y, size.x, size.y);
+        pass.set_bind_group(2, inputs, &[]);
+        pass.draw(0..3, class..class + 1);
     }
 }
 

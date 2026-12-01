@@ -251,11 +251,14 @@ pub(crate) fn install_player_haze_source(
     });
 }
 
-/// Camera ELink emits these sets from the current weather branch.
+/// Camera ELink branches that can be warmed for a paused screenshot.
 #[derive(Component)]
-pub(crate) struct CameraPrecipitation;
+pub(crate) enum CameraWeatherEffect {
+    Precipitation,
+    VolumeHaze,
+}
 
-/// Prepare a steady precipitation batch for a paused screenshot.
+/// Prepare settled precipitation and opted-in volume haze for a paused screenshot.
 #[derive(Resource)]
 pub(crate) struct WarmPrecipitation {
     wind: Option<[f32; 4]>,

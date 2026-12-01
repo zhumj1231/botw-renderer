@@ -16,7 +16,7 @@ use bevy::shader::ShaderRef;
 use serde::Deserialize;
 
 use super::{scatter, wind::SwellTexture};
-use crate::heights::HeightSampler;
+use crate::heights::{BakedSummaryLayout, HeightSampler};
 
 pub(crate) const CROSS_CARD_SHADER: Handle<Shader> =
     uuid_handle!("7c04fae4-300b-4675-b620-3cdeae21c014");
@@ -46,6 +46,9 @@ struct State {
     /// Opt-in B-channel phase for the recorded-summary comparison.
     #[serde(default)]
     summary_baked_height_texel_centers: bool,
+    /// Optional source resolution for the independently generated B channel.
+    #[serde(default)]
+    summary_baked_layout: Option<BakedSummaryLayout>,
     /// Recompute density for clipped tiles using the camera and baked heights.
     #[serde(default)]
     density_from_terrain: bool,
@@ -113,6 +116,14 @@ impl CrossCardFixture {
             return Err(
                 "summary_baked_height_texel_centers requires summary_use_baked_heights".into(),
             );
+        }
+        if let Some(layout) = state.summary_baked_layout
+            && (layout.max_lod > terrain::MAX_LOD
+                || layout.mip > 3
+                || state.summary_baked_height_texel_centers
+                || (state.summary_rgba16.is_some() && !state.summary_use_baked_heights))
+        {
+            return Err("invalid baked summary layout or conflicting summary height inputs".into());
         }
         let native_atlas = assets.join(paths::GRASS_CROSS);
         let atlas = if native_atlas.exists() {
@@ -293,6 +304,7 @@ fn make_mesh(
                             &mut ground,
                             xz,
                             state.summary_baked_height_texel_centers,
+                            state.summary_baked_layout,
                         )
                         .map(|(baked_height, baked_normal)| {
                             let height = if state.summary_use_baked_heights {
@@ -309,7 +321,13 @@ fn make_mesh(
                         })
                     }
                     Some(summary) => Some(summary.sample(xz)),
-                    None => terrain_at(sampler, &mut ground, xz + summary_shift),
+                    None => terrain_at_with_phase(
+                        sampler,
+                        &mut ground,
+                        xz + summary_shift,
+                        false,
+                        state.summary_baked_layout,
+                    ),
                 };
                 let (terrain_y, normal) =
                     surface.ok_or_else(|| format!("missing terrain near {xz}"))?;
@@ -419,7 +437,7 @@ pub(super) fn terrain_at(
     cache: &mut HashMap<IVec2, Option<f32>>,
     world: Vec2,
 ) -> Option<(f32, Vec3)> {
-    terrain_at_with_phase(sampler, cache, world, false)
+    terrain_at_with_phase(sampler, cache, world, false, None)
 }
 
 fn terrain_at_with_phase(
@@ -427,16 +445,19 @@ fn terrain_at_with_phase(
     cache: &mut HashMap<IVec2, Option<f32>>,
     world: Vec2,
     texel_centers: bool,
+    layout: Option<BakedSummaryLayout>,
 ) -> Option<(f32, Vec3)> {
     let sample = world - 0.5;
     let cell = sample.floor().as_ivec2();
     let uv = sample - cell.as_vec2();
     let mut height = |point: IVec2| {
         *cache.entry(point).or_insert_with(|| {
-            let [x, z] = (point.as_vec2() + 0.5).to_array();
-            sampler
-                .height_at_with_phase(x, z, texel_centers)
-                .map(|h| terrain::hght::raw_to_world(terrain::hght::world_to_raw(h)))
+            let center = point.as_vec2() + 0.5;
+            let height = match layout {
+                Some(layout) => sampler.baked_summary_height(center, layout),
+                None => sampler.visual_height_at(center, texel_centers),
+            };
+            height.map(|h| terrain::hght::raw_to_world(terrain::hght::world_to_raw(h)))
         })
     };
     let centers = [cell, cell + IVec2::X, cell + IVec2::Y, cell + IVec2::ONE];

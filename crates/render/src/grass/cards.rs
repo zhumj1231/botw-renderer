@@ -511,7 +511,7 @@ fn build_chunk(sampler: &HeightSampler, key: IVec2) -> Option<(Mesh, usize)> {
     for j in 0..GRID {
         for i in 0..GRID {
             let (x, z) = (origin.x + i as f32 * STEP, origin.y + j as f32 * STEP);
-            heights.push(sampler.height_at(x, z)?);
+            heights.push(sampler.visual_height_at(Vec2::new(x, z), false)?);
         }
     }
     let cell = |x: f32, z: f32| {

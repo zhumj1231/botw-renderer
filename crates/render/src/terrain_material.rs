@@ -10,11 +10,14 @@ use bevy::asset::{RenderAssetUsages, load_internal_asset, uuid_handle};
 use bevy::image::{
     ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor,
 };
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureViewDescriptor,
-    TextureViewDimension,
+    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
 };
 use bevy::shader::ShaderRef;
 
@@ -50,7 +53,10 @@ impl Plugin for TerrainMaterialPlugin {
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+#[bind_group_data(CubeTerrainKey)]
 pub struct TerrainExtension {
+    /// Specialize the writer used by the cubemap face cameras.
+    pub cube_diffuse: bool,
     #[texture(100, dimension = "2d_array")]
     #[sampler(101)]
     pub albedo: Handle<Image>,
@@ -83,9 +89,32 @@ pub struct TerrainExtension {
     pub cube_mean: Handle<Image>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CubeTerrainKey(bool);
+
+impl From<&TerrainExtension> for CubeTerrainKey {
+    fn from(extension: &TerrainExtension) -> Self {
+        Self(extension.cube_diffuse)
+    }
+}
+
 impl MaterialExtension for TerrainExtension {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.0
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("CUBE_TERRAIN_DIFFUSE".into());
+        }
+        Ok(())
     }
 }
 

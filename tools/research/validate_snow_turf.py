@@ -739,15 +739,22 @@ def compare_surfaces(native, viewer):
     # finite with a 25 km far plane and the viewer uses infinite reverse Z.
     native_metres = lambda value: 25000.0 / (25000.0 - 24999.0 * value)
     viewer_metres = lambda value: 1.0 / value
-    z_errors = [abs(native_metres(native[p][0]) - viewer_metres(viewer[p][0]))
-                for p in joint]
+    z_errors = {p: abs(native_metres(native[p][0]) - viewer_metres(viewer[p][0]))
+                for p in joint}
+    matched_depth = [p for p in joint if z_errors[p] <= 0.02]
     rgb_errors = [abs(a - b) for p in joint for a, b in zip(native[p][1], viewer[p][1])]
+    depth_matched_rgb_errors = [abs(a - b) for p in matched_depth
+                                for a, b in zip(native[p][1], viewer[p][1])]
     return {
         "foreground_native_pixels": len(native), "foreground_viewer_pixels": len(viewer),
         "foreground_overlap_pixels": len(joint),
         "foreground_16px_cell_count_mae": cell_error(native, viewer),
-        "foreground_depth_mae_m_on_overlap": statistics.mean(z_errors),
+        "foreground_depth_mae_m_on_overlap": statistics.mean(z_errors.values()),
+        "foreground_coverage_iou": len(joint) / len(native.keys() | viewer.keys()),
+        "foreground_overlap_depth_within_2cm": len(matched_depth),
         "foreground_albedo_mae_srgb8_on_overlap": statistics.mean(rgb_errors),
+        "foreground_albedo_mae_srgb8_depth_within_2cm": (
+            statistics.mean(depth_matched_rgb_errors) if depth_matched_rgb_errors else None),
         "foreground_native_rgb_median_on_overlap": [statistics.median(native[p][1][i] for p in joint)
                                                     for i in range(3)],
         "foreground_viewer_rgb_median_on_overlap": [statistics.median(viewer[p][1][i] for p in joint)

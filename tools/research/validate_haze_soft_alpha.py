@@ -1,8 +1,9 @@
-"""Separate E13504's material opacity and soft depth fade on a fixed fragment set.
+"""Separate native haze material opacity and soft depth fade on a fixed fragment set.
 
 Set BOTW_HAZE_RDC to the local 85916 capture and BOTW_HAZE_DIAG_ROOT
 to an output directory containing field-haze-ps302.glsl, disassembled
 from the byte-verified Cemu fragment module using SPIRV-Cross.
+Set BOTW_FIELD_HAZE_NATIVE_EVENT to use another draw of the same module.
 """
 
 from pathlib import Path
@@ -11,7 +12,7 @@ import renderdoc as rd
 
 root = Path(os.environ["BOTW_HAZE_DIAG_ROOT"])
 report = root / "native-soft-alpha-components.json"
-eid = 13504
+eid = int(os.environ.get("BOTW_FIELD_HAZE_NATIVE_EVENT", "13504"))
 cap = rd.OpenCaptureFile()
 replay = None
 try:

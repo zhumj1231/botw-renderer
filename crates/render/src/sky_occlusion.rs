@@ -219,7 +219,11 @@ fn update_cover(
     debug!("sky cover around {centre}: {} shapes", shapes.len());
     let sampler = cover.sampler.clone();
     cover.building = Some(AsyncComputeTaskPool::get().spawn(async move {
-        let heights = build_cover(centre, &|x, z| sampler.height_at(x, z), &shapes);
+        let heights = build_cover(
+            centre,
+            &|x, z| sampler.visual_height_at(Vec2::new(x, z), false),
+            &shapes,
+        );
         (centre, heights)
     }));
 }

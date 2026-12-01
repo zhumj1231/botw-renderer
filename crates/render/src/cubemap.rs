@@ -136,7 +136,7 @@ impl Plugin for CubeMapPlugin {
 
 /// The face whose camera draws this frame.
 #[derive(Resource, Clone, Copy, Default, ExtractResource)]
-struct DrawnFace(Option<u8>);
+pub(crate) struct DrawnFace(pub(crate) Option<u8>);
 
 /// What the render world does with the cube this frame: the face to copy
 /// in (drawn the frame before), and whether the set is complete, so that

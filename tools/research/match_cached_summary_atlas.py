@@ -59,7 +59,7 @@ def best_offsets(image, reference, span):
     return best
 
 
-def evaluate(atlas, train, holdout, holdout_mask, span):
+def evaluate(atlas, train, holdout, holdout_mask, extra_band, span):
     codes = np.fromfile(atlas, "<u2")
     side = math.isqrt(codes.size)
     if side not in (256, 512) or side * side != codes.size:
@@ -67,12 +67,17 @@ def evaluate(atlas, train, holdout, holdout_mask, span):
     image = codes.reshape(side, side).astype(float)
     error, x, y = best_offsets(image, train, span)
     delta = (np.arange(TEST_SIZE) - (TEST_SIZE - TRAIN_SIZE) // 2)
-    delta = delta * side / span * ATLAS_UV_SCALE
+    step = side / span * ATLAS_UV_SCALE
+    delta = delta * step
     predicted = sample_repeat(image, x + delta, y + delta)
     residual = np.abs(predicted - holdout)[holdout_mask]
+    band, band_x, band_z = extra_band
+    band_residual = np.abs(sample_repeat(image, x + band_x * step, y + band_z * step) - band)
     return {"atlas": atlas.name, "span_m": span, "address_texels": [x, y],
             "training_rms_codes": error, "holdout_texels": int(residual.size),
-            "holdout_mae_codes": float(residual.mean())}
+            "holdout_mae_codes": float(residual.mean()),
+            "extra_holdout_texels": int(band_residual.size),
+            "extra_holdout_mae_codes": float(band_residual.mean())}
 
 
 def main():
@@ -88,13 +93,16 @@ def main():
     margin = (TEST_SIZE - TRAIN_SIZE) // 2
     delta = np.arange(TEST_SIZE) - margin
     # The tested summary phase puts each world texel at (world + 80) modulo 160.
-    x, z = [(math.floor(axis) + SUMMARY_SIDE // 2 + delta) % SUMMARY_SIDE
-            for axis in args.train_origin]
+    origin_x, origin_z = [math.floor(axis) + SUMMARY_SIDE // 2 for axis in args.train_origin]
+    x, z = (origin_x + delta) % SUMMARY_SIDE, (origin_z + delta) % SUMMARY_SIDE
     test = height[np.ix_(z, x)].astype(float)
     train = test[margin:margin + TRAIN_SIZE, margin:margin + TRAIN_SIZE]
     mask = np.ones_like(test, dtype=bool)
     mask[margin:margin + TRAIN_SIZE, margin:margin + TRAIN_SIZE] = False
-    results = [evaluate(atlas, train, test, mask, span)
+    # This strip is disjoint from the fitted patch and the original 64 m window.
+    band_x, band_z = np.arange(-margin - 8, -margin), np.arange(-12, 36)
+    band = height[np.ix_((origin_z + band_z) % SUMMARY_SIDE, (origin_x + band_x) % SUMMARY_SIDE)]
+    results = [evaluate(atlas, train, test, mask, (band, band_x, band_z), span)
                for atlas in args.atlases for span in (62.5, 125, 250, 500)]
     results.sort(key=lambda result: result["training_rms_codes"])
     print(json.dumps(results, indent=2))

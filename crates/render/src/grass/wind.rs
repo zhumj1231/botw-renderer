@@ -392,6 +392,14 @@ impl GrassWind {
         (self.wind_speed() / FULL_SPEED).clamp(0.0, 1.0).sqrt()
     }
 
+    /// The viewer starts with settled wind, using the first climate located
+    /// for this run. Later climate changes follow the regular frame update.
+    pub(super) fn settle_climate_power(&mut self, power: f32) {
+        self.power = power;
+        self.speed = power * self.multiplier;
+        self.strength = self.target();
+    }
+
     /// The world's wind speed and direction (x, z): `world::Manager`'s
     /// `getWindSpeed` and `getWindDirection` (`0x03672fe8`, `0x03672ec8`),
     /// which the sky manager follows too (`clouds::SkyWind`).
@@ -513,6 +521,15 @@ mod tests {
 
     fn wind(power: f32) -> GrassWind {
         GrassWind::new(power, Handle::default(), SwellTexture::new())
+    }
+
+    #[test]
+    fn settles_the_located_climate_without_a_simulation_tick() {
+        let mut state = wind(7.5);
+        assert!(state.environment()[0].x < 1.0);
+        state.settle_climate_power(10.0);
+        assert_eq!(state.world(), (10.0, Vec2::Y));
+        assert_eq!(state.environment()[0], Vec4::new(1.0, 0.0, 1.0, 0.0));
     }
 
     #[test]

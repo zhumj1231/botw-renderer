@@ -7,6 +7,7 @@ For another native capture set BOTW_FIELD_HAZE_NATIVE_EVENT to its haze draw.
 Set BOTW_FIELD_HAZE_PARTICLES=1 to include the live per-particle inputs.
 Set BOTW_FIELD_HAZE_HDR=1 to save the draw's RGBA16F attachment for the A/B.
 Set BOTW_FIELD_HAZE_ALPHA=1 with BOTW_FIELD_HAZE_HDR=1 to export summed alpha.
+Set BOTW_FIELD_HAZE_MESH_CLIP=1 to export indexed primitives in clip space.
 """
 
 import hashlib
@@ -98,17 +99,18 @@ def live_ages(replay, pipe, include_particles=False):
     frame, = struct.unpack_from("<f", dynamic, 32)
     records = list(struct.iter_unpack("<56f", particles))[:count]
     age = lambda row: frame - row[7]
-    records.sort(key=age)
-    live = [row for row in records if 0 <= age(row) < int(row[3])]
+    ordered = sorted(enumerate(records), key=lambda pair: age(pair[1]))
+    live = [(slot, row) for slot, row in ordered if 0 <= age(row) < int(row[3])]
     result = {"frame": frame, "uploaded_count": count, "capacity": capacity,
-              "ages": list(map(age, records)), "accepted_by_age": len(live)}
+              "ages": [age(row) for _, row in ordered], "accepted_by_age": len(live)}
     if include_particles:
         # DrawDynamic.cut.yz follow the area-loop cut height.
         result["wind_uv"] = struct.unpack_from("<2f", dynamic, 388)
         result["live_particles"] = [
-            {"age": age(row), "position": row[:3], "velocity": row[4:7],
+            {"slot": slot, "age": age(row), "life": row[3],
+             "position": row[:3], "velocity": row[4:7],
              "scale": row[12:16], "random": row[16:20], "birth_matrix": row[32:44]}
-            for row in live
+            for slot, row in live
         ]
     return result
 
@@ -141,7 +143,8 @@ def native_particles(replay, pipe, action):
         age = frame - birth_vec[i][3]
         if 0 <= age < life:
             live.append({
-                "age": age, "position": positions[i][:3], "velocity": velocities[i][:3],
+                "slot": i, "age": age, "life": life,
+                "position": positions[i][:3], "velocity": velocities[i][:3],
                 "birth_position": birth_pos[i][:3], "birth_velocity": birth_vec[i][:3],
                 "scale": scale[i], "random": random[i],
                 "birth_matrix": [value for row in matrices[i] for value in row],
@@ -151,12 +154,13 @@ def native_particles(replay, pipe, action):
             "ages": [row["age"] for row in live], "live_particles": live}
 
 
-def projected_meshes(replay, pipe, action):
+def projected_meshes(replay, pipe, action, include_clip=False):
     viewport = pipe.GetViewport(0)
     crop = (300, 420, 1000, 600)
     hotspot = (547, 464, 557, 473)
     crop_depths = []
     hotspot_count = 0
+    clip_primitives = []
 
     for instance in range(action.numInstances):
         mesh = replay.GetPostVSData(instance, 0, rd.MeshDataStage.VSOut)
@@ -168,7 +172,13 @@ def projected_meshes(replay, pipe, action):
         records = replay.GetBufferData(mesh.vertexResourceId, mesh.vertexByteOffset,
                                        (max(indices) + 1) * mesh.vertexByteStride)
         for offset in range(0, len(indices), 66):
-            vertices = set(indices[offset:offset + 66])
+            group = indices[offset:offset + 66]
+            vertices = set(group)
+            if include_clip:
+                clips = {index: struct.unpack_from("<4f", records, index * mesh.vertexByteStride)
+                         for index in sorted(vertices)}
+                clip_primitives.append({"instance": instance, "group": offset // 66,
+                                        "indices": group, "vertices": clips})
             positions = []
             for index in vertices:
                 x, y, z, w = struct.unpack_from("<4f", records, index * mesh.vertexByteStride)
@@ -184,8 +194,12 @@ def projected_meshes(replay, pipe, action):
             if intersects(bounds, crop):
                 crop_depths.append(statistics.mean(depths))
             hotspot_count += intersects(bounds, hotspot)
-    return {"crop_mesh_bounds": len(crop_depths), "hotspot_mesh_bounds": hotspot_count,
-            "crop_clip_w_median": statistics.median(crop_depths) if crop_depths else None}
+    result = {"crop_mesh_bounds": len(crop_depths), "hotspot_mesh_bounds": hotspot_count,
+              "crop_clip_w_median": statistics.median(crop_depths) if crop_depths else None}
+    if include_clip:
+        result["viewport"] = [viewport.x, viewport.y, viewport.width, viewport.height]
+        result["clip_primitives"] = clip_primitives
+    return result
 
 
 def intersects(a, b):
@@ -222,7 +236,8 @@ def inspect(replay, report, is_viewer):
         ages = live_ages(replay, pipe, include_particles)
     elif include_particles:
         ages = native_particles(replay, pipe, action)
-    meshes = projected_meshes(replay, pipe, action)
+    meshes = projected_meshes(replay, pipe, action,
+                              os.environ.get("BOTW_FIELD_HAZE_MESH_CLIP") == "1")
 
     def save_hdr(stem):
         replay.SetFrameEvent(event, True)

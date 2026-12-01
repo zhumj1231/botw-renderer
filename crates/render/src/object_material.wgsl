@@ -24,6 +24,9 @@
     prepass_io::VertexOutput,
     pbr_prepass_functions::prepass_alpha_discard,
 }
+#ifdef OBJECT_WIND_VERTEX
+#import bevy_pbr::prepass_io::Vertex
+#endif
 #ifdef PREPASS_FRAGMENT
 #import bevy_pbr::prepass_io::FragmentOutput
 #ifdef NORMAL_PREPASS
@@ -50,6 +53,13 @@
     game_frame, main_light, main_light_source,
 }
 #import botw::normal_map::mapped_normal
+#ifdef OBJECT_WIND_VERTEX
+#import bevy_pbr::forward_io::Vertex
+#endif
+#endif
+
+#ifdef OBJECT_WIND_VERTEX
+#import bevy_pbr::view_transformations::position_world_to_clip
 #endif
 
 #import bevy_pbr::pbr_functions::calculate_tbn_mikktspace
@@ -74,6 +84,7 @@ struct ObjectParams {
     sheen: vec4<f32>,
     dual_uv_x: vec4<f32>,
     dual_uv_y: vec4<f32>,
+    wind_intensity: f32,
 }
 
 #ifdef BINDLESS
@@ -108,6 +119,89 @@ struct ObjectIndices {
 @group(#{MATERIAL_BIND_GROUP}) @binding(111) var field_diffuse: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(112) var field_guides: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(113) var field_shadow: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(114) var wind_swell: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(115) var wind_sampler: sampler;
+#endif
+
+#ifdef OBJECT_WIND_VERTEX
+// Wii U channel 41. The normal-lock, coreinfo, lie and height
+// variants use different vertex programs and do not reach here.
+fn apply_object_wind(position: vec3<f32>, model_row0: vec2<f32>, weight: f32) -> vec3<f32> {
+    let state = textureLoad(look_texture, vec2<i32>(29, 0), 0)
+        + textureLoad(look_texture, vec2<i32>(31, 0), 0);
+    let other = textureLoad(look_texture, vec2<i32>(30, 0), 0)
+        + textureLoad(look_texture, vec2<i32>(32, 0), 0);
+    let seed = fract(fma(model_row0.y, 0.414213568, model_row0.x));
+    let offset = state.w * 403.677948 + seed * 0.224265531;
+    let uv0 = vec2((offset - dot(position.xz, state.yz)) * 0.022295, state.x);
+    let uv1 = vec2((offset - dot(position.xz, other.yz)) * 0.022295, state.x);
+    let clock = (state.w + seed) * 3.0;
+    let strength = state.x * (abs(fract(clock) - 0.5) + 0.5);
+    let angle = clock * 157.079636;
+    let wave = 0.02 * clamp(2.0 * min(strength, 1.0 - strength), 0.0, 1.0) * sin(angle)
+        + 0.057144 * clamp(strength - 0.3, 0.0, 1.0) * sin(angle * 4.0);
+    let gust_angle = (state.w + weight * 0.5) * (100.0 * 3.1415);
+    let gust = 0.05 * sin(gust_angle * 5.0) * sin(gust_angle * 7.0) * sin(gust_angle * 3.0);
+    let amplitude = 20.0 * weight * (params.wind_intensity + gust * clamp(state.x - 0.5, 0.0, 1.0));
+    let first = wave + textureSampleLevel(wind_swell, wind_sampler, uv0, 0.0).x;
+    let second = wave + textureSampleLevel(wind_swell, wind_sampler, uv1, 0.0).x;
+    let offset_xz = mix(first * state.yz, second * other.yz, other.x) * amplitude;
+    let bend = mix(first, second, other.x) * amplitude;
+    let sag = max(0.16 * bend * bend * bend, 0.0);
+    return position + vec3(offset_xz.x, -sag, offset_xz.y);
+}
+
+@vertex
+fn wind_vertex(vertex: Vertex, @location(10) wind_weight: f32) -> VertexOutput {
+    let instance = vertex.instance_index;
+    let model = mesh_functions::get_world_from_local(instance);
+    let rest = mesh_functions::mesh_position_local_to_world(model, vec4(vertex.position, 1.0));
+    let position = apply_object_wind(rest.xyz, vec2(model[0].x, model[3].x), wind_weight);
+    var out: VertexOutput;
+    out.world_position = vec4(position, rest.w);
+    out.position = position_world_to_clip(position);
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.unclipped_depth = out.position.z;
+    out.position.z = min(out.position.z, 1.0);
+#endif
+#ifdef VERTEX_UVS_A
+    out.uv = vertex.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    out.uv_b = vertex.uv_b;
+#endif
+#ifndef PREPASS_PIPELINE
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, instance);
+#ifdef VERTEX_TANGENTS
+    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(model, vertex.tangent, instance);
+#endif
+#else
+#ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, instance);
+#ifdef VERTEX_TANGENTS
+    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(model, vertex.tangent, instance);
+#endif
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+    let previous = mesh_functions::get_previous_world_from_local(instance);
+    let previous_rest = mesh_functions::mesh_position_local_to_world(previous, vec4(vertex.position, 1.0));
+    out.previous_world_position = vec4(
+        apply_object_wind(previous_rest.xyz, vec2(previous[0].x, previous[3].x), wind_weight),
+        previous_rest.w,
+    );
+#endif
+#endif
+#ifdef VERTEX_COLORS
+    out.color = vertex.color;
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = instance;
+#endif
+#ifdef VISIBILITY_RANGE_DITHER
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(instance, model[3]);
+#endif
+    return out;
+}
 #endif
 
 // Whether the model's pixel is dissolved into its billboard.

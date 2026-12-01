@@ -20,6 +20,8 @@ pub(super) struct DrawRange {
     first_triangle: usize,
     morton_order: bool,
     length_focus_uv: [f32; 2],
+    blade_dimensions: Option<[f32; 2]>,
+    blade_colors: Option<[[f32; 3]; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -96,6 +98,23 @@ impl Native {
         if !focus.is_finite() || first > sequence.len().saturating_sub(tile.triangles) {
             return Err("invalid DrawTurf template range or length focus".into());
         }
+        let [half_width, length_scale] = tile
+            .native_draw
+            .as_ref()
+            .and_then(|draw| draw.blade_dimensions)
+            .unwrap_or([0.012, 0.1]);
+        let [base_color, tip_color] = tile
+            .native_draw
+            .as_ref()
+            .and_then(|draw| draw.blade_colors)
+            .unwrap_or([self.base_color, self.tip_color]);
+        if ![half_width, length_scale]
+            .into_iter()
+            .all(|value| value.is_finite() && value > 0.0)
+            || !base_color.into_iter().chain(tip_color).all(f32::is_finite)
+        {
+            return Err("invalid DrawTurf blade dimensions or colors".into());
+        }
         let records = &sequence[first..first + tile.triangles];
         let count = tile.triangles * 3;
         let mut positions = Vec::with_capacity(count);
@@ -112,10 +131,11 @@ impl Native {
             let root = Vec3::new(xz.x, height, xz.y);
             let to_root = root - eye;
             let fade = (10.0 * normal.y - 6.0).clamp(0.0, 1.0);
-            let side = Vec2::new(-to_root.z, to_root.x).normalize_or_zero() * (0.012 * fade);
+            let side = Vec2::new(-to_root.z, to_root.x).normalize_or_zero() * (half_width * fade);
             let relative = uv - focus;
-            let length =
-                f32::from(length) / 255.0 * 0.1 * (3.0 - 2.5 * relative.length_squared()).max(1.0);
+            let length = f32::from(length) / 255.0
+                * length_scale
+                * (3.0 - 2.5 * relative.length_squared()).max(1.0);
             let phase = f32::from(phase) / 255.0;
             let scroll = phase * 0.224_265_53 + self.wind_phase * 403.677_95;
             let pulse = (phase + self.wind_phase) * 314.159_27;
@@ -139,9 +159,9 @@ impl Native {
                 * (length * fade * (to_root.length_squared() + 0.1).clamp(0.0, 1.1));
             let side = Vec3::new(side.x, 0.0, side.y);
             for (position, rgb) in [
-                (root - side, self.base_color),
-                (root + side, self.base_color),
-                (root + tip, self.tip_color),
+                (root - side, base_color),
+                (root + side, base_color),
+                (root + tip, tip_color),
             ] {
                 positions.push(position.to_array());
                 normals.push(normal.to_array());
@@ -193,7 +213,7 @@ impl Summary<'_> {
         let world = self.origin + (cell.as_vec2() + 0.5) * SUMMARY_PITCH;
         let height = |offset: Vec2| {
             let p = world + offset * SUMMARY_PITCH;
-            self.terrain.height_at_with_phase(p.x, p.y, true)
+            self.terrain.visual_height_at(p, true)
         };
         let slope_x = height(-Vec2::X)? - height(Vec2::X)?;
         let slope_z = height(-Vec2::Y)? - height(Vec2::Y)?;

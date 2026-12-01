@@ -108,7 +108,7 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 const SHADER: Handle<Shader> = uuid_handle!("3e7b1c94-6a2d-4f58-b0e3-9c41d5a7f862");
 
 /// Texels in the look texture (`LOOK_TEXELS` in `look.wgsl`).
-pub const LOOK_TEXELS: usize = 29;
+pub const LOOK_TEXELS: usize = 33;
 
 /// Side of the fog's height noise (the game's `cloud_noise`), kept in rows
 /// 1–64 of the look texture under the look's texels (`LOOK_NOISE` in
@@ -310,6 +310,8 @@ pub struct Look {
     pub weather: [Vec4; 4],
     /// Texel 28: the RGB weights of the far-shadow texture.
     pub far_shadow_weights: Vec3,
+    /// World wind state and the previous direction used by placed meshes.
+    pub object_wind: [Vec4; 2],
 }
 
 impl Default for Look {
@@ -325,6 +327,7 @@ impl Default for Look {
             volume_mask: [Vec4::ZERO; 4],
             weather: [Vec4::ZERO; 4],
             far_shadow_weights: Vec3::Y,
+            object_wind: [Vec4::ZERO; 2],
         }
     }
 }
@@ -346,6 +349,13 @@ impl Look {
         texels[20..24].copy_from_slice(&self.volume_mask);
         texels[24..28].copy_from_slice(&self.weather);
         texels[28] = self.far_shadow_weights.extend(0.0);
+        for (i, state) in self.object_wind.iter().enumerate() {
+            // The wind values lie in [-2, 2]. Multiples of 1/1024
+            // within this range survive the half-float upload exactly.
+            let high = (*state * 1024.0).trunc() / 1024.0;
+            texels[29 + i] = high;
+            texels[31 + i] = *state - high;
+        }
         texels
     }
 }
@@ -505,7 +515,7 @@ pub fn upload_look(
 
 /// `value` as IEEE half-precision bits (round to nearest even; out of range
 /// becomes infinity, tiny values subnormal or zero).
-fn f16_bits(value: f32) -> u16 {
+pub(crate) fn f16_bits(value: f32) -> u16 {
     let bits = value.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
     let exponent = ((bits >> 23) & 0xff) as i32;
@@ -620,6 +630,7 @@ mod tests {
             volume_mask: [Vec4::splat(20.0), Vec4::ZERO, Vec4::ZERO, Vec4::ZERO],
             weather: [Vec4::splat(24.0), Vec4::ZERO, Vec4::ZERO, Vec4::ZERO],
             far_shadow_weights: Vec3::Y,
+            object_wind: [Vec4::new(1.0, -1.0, 0.0, 1.0557292), Vec4::Y],
         };
         let texels = look.texels();
         assert_eq!(texels[0], Vec4::new(2.0, 0.5, 0.6, 0.0));
@@ -636,6 +647,8 @@ mod tests {
         assert_eq!(texels[20], Vec4::splat(20.0));
         assert_eq!(texels[24], Vec4::splat(24.0));
         assert_eq!(texels[28], Vec4::Y);
+        assert_eq!(texels[29] + texels[31], look.object_wind[0]);
+        assert_eq!(texels[30] + texels[32], look.object_wind[1]);
     }
 
     #[test]

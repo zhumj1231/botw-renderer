@@ -31,6 +31,7 @@ struct Audit<'a> {
 #[derive(Serialize)]
 struct Locator<'a> {
     actor: &'a str,
+    actor_hash: u32,
     model_folder: &'a str,
     model: &'a str,
     locator: &'a str,
@@ -89,6 +90,7 @@ fn write_audit(
                 transform.to_matrix() * Mat4::from_cols_array(&locator.model_from_locator);
             audit.locators.push(Locator {
                 actor: &actor.0,
+                actor_hash: actor.1,
                 model_folder: folder,
                 model,
                 locator: &locator.name,
@@ -100,6 +102,7 @@ fn write_audit(
     audit.locators.sort_by_key(|record| {
         (
             record.actor,
+            record.actor_hash,
             record.model_folder,
             record.model,
             record.locator,

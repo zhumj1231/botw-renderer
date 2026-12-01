@@ -50,6 +50,9 @@ pub struct EnvPalette {
     /// Main (sun or moon) light colour and intensity (`BgDifColor`,
     /// `BgDifIntencity`; 9 at noon).
     pub light_color: [f32; 3],
+    /// Alpha of `BgDifColor`, used by the far bloom gather.
+    #[serde(default)]
+    pub light_color_alpha: Option<f32>,
     pub light_intensity: f32,
     /// Distance fog colour (alpha: its strength) and range in metres.
     pub fog_color: [f32; 4],
@@ -207,6 +210,7 @@ impl Default for EnvPalette {
     fn default() -> Self {
         Self {
             light_color: [1.0, 0.894, 0.68],
+            light_color_alpha: None,
             light_intensity: 8.0,
             fog_color: [0.535, 0.763, 0.568, 0.4],
             fog_start: 0.0,
@@ -301,6 +305,10 @@ impl EnvPalette {
             ],
         );
         let light_color = rgb("BgDifColor", d.light_color);
+        let light_color_alpha = match object.get("BgDifColor") {
+            Some(Parameter::Color(color)) => Some(color.a),
+            _ => None,
+        };
         let sky_sun_color = if flag("SkySunColorNoUse") {
             light_color
         } else {
@@ -333,6 +341,7 @@ impl EnvPalette {
         };
         Self {
             light_color,
+            light_color_alpha,
             light_intensity: float("BgDifIntencity", d.light_intensity),
             fog_color: rgba("FogColor", d.fog_color),
             fog_start: float("FogStart", d.fog_start),
@@ -402,6 +411,10 @@ impl EnvPalette {
             |a: [f32; 4], b: [f32; 4]| [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2]), f(a[3], b[3])];
         Self {
             light_color: v3(self.light_color, other.light_color),
+            light_color_alpha: self
+                .light_color_alpha
+                .zip(other.light_color_alpha)
+                .map(|(a, b)| f(a, b)),
             light_intensity: f(self.light_intensity, other.light_intensity),
             fog_color: v4(self.fog_color, other.fog_color),
             fog_start: f(self.fog_start, other.fog_start),

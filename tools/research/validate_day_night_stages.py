@@ -2,6 +2,8 @@
 
 BOTW_STAGE_MATCH_FIELD=1 adds a full-resolution terrain material cohort.
 BOTW_STAGE_FIELD_LIGHTING=1 also audits the terrain composition inputs.
+BOTW_STAGE_FIELD_ROI=x0,y0,x1,y1 restricts that cohort to an image rectangle.
+BOTW_STAGE_FIELD_STRIDE=1 audits every pixel in the field rectangle.
 BOTW_STAGE_PAIRS can specify a JSON map of frame IDs to viewer capture paths.
 BOTW_STAGE_NATIVE_BINDINGS_ONLY=1 exports native Pre-Shading uniforms without
 opening a paired viewer capture.
@@ -725,8 +727,14 @@ def compare_field_material(a, b):
     viewer = [image[3] for image in b["field"]["maps"]]
     cohorts = {"same_depth": [], "same_depth_and_albedo": [], "same_gbuffer": []}
     material_errors = []
-    for y in range(100, 660, 2):
-        for x in range(120, 1160, 2):
+    x0, y0, x1, y1 = map(int, os.environ.get("BOTW_STAGE_FIELD_ROI", "120,100,1160,660").split(","))
+    stride = int(os.environ.get("BOTW_STAGE_FIELD_STRIDE", "2"))
+    if not (2 <= x0 < x1 <= 1278 and 2 <= y0 < y1 <= 718):
+        raise ValueError("Field ROI must leave room for the four half-resolution guide taps")
+    if stride < 1:
+        raise ValueError("Field stride must be positive")
+    for y in range(y0, y1, stride):
+        for x in range(x0, x1, stride):
             index = 1280 * y + x
             if any(m[0][index * 2] != 4 or not m[2][index * 4 + 3] & 1 for m in (native, viewer)):
                 continue
@@ -778,7 +786,8 @@ def compare_field_material(a, b):
         "metal_exact": sum(s[2] == 0 for s in material_errors),
         "albedo_flags_exact": sum(s[3] for s in material_errors),
     } if material_errors else {}
-    report = {"events": [a["field"]["event"], b["field"]["event"]],
+    report = {"roi_xyxy": [x0, y0, x1, y1], "pixel_stride": stride,
+            "events": [a["field"]["event"], b["field"]["event"]],
             "layouts": [[image[2] for image in result["field"]["maps"]] for result in (a, b)],
             "normal_gloss_examples": [
                 {"xy": [x, y], "raw_bytes": [

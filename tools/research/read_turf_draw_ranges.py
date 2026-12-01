@@ -27,7 +27,8 @@ def extract(controller, anchor, first_event, last_event):
     actions = {a.eventId: a for a in walk(controller.GetRootActions()) if a.numIndices}
     controller.SetFrameEvent(anchor, True)
     pipe = controller.GetPipelineState()
-    template_buffer, = pipe.GetVBuffers()
+    template_buffer = pipe.GetVBuffers()[0]
+    assert template_buffer.byteStride == 8, "expected the packed DrawTurf vertex stream"
     shader = pipe.GetShader(vertex)
     block_size = 6400 * 3 * 8
     packed = bytes(controller.GetBufferData(
@@ -36,13 +37,16 @@ def extract(controller, anchor, first_event, last_event):
     digests = [hashlib.sha256(packed[i:i + block_size]).hexdigest()
                for i in range(0, len(packed), block_size)]
 
+    # RenderDoc can report more than one vertex-buffer usage for an event.
+    event_ids = {
+        usage.eventId for usage in controller.GetUsage(template_buffer.resourceId)
+        if usage.usage == rd.ResourceUsage.VertexBuffer
+        and usage.eventId in actions
+        and first_event <= usage.eventId <= last_event
+    }
     tiles = []
-    for usage in controller.GetUsage(template_buffer.resourceId):
-        if (usage.usage != rd.ResourceUsage.VertexBuffer
-                or usage.eventId not in actions
-                or not first_event <= usage.eventId <= last_event):
-            continue
-        action = actions[usage.eventId]
+    for event_id in sorted(event_ids):
+        action = actions[event_id]
         controller.SetFrameEvent(action.eventId, False)
         pipe = controller.GetPipelineState()
         if pipe.GetShader(vertex) != shader:
@@ -64,6 +68,7 @@ def extract(controller, anchor, first_event, last_event):
             "first_vertex": first + action.baseVertex,
             "instance_count": action.numInstances,
             "length_focus_uv": values[26:28],
+            "uniforms": [values[i:i + 4] for i in range(0, len(values), 4)],
         })
     assert any(t["eid"] == anchor for t in tiles)
     return {"digests": digests, "tiles": tiles}

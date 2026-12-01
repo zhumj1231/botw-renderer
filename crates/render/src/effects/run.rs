@@ -24,7 +24,7 @@ use super::draw::{
 use super::gpu::{EmitterDynamic, ParticleAttr};
 use super::random::SeadRandom;
 use super::sim::{EmitterSetSim, EmitterView, SetParams, StreamOutEnv};
-use super::{EffectData, EffectLibrary, EffectSet};
+use super::{CameraWeatherEffect, EffectData, EffectLibrary, EffectSet};
 use crate::camera::MainView;
 use crate::deferred_light::CubeMean;
 use crate::look::LookTexture;
@@ -158,7 +158,7 @@ pub fn run_sets(
         &GlobalTransform,
         Option<&mut SetRun>,
         Option<&super::FieldHazePlusProbe>,
-        Has<super::CameraPrecipitation>,
+        Option<&CameraWeatherEffect>,
     )>,
     draws: Query<&EmitterDraw>,
     mut uploads: ResMut<super::upload::EffectUploads>,
@@ -197,11 +197,13 @@ pub fn run_sets(
     uploads.0.clear();
     let env = stream_out_env(&mut runtime, grass_wind.as_deref(), frames);
     let (mut emitter_count, mut particle_count) = (0, 0);
-    for (entity, set, transform, run, field_haze_probe, camera_precipitation) in &mut sets {
-        if camera_precipitation && warm_precipitation.is_some() && set.fading {
-            // A frozen screenshot warms the settled selection. Old Camera
-            // ELink branches cannot age out with the scene clock paused.
-            debug!("discarding expired screenshot precipitation {}", set.set);
+    for (entity, set, transform, run, field_haze_probe, camera_effect) in &mut sets {
+        let camera_precipitation =
+            matches!(camera_effect, Some(CameraWeatherEffect::Precipitation));
+        let warm_camera_effect = camera_effect.is_some() && warm_precipitation.is_some();
+        if warm_camera_effect && set.fading {
+            // Old Camera ELink branches cannot age out with the scene clock paused.
+            debug!("discarding expired screenshot weather effect {}", set.set);
             commands.entity(entity).despawn();
             continue;
         }
@@ -216,8 +218,7 @@ pub fn run_sets(
                 commands.entity(entity).despawn();
                 continue;
             };
-            let should_warm = field_haze_probe.is_some_and(|probe| probe.warm)
-                || (camera_precipitation && warm_precipitation.is_some());
+            let should_warm = field_haze_probe.is_some_and(|probe| probe.warm) || warm_camera_effect;
             let warmup = should_warm.then(|| {
                 file.file.sets[index]
                     .emitters

@@ -99,11 +99,19 @@ usage: render [options]
   --terrain-gbuffer  show the experimental terrain G-buffer and class depths
   --temporal-cubemap  enable experimental persistent specular cube publication
   --cube-no-feedback  omit indirect environment light from cube face cameras
+  --cube-terrain-diffuse  experiment with diffuse-only terrain shading in cube faces
   --cube-origin x,y,z   pin cube face cameras to a world-space position
+  --capture-cube-face <0-5>  wait for that cubemap face when taking an offscreen screenshot
   --terrain-deferred  shade the main view's terrain through the experimental G-buffer
   --field-grass-gbuffer  include live blades and tufts in the experimental field G-buffer
+  --grass-reach <scale>  multiply the grass LOD distances (default 1)
+  --terrain-centered-grid <quads>  experiment with texel-centered heights at LOD 7/8
+  --terrain-clipmap-height         use the baked near clipmap for fixed-camera terrain and grass
   --local-light-test  add synthetic two-layer lighting with --terrain-deferred
   --local-light-fixture <json>  replay a captured sphere light with --terrain-deferred (repeatable)
+  --local-light-generated-lut  generate a shared sphere LUT for compatible local-light fixtures
+  --authored-local-lights  render sphere lights from live locators and authored light profiles
+  --local-light-occlusion-bake <json>  use baked terrain and static collision for matching authored lights
   --local-light-fixture-locator <actor>/<prefix>  resolve a fixture against a live locator (in fixture order)
   --local-light-fixture-repack <matched|authored>  repack the capture fixture's radiance from the live profile
   --locational-light-audit <json>  list authored light rigs and live model locators with --screenshot
@@ -116,7 +124,7 @@ usage: render [options]
   --sky-cover-fixture <json>  supply a local quarter-depth texture for a screenshot comparison
   --screenshot <png>  once the world has loaded, save a frame and exit
   --freeze-animation keep the scene clock at startup time (requires --screenshot)
-  --warm-precipitation prepare the selected rain or snow emitter for a frozen screenshot
+  --warm-precipitation prepare rain, snow and opted-in Camera volume haze for a frozen screenshot
   --renderdoc      capture the same offscreen frame when launched by RenderDoc
                    (Windows, requires --screenshot)
   --character <name>  stand a baked character (characters/<name>.ron, e.g.
@@ -139,7 +147,10 @@ const FLY_SPEED: f32 = 60.0;
 
 struct Args {
     local_light_test: bool,
+    authored_local_lights: bool,
+    local_light_occlusion_bake: Option<PathBuf>,
     local_light_fixtures: Vec<PathBuf>,
+    local_light_generated_lut: bool,
     local_light_fixture_locators: Vec<local_light_fixture::LocatorSelector>,
     local_light_fixture_radiance: local_light_fixture::FixtureRadiance,
     locational_light_audit: Option<PathBuf>,
@@ -174,9 +185,14 @@ struct Args {
     profile: bool,
     temporal_cubemap: bool,
     cube_no_feedback: bool,
+    cube_terrain_diffuse: bool,
     cube_origin: Option<Vec3>,
+    capture_cube_face: Option<u8>,
     terrain_gbuffer: Option<terrain_gbuffer::TerrainGBuffer>,
     field_grass_gbuffer: bool,
+    grass_reach: f32,
+    terrain_centered_grid: Option<u32>,
+    terrain_clipmap_height: bool,
     screenshot: Option<PathBuf>,
     freeze_animation: bool,
     warm_precipitation: bool,
@@ -214,11 +230,19 @@ fn parse_args() -> Result<Option<Args>, String> {
         profile: false,
         temporal_cubemap: false,
         cube_no_feedback: false,
+        cube_terrain_diffuse: false,
         cube_origin: None,
+        capture_cube_face: None,
         terrain_gbuffer: None,
         field_grass_gbuffer: false,
+        grass_reach: 1.0,
+        terrain_centered_grid: None,
+        terrain_clipmap_height: false,
         local_light_test: false,
+        authored_local_lights: false,
+        local_light_occlusion_bake: None,
         local_light_fixtures: Vec::new(),
+        local_light_generated_lut: false,
         local_light_fixture_locators: Vec::new(),
         local_light_fixture_radiance: Default::default(),
         locational_light_audit: None,
@@ -357,6 +381,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--profile" => args.profile = true,
             "--temporal-cubemap" => args.temporal_cubemap = true,
             "--cube-no-feedback" => args.cube_no_feedback = true,
+            "--cube-terrain-diffuse" => args.cube_terrain_diffuse = true,
             "--cube-origin" => {
                 let coordinates = value()?
                     .split(',')
@@ -371,8 +396,18 @@ fn parse_args() -> Result<Option<Args>, String> {
                 }
                 args.cube_origin = Some(origin);
             }
+            "--capture-cube-face" => {
+                let face = parse_number::<u8>(&value()?)?;
+                if face >= 6 {
+                    return Err("--capture-cube-face needs a face index from 0 to 5".into());
+                }
+                args.capture_cube_face = Some(face);
+            }
             "--local-light-test" => args.local_light_test = true,
+            "--authored-local-lights" => args.authored_local_lights = true,
+            "--local-light-occlusion-bake" => args.local_light_occlusion_bake = Some(value()?.into()),
             "--local-light-fixture" => args.local_light_fixtures.push(value()?.into()),
+            "--local-light-generated-lut" => args.local_light_generated_lut = true,
             "--local-light-fixture-locator" => {
                 args.local_light_fixture_locators.push(local_light_fixture::LocatorSelector::parse(&value()?)?);
             }
@@ -383,6 +418,21 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--terrain-gbuffer" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Preview),
             "--terrain-deferred" => args.terrain_gbuffer = Some(terrain_gbuffer::TerrainGBuffer::Lighting),
             "--field-grass-gbuffer" => args.field_grass_gbuffer = true,
+            "--grass-reach" => {
+                let reach = parse_number::<f32>(&value()?)?;
+                if !reach.is_finite() || reach <= 0.0 {
+                    return Err("--grass-reach needs a finite positive scale".into());
+                }
+                args.grass_reach = reach;
+            }
+            "--terrain-centered-grid" => {
+                let quads = parse_number::<u32>(&value()?)?;
+                if !(2..=256).contains(&quads) || quads % 2 != 0 {
+                    return Err("--terrain-centered-grid needs an even count from 2 to 256".into());
+                }
+                args.terrain_centered_grid = Some(quads);
+            }
+            "--terrain-clipmap-height" => args.terrain_clipmap_height = true,
             "--screenshot" => args.screenshot = Some(value()?.into()),
             "--freeze-animation" => args.freeze_animation = true,
             "--warm-precipitation" => args.warm_precipitation = true,
@@ -442,6 +492,9 @@ fn parse_args() -> Result<Option<Args>, String> {
             return Err("turf probes require --camera, --screenshot and --terrain-deferred".into());
         }
     }
+    if args.terrain_clipmap_height && (args.camera.is_none() || args.screenshot.is_none()) {
+        return Err("--terrain-clipmap-height requires --camera and --screenshot".into());
+    }
     if args.local_light_test
         && !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
     {
@@ -467,6 +520,20 @@ fn parse_args() -> Result<Option<Args>, String> {
     {
         return Err("--local-light-fixture-repack requires --local-light-fixture-locator".into());
     }
+    if args.local_light_occlusion_bake.is_some() && !args.authored_local_lights {
+        return Err("--local-light-occlusion-bake requires --authored-local-lights".into());
+    }
+    if args.authored_local_lights {
+        if args.local_light_test || !args.local_light_fixtures.is_empty() {
+            return Err("--authored-local-lights requires its own local-light lane".into());
+        }
+        if !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting)) {
+            return Err("--authored-local-lights requires --terrain-deferred".into());
+        }
+    }
+    if args.local_light_generated_lut && args.local_light_fixtures.is_empty() {
+        return Err("--local-light-generated-lut requires a local-light fixture".into());
+    }
     if !args.local_light_fixtures.is_empty() {
         if args.local_light_test {
             return Err("--local-light-fixture conflicts with --local-light-test".into());
@@ -477,6 +544,9 @@ fn parse_args() -> Result<Option<Args>, String> {
     }
     if args.renderdoc && args.screenshot.is_none() {
         return Err("--renderdoc requires --screenshot".into());
+    }
+    if args.capture_cube_face.is_some() && args.screenshot.is_none() {
+        return Err("--capture-cube-face requires --screenshot".into());
     }
     if args.renderdoc && !cfg!(windows) {
         return Err("--renderdoc offscreen capture requires Windows".into());
@@ -552,7 +622,7 @@ fn main() -> AppExit {
     };
     let mut local_light_fixtures = Vec::with_capacity(args.local_light_fixtures.len());
     for path in &args.local_light_fixtures {
-        match local_light_fixture::LocalLightCapture::read(path) {
+        match local_light_fixture::LocalLightCapture::read(path, args.local_light_generated_lut) {
             Ok(fixture) => local_light_fixtures.push(fixture),
             Err(error) => {
                 eprintln!("error: local-light fixture {}: {error}", path.display());
@@ -611,7 +681,17 @@ fn main() -> AppExit {
         return AppExit::error();
     };
     // The marker's own height is not the ground's; look at the ground.
-    let sampler = HeightSampler::new(source.clone());
+    let mut sampler = HeightSampler::new(source.clone());
+    let near_height_clipmap = if args.terrain_clipmap_height {
+        let [x, _, z, ..] = args.camera.expect("validated fixed camera");
+        let Some(clipmap) = sampler.enable_visual_clipmap(Vec2::new(x, z)) else {
+            eprintln!("error: missing baked height coverage for the near clipmap");
+            return AppExit::error();
+        };
+        Some(clipmap)
+    } else {
+        None
+    };
     let turf_fixture = if let Some(path) = &args.turf_fixture {
         match grass::turf::TurfFixture::read(path, &sampler) {
             Ok(fixture) => Some(fixture),
@@ -712,6 +792,10 @@ fn main() -> AppExit {
     let time_flows = args.screenshot.is_none();
     // The game's sky (dome, cube map) only with the baked sky.
     let baked_sky = args.assets.join(asset_format::paths::ENV_PARAMS).exists();
+    if args.capture_cube_face.is_some() && !baked_sky {
+        eprintln!("error: --capture-cube-face requires the baked environment");
+        return AppExit::error();
+    }
     let terrain_look = (
         look::LookPlugin,
         deferred_light::DeferredLightPlugin {
@@ -752,8 +836,7 @@ fn main() -> AppExit {
         grass::GrassPlugin {
             assets: args.assets.clone(),
             sampler: sampler.clone(),
-            // The game's distances.
-            reach: 1.0,
+            reach: args.grass_reach,
         },
         character::CharacterPlugin {
             assets: args.assets.clone(),
@@ -802,6 +885,14 @@ fn main() -> AppExit {
             ..default()
         });
     app.add_plugins(plugins);
+    if args.authored_local_lights
+        && let Err(error) = local_light_fixture::install_authored(
+            &mut app, sampler.clone(), args.local_light_occlusion_bake.as_deref(),
+        )
+    {
+        eprintln!("error: {error}");
+        return AppExit::error();
+    }
     if !local_light_fixtures.is_empty() {
         local_light_fixture::LocalLightCapture::install(
             local_light_fixtures,
@@ -852,6 +943,7 @@ fn main() -> AppExit {
         app.add_plugins(capture::CapturePlugin {
             path,
             freeze_animation: args.freeze_animation,
+            cube_face: args.capture_cube_face,
             #[cfg(windows)]
             renderdoc: args.renderdoc,
         });
@@ -876,7 +968,12 @@ fn main() -> AppExit {
             sky,
             TerrainPlugin {
                 source,
-                settings: TerrainSettings::default(),
+                settings: TerrainSettings {
+                    cube_terrain_diffuse: baked_sky && args.cube_terrain_diffuse,
+                    centered_fine_grid: args.terrain_centered_grid,
+                    near_height_clipmap,
+                    ..default()
+                },
             },
         ))
         .add_plugins(climate::ClimatePlugin {

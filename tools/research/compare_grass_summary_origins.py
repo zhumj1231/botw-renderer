@@ -11,6 +11,8 @@ BOTW_SUMMARY_EXPORT_RGBA16=1 writes the original RGBA16 texels locally.
 BOTW_SUMMARY_RASTER_BOUNDS=1 checks the submitted writer instances.
 BOTW_SUMMARY_EXPORT_ATLAS=1 writes resident height atlas mips 1 and 2 locally.
 BOTW_SUMMARY_ATLAS_MIPS overrides the exported mips as comma-separated integers.
+BOTW_SUMMARY_EXPORT_LIFETIME=1 exports only writer bounds and readbacks.
+Use frame numbers as scene names for the consecutive-frame comparison.
 """
 
 import ctypes
@@ -501,18 +503,41 @@ def attach_bake_probe(terrain, probes, span, source_index=0):
                       "height_error_m": from_bake - 800 * source["sample_r_unorm"]}
 
 
-with (OUT / "grass-summary-origins.log").open("w", buffering=1) as log:
-    try:
-        zstd = ctypes.CDLL(os.environ["BOTW_ZSTD_DLL"]).ZSTD_decompress
-        zstd.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t]
-        zstd.restype = ctypes.c_size_t
-        scenes = json.loads(os.environ["BOTW_SUMMARY_SCENES"])
-        results = {}
-        for scene in scenes:
-            results[scene["name"]] = errors_for_scene(scene, zstd)
-            print(scene["name"], results[scene["name"]], file=log)
-        (OUT / "grass-summary-origins.json").write_text(json.dumps(results, indent=2))
-    except Exception:
-        traceback.print_exc(file=log)
-        sys.exit(1)
-    sys.exit(0)
+def export_lifetime(scenes):
+    os.environ["BOTW_SUMMARY_RASTER_BOUNDS"] = "1"
+    results = {}
+    for scene in scenes:
+        frame = str(int(scene["name"]))
+        event, tile, mapping, eye, surface, updates, writers, _ = capture_inputs(scene)
+        (OUT / f"{frame}-summary.rgba16").write_bytes(surface)
+        results[frame] = {
+            "event": event, "tile": tile, "mapping": mapping, "eye": eye, "updates": updates,
+            "writers": [{"event": writer["event"], "instance_bounds": writer["instance_bounds"]}
+                        for writer in writers],
+        }
+    (OUT / "summary-lifetime-readbacks.json").write_text(json.dumps(results, indent=2))
+
+
+def main():
+    with (OUT / "grass-summary-origins.log").open("w", buffering=1) as log:
+        try:
+            scenes = json.loads(os.environ["BOTW_SUMMARY_SCENES"])
+            if os.environ.get("BOTW_SUMMARY_EXPORT_LIFETIME") == "1":
+                export_lifetime(scenes)
+                return 0
+            zstd = ctypes.CDLL(os.environ["BOTW_ZSTD_DLL"]).ZSTD_decompress
+            zstd.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t]
+            zstd.restype = ctypes.c_size_t
+            results = {}
+            for scene in scenes:
+                results[scene["name"]] = errors_for_scene(scene, zstd)
+                print(scene["name"], results[scene["name"]], file=log)
+            (OUT / "grass-summary-origins.json").write_text(json.dumps(results, indent=2))
+        except Exception:
+            traceback.print_exc(file=log)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

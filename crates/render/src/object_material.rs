@@ -22,9 +22,11 @@
 //! (`deferred_light::CubeMean`) is bound as on the terrain (texture 108),
 //! and the dissolve mask's ranks come from [`dither_ranks`] here.
 
+use std::sync::LazyLock;
+
 use bevy::asset::{RenderAssetUsages, load_internal_asset, uuid_handle};
 use bevy::image::ImageSampler;
-use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef};
 use bevy::pbr::{
     ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
     MeshPipelineKey,
@@ -32,19 +34,22 @@ use bevy::pbr::{
 use bevy::prelude::*;
 use bevy::render::render_resource::{
     AsBindGroup, Extent3d, FragmentState, RenderPipelineDescriptor, ShaderType,
-    SpecializedMeshPipelineError, TextureDimension, TextureFormat,
+    SpecializedMeshPipelineError, TextureDimension, TextureFormat, VertexFormat,
 };
 use bevy::shader::ShaderRef;
 
 use crate::clouds::{CloudParams, CloudShadows};
 use crate::deferred_light::{CubeMean, SsaoNoise};
-use crate::look::LookTexture;
+use crate::grass::GrassWind;
+use crate::look::{Look, LookSystems, LookTexture};
 use crate::models::MaterialLook;
 use crate::terrain_gbuffer::FieldPreshading;
 
 const SHADER: Handle<Shader> = uuid_handle!("b7d2e4a1-5c93-4f08-a6e1-3d8f02c9b574");
 /// `botw::hand_off`: the dissolve test, shared with the billboards.
 const HAND_OFF: Handle<Shader> = uuid_handle!("4a1f9c3e-82d7-4b65-9e0a-c5f3b1d78e26");
+pub(crate) const ATTRIBUTE_WIND_WEIGHT: MeshVertexAttribute =
+    MeshVertexAttribute::new("BotwWindWeight", 406_182_449, VertexFormat::Float32);
 
 pub type ObjectMaterial = ExtendedMaterial<StandardMaterial, ObjectShading>;
 
@@ -61,6 +66,9 @@ impl Plugin for ObjectMaterialPlugin {
             .add(dither_mask_image(&fallback_mask()));
         app.insert_resource(HandOffMask(mask))
             .add_plugins(MaterialPlugin::<ObjectMaterial>::default());
+        if object_wind_enabled() {
+            app.add_systems(PostUpdate, update_object_wind.before(LookSystems::Upload));
+        }
     }
 }
 
@@ -106,6 +114,9 @@ pub struct ObjectShading {
     pub field_guides: Option<Handle<Image>>,
     #[texture(113, sample_type = "float", filterable = false)]
     pub field_shadow: Option<Handle<Image>>,
+    #[texture(114, visibility(vertex))]
+    #[sampler(115, visibility(vertex))]
+    pub wind_swell: Option<Handle<Image>>,
     /// See [`ObjectParams::leaf`].
     pub leaf: Vec4,
     /// See [`ObjectParams::crown`].
@@ -116,6 +127,7 @@ pub struct ObjectShading {
     pub sheen: Vec4,
     pub dual_uv_x: Vec4,
     pub dual_uv_y: Vec4,
+    pub wind_intensity: f32,
 }
 
 /// See `object_material.wgsl`.
@@ -139,6 +151,7 @@ pub struct ObjectParams {
     pub dual_uv_x: Vec4,
     /// The second row's w selects gloss from blue of the shared normal map.
     pub dual_uv_y: Vec4,
+    pub wind_intensity: f32,
 }
 
 impl From<&ObjectShading> for ObjectParams {
@@ -151,6 +164,7 @@ impl From<&ObjectShading> for ObjectParams {
             sheen: shading.sheen,
             dual_uv_x: shading.dual_uv_x,
             dual_uv_y: shading.dual_uv_y,
+            wind_intensity: shading.wind_intensity,
         }
     }
 }
@@ -177,13 +191,20 @@ impl MaterialExtension for ObjectShading {
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
+        layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let prepass = descriptor
             .vertex
             .shader_defs
             .contains(&"PREPASS_PIPELINE".into());
+        if layout.0.contains(ATTRIBUTE_WIND_WEIGHT) {
+            let wind = layout.0.get_layout(&[ATTRIBUTE_WIND_WEIGHT.at_shader_location(10)])?;
+            descriptor.vertex.buffers[0].attributes.extend(wind.attributes);
+            descriptor.vertex.shader = SHADER;
+            descriptor.vertex.entry_point = Some("wind_vertex".into());
+            descriptor.vertex.shader_defs.push("OBJECT_WIND_VERTEX".into());
+        }
         if prepass
             && key
                 .mesh_key
@@ -202,12 +223,55 @@ impl MaterialExtension for ObjectShading {
         }
         if !prepass
             && key.mesh_key.contains(MeshPipelineKey::NORMAL_PREPASS)
+            && shared_field_preshading()
             && let Some(fragment) = &mut descriptor.fragment
         {
             fragment.shader_defs.push("FIELD_SHARED_PRESHADING".into());
         }
         Ok(())
     }
+}
+
+pub(crate) fn object_wind_enabled() -> bool {
+    static ENABLED: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("BOTW_OBJECT_WIND").as_deref() == Some("1".as_ref()));
+    *ENABLED
+}
+
+fn update_object_wind(wind: Option<Res<GrassWind>>, look: Option<ResMut<Look>>) {
+    let (Some(wind), Some(mut look)) = (wind, look) else {
+        return;
+    };
+    static CONTROL: LazyLock<Option<[Vec4; 2]>> = LazyLock::new(|| {
+        let text = std::env::var("BOTW_OBJECT_WIND_STATE").ok()?;
+        let values = text
+            .split(',')
+            .map(str::parse::<f32>)
+            .collect::<Result<Vec<_>, _>>();
+        if let Ok(values) = values
+            && let Ok(values) = <[f32; 8]>::try_from(values)
+            && values.iter().all(|v| v.abs() <= 2.0)
+        {
+            return Some([
+                Vec4::from_slice(&values[..4]),
+                Vec4::from_slice(&values[4..]),
+            ]);
+        }
+        warn!("BOTW_OBJECT_WIND_STATE requires eight values in [-2, 2], using live wind");
+        None
+    });
+    let environment = wind.environment();
+    let state = CONTROL.unwrap_or([environment[0], environment[1]]);
+    if look.object_wind != state {
+        look.object_wind = state;
+    }
+}
+
+/// Fixed for the process so specialized pipelines retain a stable shader key.
+fn shared_field_preshading() -> bool {
+    static ENABLED: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("BOTW_LOCAL_OBJECT_LIGHTING").as_deref() != Some("1".as_ref()));
+    *ENABLED
 }
 
 impl ObjectShading {
@@ -218,6 +282,7 @@ impl ObjectShading {
         ssao_noise: Option<&SsaoNoise>,
         cube_mean: Option<&CubeMean>,
         field: Option<&FieldPreshading>,
+        wind_swell: Option<Handle<Image>>,
     ) -> Self {
         Self {
             clouds: clouds.map_or_else(CloudParams::without_shadows, |c| c.params.clone()),
@@ -231,12 +296,14 @@ impl ObjectShading {
             field_diffuse: field.and_then(|f| f.diffuse.clone()),
             field_guides: field.and_then(|f| f.guides.clone()),
             field_shadow: field.and_then(|f| f.shadow.clone()),
+            wind_swell,
             leaf: Vec4::ZERO,
             crown: Vec4::ZERO,
             gloss: Vec4::new(0.0, GLOSS_WITHOUT_MAP, 0.0, 0.0),
             sheen: Vec4::ZERO,
             dual_uv_x: Vec4::ZERO,
             dual_uv_y: Vec4::ZERO,
+            wind_intensity: 0.0,
         }
     }
 

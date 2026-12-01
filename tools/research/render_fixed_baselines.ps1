@@ -3,17 +3,34 @@ param(
     [Parameter(Mandatory)] [string] $Renderer,
     [Parameter(Mandatory)] [string] $TarreyAssets,
     [Parameter(Mandatory)] [string] $SnowAssets,
+    [string] $HillsideAssets,
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [ValidateSet(4188, 12902, 78333, 85916, 133790, 142924)] [int[]] $Frame = @(4188, 12902, 78333, 85916, 133790, 142924),
     [ValidateSet('registered', 'stock')] [string] $Mode = 'registered',
     [string] $RenderDocCmd,
     [switch] $WarmPrecipitation,
-    [switch] $ObservedMoisture
+    [switch] $ObservedMoisture,
+    [switch] $CubeTerrainDiffuse,
+    [switch] $FieldGrassGbuffer,
+    [switch] $LocalObjectLighting,
+    [ValidateRange(2, 256)] [int] $TerrainCenteredGrid,
+    [switch] $TerrainClipmapHeight,
+    [switch] $RegisteredSnowWind,
+    [ValidateRange(0, 5)] [int] $CaptureCubeFace,
+    [switch] $AuthoredLocalLights,
+    [string] $LocalLightOcclusionBake
 )
 
 $ErrorActionPreference = 'Stop'
+if ($LocalLightOcclusionBake -and !$AuthoredLocalLights) {
+    throw '-LocalLightOcclusionBake requires -AuthoredLocalLights.'
+}
+if ($LocalLightOcclusionBake) {
+    $LocalLightOcclusionBake = (Get-Item -LiteralPath $LocalLightOcclusionBake).FullName
+}
 $rendererPath = (Get-Item -LiteralPath $Renderer).FullName
 $tarrey = (Get-Item -LiteralPath $TarreyAssets).FullName
+$hillside = if ($HillsideAssets) { (Get-Item -LiteralPath $HillsideAssets).FullName } else { $tarrey }
 $snow = (Get-Item -LiteralPath $SnowAssets).FullName
 $out = (New-Item -Path $OutputDirectory -ItemType Directory -Force).FullName
 $launcher = if ($RenderDocCmd) { (Get-Item -LiteralPath $RenderDocCmd).FullName }
@@ -24,10 +41,17 @@ $cases = @{
               Pose = '3945.142578125,235.181243896484,-1615.53063964844,-146.162916495,1.044071619' }
     12902 = @{ Assets = $tarrey; Place = 'umiivillage'; Time = '22:20'; Weather = 'bluesky'
                Pose = '3945.14282226562,235.181228637695,-1615.53063964844,-146.162256208,1.044089445' }
-    78333 = @{ Assets = $tarrey; Place = 'umiivillage'; Time = '04:45'; Weather = 'bluesky'; Pose = $hillsidePose }
-    85916 = @{ Assets = $tarrey; Place = 'umiivillage'; Time = '09:00'; Weather = 'rain'; Pose = $hillsidePose }
+    78333 = @{ Assets = $hillside; Place = 'umiivillage'; Time = '04:45'; Weather = 'bluesky'; Pose = $hillsidePose }
+    85916 = @{ Assets = $hillside; Place = 'umiivillage'; Time = '09:00'; Weather = 'rain'; Pose = $hillsidePose }
     133790 = @{ Assets = $snow; Place = 'dungeon087'; Time = '04:00'; Weather = 'snow'; Pose = $snowPose }
     142924 = @{ Assets = $snow; Place = 'dungeon087'; Time = '09:05'; Weather = 'bluesky'; Pose = $snowPose }
+}
+
+$villageCell = Join-Path $tarrey 'objects/cells/I-3.ron'
+if (($Frame -contains 4188 -or $Frame -contains 12902) -and
+    (Test-Path -LiteralPath $villageCell) -and
+    (Select-String -LiteralPath $villageCell -SimpleMatch 'TwnObj_Village_IchikaraHouse_DCRock_A_' -Quiet)) {
+    Write-Warning 'Tarrey I-3 still has construction rock placements. Use the paired story-flag bake for visual acceptance.'
 }
 
 # Field-fog amplitude from the matching original capture, converted to percent.
@@ -46,17 +70,47 @@ if ($ObservedMoisture) {
     }
 }
 $label = if ($ObservedMoisture) { "$Mode-moisture" } else { $Mode }
+if ($CubeTerrainDiffuse) { $label += '-cube-diffuse' }
+if ($FieldGrassGbuffer) { $label += '-field-grass-gbuffer' }
+if ($LocalObjectLighting) { $label += '-local-object-lighting' }
+if ($PSBoundParameters.ContainsKey('TerrainCenteredGrid')) {
+    if ($TerrainCenteredGrid % 2 -ne 0) { throw '-TerrainCenteredGrid requires an even count.' }
+    $label += "-centered-grid-$TerrainCenteredGrid"
+}
+if ($TerrainClipmapHeight) { $label += '-clipmap-height' }
+if ($RegisteredSnowWind) { $label += '-registered-snow-wind' }
+if ($PSBoundParameters.ContainsKey('CaptureCubeFace')) { $label += "-cube-face-$CaptureCubeFace" }
+if ($AuthoredLocalLights) { $label += '-authored-local-lights' }
+if ($LocalLightOcclusionBake) { $label += '-baked-occlusion' }
 
 $previousBackend = $env:WGPU_BACKEND
 $previousCorner = $env:BOTW_RENDERER_AO_CORNER
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
+$previousObjectLighting = $env:BOTW_LOCAL_OBJECT_LIGHTING
+$previousObjectWind = $env:BOTW_OBJECT_WIND
+$previousObjectWindState = $env:BOTW_OBJECT_WIND_STATE
+$snowWindPhase = @{ 133790 = '1.1519792'; 142924 = '1.0557292' }
 try {
     $env:WGPU_BACKEND = 'vulkan'
     $env:BOTW_RENDERER_AO_CORNER = '0,0'
     $env:TEMP = $out
     $env:TMP = $out
+    if ($LocalObjectLighting) {
+        $env:BOTW_LOCAL_OBJECT_LIGHTING = '1'
+    } else {
+        Remove-Item Env:BOTW_LOCAL_OBJECT_LIGHTING -ErrorAction SilentlyContinue
+    }
     foreach ($id in $Frame) {
+        if ($RegisteredSnowWind) {
+            if ($snowWindPhase.ContainsKey($id)) {
+                $env:BOTW_OBJECT_WIND = '1'
+                $env:BOTW_OBJECT_WIND_STATE = "1,-0.99999994,0,$($snowWindPhase[$id]),0,0.75404674,0.6568206,1"
+            } else {
+                $env:BOTW_OBJECT_WIND = $null
+                $env:BOTW_OBJECT_WIND_STATE = $null
+            }
+        }
         $case = $cases[$id]
         $stem = Join-Path $out "renderer-$label-$id"
         $shot = "$stem.png"
@@ -75,10 +129,31 @@ try {
         if ($ObservedMoisture) {
             $renderArgs += @('--air-moisture', $observedMoisturePercent[$id])
         }
-        if ($WarmPrecipitation -and $case.Weather -in 'rain', 'snow') {
+        if ($WarmPrecipitation -and ($case.Weather -in 'rain', 'snow' -or $env:BOTW_HAZE_LIVE)) {
             $renderArgs += '--warm-precipitation'
         }
-        Write-Host "Rendering $label frame $id ($($case.Time), $($case.Weather))"
+        if ($CubeTerrainDiffuse) {
+            $renderArgs += '--cube-terrain-diffuse'
+        }
+        if ($FieldGrassGbuffer) {
+            $renderArgs += '--field-grass-gbuffer'
+        }
+        if ($PSBoundParameters.ContainsKey('TerrainCenteredGrid')) {
+            $renderArgs += @('--terrain-centered-grid', [string] $TerrainCenteredGrid)
+        }
+        if ($TerrainClipmapHeight) {
+            $renderArgs += '--terrain-clipmap-height'
+        }
+        if ($PSBoundParameters.ContainsKey('CaptureCubeFace')) {
+            $renderArgs += @('--capture-cube-face', [string] $CaptureCubeFace)
+        }
+        if ($AuthoredLocalLights) {
+            $renderArgs += '--authored-local-lights'
+        }
+        if ($LocalLightOcclusionBake) {
+            $renderArgs += @('--local-light-occlusion-bake', $LocalLightOcclusionBake)
+        }
+        Write-Host "Rendering $label frame $id ($($case.Time), $($case.Weather)) using $($case.Assets)"
         if ($launcher) {
             & $launcher capture -w -c $stem -d (Split-Path -Parent $rendererPath) $rendererPath @renderArgs --renderdoc
         } else {
@@ -96,4 +171,11 @@ try {
     $env:BOTW_RENDERER_AO_CORNER = $previousCorner
     $env:TEMP = $previousTemp
     $env:TMP = $previousTmp
+    $env:BOTW_OBJECT_WIND = $previousObjectWind
+    $env:BOTW_OBJECT_WIND_STATE = $previousObjectWindState
+    if ($null -eq $previousObjectLighting) {
+        Remove-Item Env:BOTW_LOCAL_OBJECT_LIGHTING -ErrorAction SilentlyContinue
+    } else {
+        $env:BOTW_LOCAL_OBJECT_LIGHTING = $previousObjectLighting
+    }
 }

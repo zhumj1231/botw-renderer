@@ -60,6 +60,22 @@ regions. Presented RGB8 error measures displayed differences in code
 values. For pass-level HDR comparisons, decode each target to the same
 linear color space and report errors in those linear units.
 
+For cubemaps, compare the same face basis and probe origin.
+Reduce a higher-resolution face in linear RGB using solid-angle
+weights. The texel-center weight is proportional to
+`(1 + u² + v²)^(-3/2)`. For exact rectangular texel weights,
+take the signed four-corner difference of
+`atan2(u * v, sqrt(1 + u² + v²))`. Sum one face to check
+`2π/3` steradians, and check that each coarse texel equals the
+sum of its fine texels. The center approximation differs by
+at most 0.0244% per texel at 64². For surface comparisons,
+linearize the depth in both renders and reject ranges with
+depth discontinuities. A mask made from reference depth
+alone selects directions and can include different receivers
+in the two renders. Matching depth still permits coincident
+surfaces or material differences. Report the accepted sample
+count and add normal or material agreement when available.
+
 In Tarrey night 12902, the source image is top left, the viewer with
 observed moisture is top right, and the absolute difference is bottom
 left. HUD and player produce bright shapes. Among scene features, the
@@ -71,6 +87,59 @@ effect. Pass readbacks and controlled input changes establish its cause.
 
 [Local Tarrey comparison](../../captures/research-figures/tarrey-night-observed-moisture-heatmap.png) ·
 [Fixed-camera inputs and A/B results](wiiu-fixed-camera-baselines.md#registered-presented-image-checkpoint)
+
+### From a hotspot to a reproducible A/B
+
+1. **Register the inputs.** Record the capture/frame and renderer commit,
+   camera matrices, viewport and scissor, target format and mip, and
+   animation time, RNG seed and temporal jitter when applicable. For
+   pass-level readbacks verify row orientation, valid viewport and padding.
+   Check registration against stable depth or geometry edges before
+   attributing a thin outline in the heatmap to shading.
+2. **Choose a fixed measurement region.** Save the ROI bounds or the
+   mask-generation rule and the number of included pixels. Keep a
+   whole-frame score alongside the ROI. If a change moves particles or
+   geometry, measure error over the union of their coverage and use the
+   intersection for a separate same-surface shading comparison.
+3. **Change one input at a time.** Save stock output, a dropout with the
+   pass or draw removed, and the isolated variant. For shader
+   replacements, verify that a stock shader round trip and restoration
+   reproduce the stock readback. Compare the signed A/B against the same
+   reference, mask and encoding. Use the first differing pass readback
+   to decide what to audit next.
+4. **Test a holdout.** Keep an untouched region, frame or camera for
+   validation when fitting parameters. Save the reference, candidate,
+   fixed-scale heatmap and numerical report together with the command
+   line. A single ROI improvement establishes the result for that
+   comparison. Holdouts show how far it generalizes.
+
+For example, the snow-night haze comparison measures the same
+`[710,959) × [340,509)` rectangle in every variant. Matching wind and
+ground projection drops the ROI MAE from 16.374 to 10.506 RGB8 codes.
+Whole-frame MAE changes from 14.708 to 14.736 codes. Both numbers are
+needed to interpret the change. [Snow-night inputs and results](wiiu-fixed-camera-baselines.md#matched-snow-night-particle-cohort-and-wind)
+
+To isolate opacity inside a pass, replace the draw's source RGB with
+white and keep its original source alpha, blend state and coverage.
+For ordinary source-over blending over the same destination, recover
+the effective accumulated alpha per channel as
+`(white_readback - dropout) / (1 - dropout)`. Use a linear normalized
+color space and exclude channels with a near-zero denominator. With
+`SrcAlpha + One` additive RGB, the difference
+`white_readback - dropout` gives the sum of source alphas in the
+absence of clamping and up to target rounding.
+An additional variant that bypasses only the soft-depth alpha factor
+separates material opacity from depth fading if it keeps the same
+fragment coverage. The rain experiment below applies this to
+`FieldHaze_Plus`. [Soft-depth and material opacity A/B](#combined-rain-control-and-a-tighter-advection-test)
+
+Under the same additive blend, replace source alpha with a small
+constant to estimate the number of surviving fragments per pixel.
+Repeat with the draw's shader discards bypassed to isolate the effect
+of those discards. Fixed-function depth and stencil tests still apply.
+Verify both variants use the original viewport and target format, and
+check that the target has enough range for the accumulated count.
+[Snow-night coverage A/B](wiiu-fixed-camera-baselines.md#matched-snow-night-haze-opacity)
 
 ## A1. Shadow cascades and the depth interval
 

@@ -11,8 +11,13 @@ use asset_format::terrain::water::WATER_SAMPLES;
 use asset_format::terrain::{
     GrassTile, HeightTile, MAX_LOD, MaterialTile, TILE_SAMPLES, TileId, WaterTile,
 };
+use bevy::prelude::Vec2;
+use serde::Deserialize;
 
 use crate::source::TerrainSource;
+
+mod clipmap;
+pub(crate) use clipmap::HeightClipmap;
 
 /// Tiles of each kind kept in memory; a collision cell touches one tile, the
 /// player's surroundings a handful.
@@ -49,6 +54,16 @@ pub struct MaterialAt {
 pub struct HeightSampler {
     source: Arc<TerrainSource>,
     cache: Arc<Mutex<Cache>>,
+    visual_clipmap: Option<Arc<HeightClipmap>>,
+}
+
+/// Independent summary control on the baked tile lattice. This mip is
+/// relative to the 256² bake, whose spacing can differ from the GPU atlas.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BakedSummaryLayout {
+    pub max_lod: u8,
+    pub mip: u8,
 }
 
 /// Loaded tiles (`None`: known not to exist) with the clock of their last use.
@@ -68,7 +83,14 @@ impl HeightSampler {
         Self {
             source,
             cache: Arc::default(),
+            visual_clipmap: None,
         }
+    }
+
+    pub(crate) fn enable_visual_clipmap(&mut self, eye: Vec2) -> Option<Arc<HeightClipmap>> {
+        let clipmap = Arc::new(HeightClipmap::from_assets(self, eye)?);
+        self.visual_clipmap = Some(clipmap.clone());
+        Some(clipmap)
     }
 
     /// The finest existing tile containing `tile`'s area (the tile itself or
@@ -189,6 +211,11 @@ impl HeightSampler {
         self.height_at_with_phase(x, z, false)
     }
 
+    pub(crate) fn visual_height_at(&self, world: Vec2, texel_centers: bool) -> Option<f32> {
+        let base = self.height_at_with_phase(world.x, world.y, texel_centers)?;
+        Some(self.visual_clipmap.as_ref().map_or(base, |clipmap| clipmap.blend(world, base)))
+    }
+
     /// Use the same source tile for the live and texture-center diagnostic.
     pub(crate) fn height_at_with_phase(&self, x: f32, z: f32, texel_centers: bool) -> Option<f32> {
         let finest = TileId::containing(MAX_LOD, x, z)?;
@@ -201,6 +228,29 @@ impl HeightSampler {
         };
         let scale = samples as f32 / tile.world_size();
         Some(heights.sample((x - min_x) * scale + offset, (z - min_z) * scale + offset))
+    }
+
+    pub(crate) fn baked_summary_height(
+        &self,
+        world: Vec2,
+        layout: BakedSummaryLayout,
+    ) -> Option<f32> {
+        let candidate = TileId::containing(layout.max_lod, world.x, world.y)?;
+        let (tile, heights) = self.finest_covering(candidate)?;
+        let (min_x, min_z) = tile.world_min();
+        let origin = Vec2::new(min_x, min_z);
+        let side = TILE_SAMPLES >> layout.mip;
+        let texel = ((world - origin) * (side as f32 / tile.world_size()) - 0.5)
+            .clamp(Vec2::ZERO, Vec2::splat((side - 1) as f32));
+        let grid = texel.floor();
+        let fraction = texel - grid;
+        let (x, z) = (grid.x as usize, grid.y as usize);
+        let (next_x, next_z) = ((x + 1).min(side - 1), (z + 1).min(side - 1));
+        let sample = |x, z| f32::from(reduced_height_code(&heights, x, z, layout.mip));
+        let lerp = |a: f32, b: f32, weight: f32| a + (b - a) * weight;
+        let top = lerp(sample(x, z), sample(next_x, z), fraction.x);
+        let bottom = lerp(sample(x, next_z), sample(next_x, next_z), fraction.x);
+        Some(lerp(top, bottom, fraction.y) * (asset_format::terrain::WORLD_HEIGHT / 65535.0))
     }
 
     /// A tile from `pick`'s cache, loading it with `load` on a miss.
@@ -241,4 +291,16 @@ impl HeightSampler {
         }
         data
     }
+}
+
+fn reduced_height_code(tile: &HeightTile, x: usize, z: usize, mip: u8) -> u16 {
+    if mip == 0 {
+        return tile.raw(x, z);
+    }
+    let (x, z) = (x * 2, z * 2);
+    let sum: u32 = [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
+        .into_iter()
+        .map(|(x, z)| u32::from(reduced_height_code(tile, x, z, mip - 1)))
+        .sum();
+    ((sum + 2) / 4) as u16
 }

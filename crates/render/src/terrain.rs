@@ -11,13 +11,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use asset_format::terrain::{MAX_LOD, TileId, WORLD_HEIGHT};
+use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 
 use crate::clouds::{CloudParams, CloudShadows};
 use crate::deferred_light::{CubeMean, SsaoNoise};
 use crate::look::LookTexture;
-use crate::mesh::{self, ColorMode, TileMesh, WaterSource};
+use crate::mesh::{self, ColorMode, HeightGrid, TileMesh, WaterSource};
 use crate::source::TerrainSource;
 use crate::terrain_material::{self, TerrainExtension, TerrainLook, TerrainMaterial};
 use crate::water_material::{self, WaterLook};
@@ -43,6 +44,9 @@ impl Plugin for TerrainPlugin {
 pub struct TerrainSettings {
     /// Quads per tile edge (the source data has 255).
     pub mesh_resolution: u32,
+    /// Optional texel-centered grid on the two finest levels.
+    pub centered_fine_grid: Option<u32>,
+    pub near_height_clipmap: Option<Arc<crate::heights::HeightClipmap>>,
     /// Split a tile when the camera is closer than `world_size × split_factor`.
     pub split_factor: f32,
     pub max_lod: u8,
@@ -50,6 +54,7 @@ pub struct TerrainSettings {
     /// Loaded tiles to keep before evicting the least recently used.
     pub cache_budget: usize,
     pub color_mode: ColorMode,
+    pub cube_terrain_diffuse: bool,
 }
 
 impl Default for TerrainSettings {
@@ -57,11 +62,14 @@ impl Default for TerrainSettings {
         Self {
             // SI-WLD-07: terrain LOD split and mesh resolution are ours.
             mesh_resolution: 64,
+            centered_fine_grid: None,
+            near_height_clipmap: None,
             split_factor: 2.0,
             max_lod: MAX_LOD,
             max_loads_in_flight: 12,
             cache_budget: 1500,
             color_mode: ColorMode::default(),
+            cube_terrain_diffuse: false,
         }
     }
 }
@@ -93,6 +101,7 @@ pub struct TerrainStream {
     /// Tiles without the game's textures: vertex colours, lit like the rest
     /// (made on first use).
     plain_material: Option<Handle<TerrainMaterial>>,
+    plain_cube_material: Option<Handle<TerrainMaterial>>,
     frame: u64,
 }
 
@@ -117,6 +126,7 @@ impl TerrainStream {
             source,
             tiles: HashMap::new(),
             plain_material: None,
+            plain_cube_material: None,
             frame: 0,
         }
     }
@@ -182,6 +192,7 @@ fn finish_loads(
                                     ..default()
                                 },
                                 extension: TerrainExtension {
+                                    cube_diffuse: false,
                                     albedo: albedo.clone(),
                                     mate,
                                     tile: Vec4::new(x, z, tile.world_size(), 0.0),
@@ -223,6 +234,7 @@ fn finish_loads(
                             ..default()
                         },
                         extension: TerrainExtension {
+                            cube_diffuse: false,
                             albedo,
                             mate: images.add(terrain_material::blank_mate()),
                             tile: Vec4::new(0.0, 0.0, 1.0, terrain_material::PLAIN),
@@ -251,23 +263,44 @@ fn finish_loads(
                     Some(material) => material,
                     None => stream.plain_material.get_or_insert_with(plain).clone(),
                 };
+                let cube_material = if settings.cube_terrain_diffuse {
+                    let mut for_cube = || {
+                        let mut cube = terrain_materials.get(&material).unwrap().clone();
+                        cube.extension.cube_diffuse = true;
+                        terrain_materials.add(cube)
+                    };
+                    Some(if stream.plain_material.as_ref() == Some(&material) {
+                        stream.plain_cube_material.get_or_insert_with(for_cube).clone()
+                    } else {
+                        for_cube()
+                    })
+                } else {
+                    None
+                };
                 let [q0, q1, q2, q3] = built.quadrants;
                 let [w0, w1, w2, w3] = built.water;
                 let quadrants = [(q0, w0), (q1, w1), (q2, w2), (q3, w3)].map(|(patch, water)| {
+                    let mesh = meshes.add(patch.mesh);
                     let mut quadrant = commands.spawn((
                         Name::new(format!("terrain {}", tile.file_stem())),
                         TerrainTile,
-                        Mesh3d(meshes.add(patch.mesh)),
+                        Mesh3d(mesh.clone()),
                         Transform::from_xyz(x, 0.0, z),
                         Visibility::Hidden,
                     ));
                     // The game draws its terrain into the cube map around
                     // the camera (`TeraTerrain` Opaque: `gsys_cube_map` 1),
                     // not the water or the grass (0).
-                    quadrant.insert((
-                        MeshMaterial3d(material.clone()),
-                        crate::cubemap::in_cube_map(),
-                    ));
+                    quadrant.insert(MeshMaterial3d(material.clone()));
+                    if let Some(cube) = &cube_material {
+                        quadrant.with_child((
+                            Mesh3d(mesh),
+                            MeshMaterial3d(cube.clone()),
+                            RenderLayers::layer(crate::cubemap::CUBE_LAYER),
+                        ));
+                    } else {
+                        quadrant.insert(crate::cubemap::in_cube_map());
+                    }
                     // Children share the quadrant's transform and visibility.
                     if let Some(w) = water {
                         if let Some(mesh) = w.water {
@@ -394,7 +427,12 @@ fn update_tiles(
         .take(settings.max_loads_in_flight.saturating_sub(in_flight))
     {
         let source = source.clone();
-        let (resolution, mode) = (settings.mesh_resolution, settings.color_mode);
+        let grid = match settings.centered_fine_grid {
+            Some(quads) if tile.lod() >= MAX_LOD - 1 => HeightGrid::TexelCentered(quads),
+            _ => HeightGrid::EdgeAligned(settings.mesh_resolution),
+        };
+        let mode = settings.color_mode;
+        let clipmap = settings.near_height_clipmap.clone();
         let inherited = match tile.parent().and_then(|parent| stream.tiles.get(&parent)) {
             Some(Slot::Ready { water, .. }) => water.clone(),
             _ => None,
@@ -405,7 +443,7 @@ fn update_tiles(
             };
             let own = data.water.take();
             let water = own.map(|w| (tile, Arc::new(w))).or(inherited);
-            Ok(Some(mesh::build(tile, &data, water, resolution, mode)))
+            Ok(Some(mesh::build(tile, &data, water, grid, mode, clipmap.as_deref())))
         });
         stream.tiles.insert(tile, Slot::Loading(task));
     }

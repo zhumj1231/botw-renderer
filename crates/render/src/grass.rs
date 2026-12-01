@@ -112,7 +112,7 @@ impl Plugin for GrassPlugin {
                 color_map::update_color_map,
                 show_color_map,
                 interact::update_maps,
-                blow,
+                blow.after(crate::daynight::update_sky_state),
             )
                 .chain(),
         );
@@ -452,7 +452,9 @@ fn blow(
     time: Res<Time>,
     day: Option<Res<crate::daynight::TimeOfDay>>,
     climate: Option<Res<crate::climate::Climate>>,
+    climate_map: Option<Res<crate::climate::ClimateMap>>,
     environment: Option<Res<crate::daynight::Environment>>,
+    mut climate_initialized: Local<bool>,
     mut wind: ResMut<GrassWind>,
     maps: Res<InteractMaps>,
     grass: Res<Grass>,
@@ -461,7 +463,12 @@ fn blow(
     if let (Some(climate), Some(environment)) = (&climate, &environment)
         && let Some(defines) = environment.climates.get(climate.current)
     {
-        wind.power = defines.wind_power;
+        if !*climate_initialized && climate_map.as_ref().is_none_or(|map| map.is_settled()) {
+            wind.settle_climate_power(defines.wind_power);
+            *climate_initialized = true;
+        } else {
+            wind.power = defines.wind_power;
+        }
     }
     if let Some(day) = &day {
         wind.set_hour((day.day as f32 * 24.0 + day.hours).floor() as i64);

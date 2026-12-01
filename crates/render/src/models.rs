@@ -35,7 +35,10 @@ use crate::deferred_light::{CubeMean, SsaoNoise};
 use crate::face_material::{FaceMaterial, FaceParams, FaceShading};
 use crate::look::LookTexture;
 use crate::model_water::{ModelWaterMaterial, ModelWaters};
-use crate::object_material::{HandOffMask, ObjectMaterial, ObjectShading};
+use crate::grass::GrassWind;
+use crate::object_material::{
+    ATTRIBUTE_WIND_WEIGHT, HandOffMask, ObjectMaterial, ObjectShading, object_wind_enabled,
+};
 use crate::sky_occlusion::{SkyOccluder, SkyShape};
 use crate::texture::{gpu_image, texture_layer_image};
 
@@ -366,6 +369,7 @@ fn finish_loads(
     field: Option<Res<crate::terrain_gbuffer::FieldPreshading>>,
     clouds: Option<Res<CloudShadows>>,
     look: Option<Res<LookTexture>>,
+    wind: Option<Res<GrassWind>>,
     mut dynamic: ResMut<DynamicEmission>,
     mut waters: ResMut<ModelWaters>,
     mut water_materials: ResMut<Assets<ModelWaterMaterial>>,
@@ -394,6 +398,7 @@ fn finish_loads(
                 ssao_noise.as_deref(),
                 cube_mean.as_deref(),
                 field.as_deref(),
+                wind.as_deref().map(|wind| wind.swell.clone()),
             )
         });
         let sky = std::mem::take(&mut folder.sky);
@@ -524,6 +529,7 @@ struct CpuMaterial {
     double_sided: bool,
     uv_transform: bevy::math::Affine2,
     dual_uv_matrix: Option<[f32; 6]>,
+    wind_intensity: f32,
     casts_shadows: bool,
     /// Drawn into the environment's cube map (`cubemap.rs`).
     in_cube_map: bool,
@@ -640,6 +646,7 @@ impl CpuFolder {
                 image(m.gloss_map).as_ref(),
                 image(m.translucency_map).as_ref(),
             );
+            extension.wind_intensity = m.wind_intensity;
             if let Some([a, b, c, d, x, y]) = m.dual_uv_matrix
                 && m.albedo.is_some()
                 && m.normal.is_some()
@@ -988,6 +995,7 @@ fn cpu_material(info: &MaterialInfo, albedo: Option<usize>) -> CpuMaterial {
         alpha,
         double_sided: !info.render_state.cull_back,
         uv_transform,
+        wind_intensity: info.wind_intensity.unwrap_or(0.0),
         dual_uv_matrix: info.dual_uv_srt.and_then(|srt| {
             srt.matrix_from_sin_cos(srt.rotation.sin_cos())
                 .filter(|m| m.iter().all(|v| v.is_finite()))
@@ -1016,6 +1024,12 @@ fn build_mesh(shape: &asset_format::model::Shape) -> Option<Mesh> {
     mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, shape.tangents.clone());
     if !shape.colors.is_empty() {
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, shape.colors.clone());
+    }
+    if object_wind_enabled() && !shape.wind_weights.is_empty() {
+        mesh.insert_attribute(
+            ATTRIBUTE_WIND_WEIGHT,
+            shape.wind_weights.iter().map(|weight| weight[0]).collect::<Vec<_>>(),
+        );
     }
     if !shape.uvs1.is_empty() {
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, shape.uvs1.clone());

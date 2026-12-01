@@ -114,6 +114,8 @@ pub struct ToneChoice {
     pub hdr_scale: f32,
     /// `BOTW_NO_BLOOM`: the curve alone, to see what the bloom adds.
     pub no_bloom: bool,
+    /// Test zero weights for flagged layers against the wet-weather captures.
+    pub zero_unused_bloom: bool,
 }
 
 impl ToneChoice {
@@ -129,6 +131,7 @@ impl ToneChoice {
             color_table,
             hdr_scale,
             no_bloom: std::env::var_os("BOTW_NO_BLOOM").is_some(),
+            zero_unused_bloom: std::env::var("BOTW_ZERO_UNUSED_BLOOM").is_ok_and(|v| v == "1"),
         }
     }
 }
@@ -189,12 +192,22 @@ pub fn postfx(environment: &Environment, sky: Option<&Sky>, choice: ToneChoice) 
         intensity,
         if clamped.is_some() { 1.0 } else { 0.0 },
     );
-    // `EnvPaletteStatic`'s layer colours where they are in use, the base's
-    // `color1`–`color4` otherwise; the gather colour is `BloomComposeColor`.
+    // In the captured field, the far levels flagged NoUse draw their
+    // colour from dir_main. The diffuse colour's alpha is their gain.
+    let light_bloom = sky.and_then(|sky| {
+        let alpha = sky.palette.light_color_alpha?;
+        let rgb = Vec3::from(sky.palette.light_color) * sky.light_feature;
+        Some((rgb * alpha).extend(alpha))
+    });
     let statics = &environment.palette_static;
     let layer = |i: usize| {
         let (color, unused) = statics.bloom_layers[i];
-        weighted(if unused { base.colors[i] } else { color })
+        match (unused, choice.zero_unused_bloom) {
+            (true, true) => Vec4::ZERO,
+            (true, false) if i >= 2 => light_bloom.unwrap_or_else(|| weighted(base.colors[i])),
+            (true, false) => weighted(base.colors[i]),
+            (false, _) => weighted(color),
+        }
     };
     let correction = &environment.renderer.color;
     let (saturation, brightness) = if correction.enable {
@@ -610,6 +623,7 @@ mod tests {
             color_table: false,
             hdr_scale: 1.0,
             no_bloom: false,
+            zero_unused_bloom: false,
         };
         let clear = postfx(&environment, Some(&sky), choice);
         sky.scalars = Influence {
@@ -627,14 +641,33 @@ mod tests {
     }
 
     #[test]
-    fn a_layer_marked_unused_keeps_the_base_colour() {
+    fn a_layer_marked_unused_has_zero_weight() {
         let mut environment = Environment::fallback();
         environment.renderer.bloom.colors[2] = [1.0, 0.5, 0.25, 1.0];
         environment.palette_static.bloom_layers[2] = ([0.0; 4], true);
         environment.palette_static.bloom_layers[0] = ([1.0, 1.0, 1.0, 0.5], false);
-        let p = postfx(&environment, None, ToneChoice::from_env());
-        assert_eq!(p.layer3, Vec4::new(1.0, 0.5, 0.25, 1.0));
+        let mut choice = ToneChoice::from_env();
+        choice.zero_unused_bloom = true;
+        let p = postfx(&environment, None, choice);
+        assert_eq!(p.layer3, Vec4::ZERO);
         assert_eq!(p.layer1, Vec4::new(0.5, 0.5, 0.5, 1.0));
+        choice.zero_unused_bloom = false;
+        let p = postfx(&environment, None, choice);
+        assert_eq!(p.layer3, Vec4::new(1.0, 0.5, 0.25, 1.0));
+    }
+
+    #[test]
+    fn flagged_far_layers_follow_the_premultiplied_light_colour() {
+        let environment = Environment::fallback();
+        let mut sky = crate::fog::tests::sky_at(&environment, 12.0);
+        sky.palette.light_color = [1.0, 0.8, 0.6];
+        sky.palette.light_color_alpha = Some(0.5);
+        sky.light_feature = Vec3::new(0.8, 1.0, 0.5);
+        let mut choice = ToneChoice::from_env();
+        choice.zero_unused_bloom = false;
+        let effects = postfx(&environment, Some(&sky), choice);
+        assert_eq!(effects.layer3, Vec4::new(0.4, 0.4, 0.15, 0.5));
+        assert_eq!(effects.layer4, effects.layer3);
     }
 
     #[test]

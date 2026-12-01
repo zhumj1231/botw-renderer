@@ -126,7 +126,7 @@ const EVICT_SLACK: f32 = 500.0;
 
 /// A placed object that has been spawned, with its actor name.
 #[derive(Component)]
-pub struct PlacedObject(pub Arc<str>);
+pub struct PlacedObject(pub Arc<str>, pub u32);
 
 /// A `_Far` stand-in.
 #[derive(Component)]
@@ -795,7 +795,7 @@ fn spawn_object(
     let transform = actor.transform;
     let mut entity = commands.spawn((
         Name::new(actor.name.to_string()),
-        PlacedObject(actor.name.clone()),
+        PlacedObject(actor.name.clone(), actor.hash_id),
         transform,
         Visibility::default(),
     ));
@@ -999,7 +999,7 @@ mod tests {
         let near = app
             .world_mut()
             .spawn((
-                PlacedObject("Rock".into()),
+                PlacedObject("Rock".into(), 0),
                 GlobalTransform::from_translation(at),
             ))
             .id();

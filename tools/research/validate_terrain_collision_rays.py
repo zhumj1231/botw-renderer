@@ -205,7 +205,7 @@ class StaticCompound(object):
     def floats(self, at, count):
         return struct.unpack_from(">%df" % count, self.data, self.base + at)
 
-    def nearby_triangles(self, center, cap):
+    def nearby_triangles(self, center, cap, excluded_actors=()):
         for body, body_type in sorted(self.objects.items()):
             if body_type != b"hkpRigidBody":
                 continue
@@ -247,6 +247,9 @@ class StaticCompound(object):
                 upper = self.floats(shape + 0x70, 3)
                 if not overlaps(lower, upper, local_center, local_cap):
                     continue
+                hash_id = self.uints(self.actor_start + 16 * actor, 1)[0]
+                if hash_id in excluded_actors:
+                    continue
                 absolute_fixups = {self.base + shape + field: self.base + target
                                    for field in (0x8c, 0x98, 0xa4, 0xb0, 0xbc)
                                    for target in [self.local.get(shape + field)]
@@ -254,7 +257,6 @@ class StaticCompound(object):
                 mesh = TerrainCollision.__new__(TerrainCollision)
                 mesh.data = self.data
                 mesh.init_mesh(self.base + shape, absolute_fixups)
-                hash_id = self.uints(self.actor_start + 16 * actor, 1)[0]
                 owner = {"actor_hash": hash_id, "instance": instance, "body_layer": layer >> 16}
                 for tri in mesh.nearby_triangles(local_center, local_cap):
                     posed = []
@@ -306,6 +308,8 @@ def main():
                         metavar=("X", "Y", "Z"))
     parser.add_argument("--compound", action="append", default=[],
                         help="optional local Wii U .shksc static compound")
+    parser.add_argument("--exclude-actor-hash", action="append", type=int, default=[],
+                        help="authored actor hash whose conditional Delete link is active")
     parser.add_argument("--reference-cube", help="optional 54-byte reference R8 cube")
     parser.add_argument("--cap", type=float, default=20.0)
     parser.add_argument("--bias", type=float, default=0.02,
@@ -324,7 +328,9 @@ def main():
     for path in args.compound:
         with open(path, "rb") as source:
             compound = StaticCompound(source.read())
-        static_triangles.extend(compound.nearby_triangles(args.center, args.cap))
+        static_triangles.extend(compound.nearby_triangles(
+            args.center, args.cap, frozenset(args.exclude_actor_hash),
+        ))
     distances, owners = [], []
     for world_direction in cube_directions():
         direction = tuple(dot(axis, world_direction) for axis in mesh.axes)
@@ -341,6 +347,8 @@ def main():
         owners.append(owner)
     down = distances[31]  # -Y face, middle texel
     codes = [int(255 * dist / args.cap) for dist in distances]
+    endpoints = [add(args.center, scale(direction, distance))
+                 for direction, distance in zip(cube_directions(), distances)]
     result = {
         "candidate_triangles": len(triangles),
         "hits": sum(dist < args.cap for dist in distances),
@@ -349,6 +357,8 @@ def main():
         "static_triangles": len(static_triangles),
         "static_hit_sources": owners,
         "distances": distances,
+        "bounds_min": [min(axis) for axis in zip(args.center, *endpoints)],
+        "bounds_max": [max(axis) for axis in zip(args.center, *endpoints)],
     }
     if args.reference_cube:
         with open(args.reference_cube, "rb") as source:

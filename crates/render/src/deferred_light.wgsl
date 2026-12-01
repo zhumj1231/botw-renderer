@@ -594,14 +594,20 @@ fn field_lighting_from_prepass(
 }
 
 fn field_compose(pbr: PbrInput, s: FieldSurface, frame: Frame, light: MainLight, S: f32, ambient: vec3<f32>, vis: f32, overcast: f32) -> vec3<f32> {
-    let V = -pbr.V;
     let N = s.N;
     let to_light = light.to_light;
     // Bevy's `colour·lux/π·exposure`, mapped to the game's `env5`.
     let C = light.color;
-    let c = saturate(dot(N, pbr.V));
     let n_l = saturate(dot(N, to_light));
     let m = s.metal;
+#ifdef CUBE_TERRAIN_DIFFUSE
+    // The original raw cubemap terrain draw combines the ambient LUT
+    // and directional diffuse before applying material color and fog.
+    let spec = vec3(0.0);
+    let env = vec3(0.0);
+#else
+    let V = -pbr.V;
+    let c = saturate(dot(N, pbr.V));
     let gl = s.gloss;
     // The main pass: Lambert, GGX with Schlick's Fresnel, the sky's
     // reflection.
@@ -625,6 +631,7 @@ fn field_compose(pbr: PbrInput, s: FieldSurface, frame: Frame, light: MainLight,
     let F_E = F0 + (1.0 - F0) * pow(1.0 - c, 5.0) / (4.0 - 3.0 * gl);
     let env = cube_at(reflect(V, N), 3.0 - 3.0 * gl) * F_E * mix(0.25 * (1.0 + m), 1.0, vis)
         * mix(1.0, 0.75, s.leaf) * through;
+#endif
 
     // Brighter at the edge of a silhouette, towards the light or away:
     // the depth 1.5 game pixels along the normal on screen.

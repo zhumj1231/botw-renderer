@@ -18,6 +18,7 @@ use bevy::ui::IsDefaultUiCamera;
 use bevy::window::PrimaryWindow;
 
 use crate::camera::MainView;
+use crate::cubemap::DrawnFace;
 use crate::ready::{ReadySystems, WorldReady};
 use crate::terrain::TerrainStats;
 use crate::water_material::WaterFollow;
@@ -28,6 +29,7 @@ mod renderdoc;
 pub struct CapturePlugin {
     pub path: PathBuf,
     pub freeze_animation: bool,
+    pub cube_face: Option<u8>,
     #[cfg(windows)]
     pub renderdoc: bool,
 }
@@ -47,6 +49,7 @@ impl Plugin for CapturePlugin {
         app.insert_resource(Capture {
             path: self.path.clone(),
             freeze_animation: self.freeze_animation,
+            cube_face: self.cube_face,
             settled_frames: 0,
             state: State::Waiting,
             target: Handle::default(),
@@ -76,6 +79,7 @@ const TIMEOUT_SECS: f64 = 120.0;
 struct Capture {
     path: PathBuf,
     freeze_animation: bool,
+    cube_face: Option<u8>,
     settled_frames: u32,
     state: State,
     /// What the main view draws into.
@@ -126,6 +130,7 @@ fn capture(
     time: Res<Time>,
     real: Res<Time<Real>>,
     mut follow: ResMut<WaterFollow>,
+    drawn_face: Option<Res<DrawnFace>>,
     mut exit: MessageWriter<AppExit>,
     #[cfg(windows)] mut renderdoc: Option<ResMut<renderdoc::Request>>,
 ) {
@@ -184,6 +189,15 @@ fn capture(
                 }
                 return;
             }
+            if let Some(face) = capture.cube_face {
+                if drawn_face.as_ref().and_then(|drawn| drawn.0) != Some(face) {
+                    if now - start >= TIMEOUT_SECS {
+                        error!("capture: cubemap face {face} never became active");
+                        exit.write(AppExit::error());
+                    }
+                    return;
+                }
+            }
             capture.state = State::Requested;
             #[cfg(windows)]
             if let Some(request) = renderdoc.as_deref_mut() {
@@ -239,6 +253,7 @@ mod tests {
                 .insert_resource(Capture {
                     path: PathBuf::new(),
                     freeze_animation: true,
+                    cube_face: None,
                     settled_frames: 0,
                     state,
                     target: Handle::default(),

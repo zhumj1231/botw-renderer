@@ -140,6 +140,8 @@ pub(crate) struct Attributes {
     pub tangent: u32,
     #[serde(rename = "COLOR_0", default, skip_serializing_if = "Option::is_none")]
     pub color0: Option<u32>,
+    #[serde(rename = "_WIND_WEIGHT", default, skip_serializing_if = "Option::is_none")]
+    pub wind_weight: Option<u32>,
     #[serde(
         rename = "TEXCOORD_1",
         default,

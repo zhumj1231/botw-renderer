@@ -459,16 +459,20 @@ fn vertex(in: Vertex) -> Varyings {
     // The local vertex, sized and rotated.
     let size = p.scale.xy * scale_keys.xy * dyn.alpha_scale.yz;
     let eye = view.world_position;
+    var eye_scale = 1.0;
     if draw.swizzles.w == 2u {
-        // The localized haze offsets the entire primitive towards the eye
-        // by its animated X size times the authored camera offset.
+        // Localized haze pulls the whole primitive toward the eye using
+        // one fraction derived from its center and animated X size.
         let to_eye = eye - center;
-        if dot(to_eye, to_eye) > 0.0 {
-            center += normalize(to_eye) * (size.x * sf(0xd8u));
+        let eye_distance = length(to_eye);
+        if eye_distance > 0.0 {
+            let pull = size.x * sf(0xd8u) / eye_distance;
+            center += to_eye * pull;
+            eye_scale -= pull;
         }
     }
     let corner = in.position.xy;
-    var v = vec3<f32>(
+    var v = eye_scale * vec3<f32>(
         size.x * (corner.x + sf(0xd0u) * 0.5),
         size.y * (corner.y + sf(0xd4u) * 0.5),
         // Meshes: z sized too (every mesh program: Pos.z·Scale.z·keys.z·dyn 0x03C).
@@ -621,10 +625,16 @@ fn vertex(in: Vertex) -> Varyings {
             }
         }
         let na = sv2(0x5d0u);
+        let fa = sv2(0x5d8u);
+        // FieldHaze_Plus clips the primitive when the centre-depth fade is
+        // zero. This skips rasterization even when a vertex is in range.
+        if draw.swizzles.w == 2u
+            && ((na.y > na.x && fade_z <= na.x) || (fa.y > fa.x && fade_z >= fa.y)) {
+            return dead();
+        }
         if na.y > na.x {
             factor *= saturate((fade_z - na.x) / (na.y - na.x));
         }
-        let fa = sv2(0x5d8u);
         // Both rain vertex programs read only the near pair at 0x5d0.
         // The authored 80–100 m far pair is unused by those programs.
         if draw.swizzles.w != 1u && fa.y > fa.x {

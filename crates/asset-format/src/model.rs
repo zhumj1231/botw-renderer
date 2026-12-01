@@ -101,6 +101,8 @@ pub struct Shape {
     /// The vertex colours (`_c0`, RGBA), kept only where the material
     /// reads them (translucent G-buffer materials); empty otherwise.
     pub colors: Vec<[f32; 4]>,
+    /// Vertex response to the material's wind deformation, independent of color.
+    pub wind_weights: Vec<[f32; 1]>,
     /// The second UV set (`_u1`; empty: none): kept for skinned loads,
     /// including layered faces, and for translucent G-buffer materials.
     pub uvs1: Vec<[f32; 2]>,
@@ -150,6 +152,9 @@ pub enum Alpha {
 #[serde(default)]
 pub struct MaterialInfo {
     pub render_state: RenderState,
+    /// Authored gain for the channel-41 wind vertex program.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wind_intensity: Option<f32>,
     /// `tex_srt0` when it has its six values: mode, scale x/y, rotation,
     /// translation x/y.
     pub tex_srt0: Option<[f32; 6]>,
@@ -452,6 +457,7 @@ impl Model {
             let count = shape.positions.len();
             if [shape.normals.len(), shape.uvs.len(), shape.tangents.len()] != [count; 3]
                 || ![0, count].contains(&shape.colors.len())
+                || ![0, count].contains(&shape.wind_weights.len())
                 || ![0, count].contains(&shape.uvs1.len())
                 || ![0, count].contains(&shape.uvs2.len())
                 || ![0, count].contains(&shape.uvs3.len())
@@ -469,6 +475,8 @@ impl Model {
                 tangent: writer.floats(&shape.tangents, "VEC4", false, Some(ARRAY_BUFFER)),
                 color0: (!shape.colors.is_empty())
                     .then(|| writer.floats(&shape.colors, "VEC4", false, Some(ARRAY_BUFFER))),
+                wind_weight: (!shape.wind_weights.is_empty())
+                    .then(|| writer.floats(&shape.wind_weights, "SCALAR", false, Some(ARRAY_BUFFER))),
                 texcoord1: (!shape.uvs1.is_empty())
                     .then(|| writer.floats(&shape.uvs1, "VEC2", false, Some(ARRAY_BUFFER))),
                 texcoord2: (!shape.uvs2.is_empty())
@@ -616,6 +624,7 @@ impl Model {
                 uvs: glb.floats::<2>(a.texcoord0)?,
                 tangents: glb.floats::<4>(a.tangent)?,
                 colors: a.color0.map_or(Ok(Vec::new()), |i| glb.floats::<4>(i))?,
+                wind_weights: a.wind_weight.map_or(Ok(Vec::new()), |i| glb.floats::<1>(i))?,
                 uvs1: a.texcoord1.map_or(Ok(Vec::new()), |i| glb.floats::<2>(i))?,
                 uvs2: a.texcoord2.map_or(Ok(Vec::new()), |i| glb.floats::<2>(i))?,
                 uvs3: a.texcoord3.map_or(Ok(Vec::new()), |i| glb.floats::<2>(i))?,
@@ -768,6 +777,8 @@ mod tests {
             assert!(!json.contains(absent), "{absent}");
         }
         let mut with_locator = model.clone();
+        with_locator.materials[0].info.wind_intensity = Some(0.15);
+        with_locator.shapes[0].wind_weights = vec![[0.0], [0.4], [1.0]];
         with_locator.point_light_locators.push(PointLightLocator {
             name: "IC_Po_Test".into(),
             #[rustfmt::skip]

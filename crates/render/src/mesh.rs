@@ -11,10 +11,10 @@ use asset_format::terrain::water::{WATER_SAMPLES, kind};
 use asset_format::terrain::{MaterialTile, TILE_SAMPLES, TileId, WaterTile};
 use bevy::asset::RenderAssetUsages;
 use bevy::color::{ColorToComponents, LinearRgba, Mix, Srgba};
-use bevy::math::Vec3;
+use bevy::math::{Vec2, Vec3};
 use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
 
-use crate::source::TileData;
+use crate::{heights::HeightClipmap, source::TileData};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ColorMode {
@@ -89,27 +89,57 @@ pub struct Patch {
     pub ground_min: f32,
 }
 
-/// `resolution` is the number of quads per tile edge, rounded up to even.
+#[derive(Clone, Copy)]
+pub enum HeightGrid {
+    EdgeAligned(u32),
+    TexelCentered(u32),
+}
+
+impl HeightGrid {
+    fn resolution(self) -> usize {
+        let (Self::EdgeAligned(quads) | Self::TexelCentered(quads)) = self;
+        quads.max(2).next_multiple_of(2) as usize
+    }
+
+    fn scale(self) -> f32 {
+        match self {
+            Self::EdgeAligned(_) => (TILE_SAMPLES - 1) as f32,
+            Self::TexelCentered(_) => TILE_SAMPLES as f32,
+        }
+    }
+
+    fn sample(self, uv: f32) -> f32 {
+        let offset = match self {
+            Self::EdgeAligned(_) => 0.0,
+            Self::TexelCentered(_) => 0.5,
+        };
+        uv * self.scale() - offset
+    }
+}
+
 pub fn build(
     tile: TileId,
     data: &TileData,
     water: Option<WaterSource>,
-    resolution: u32,
+    height_grid: HeightGrid,
     mode: ColorMode,
+    clipmap: Option<&HeightClipmap>,
 ) -> TileMesh {
-    let res = resolution.max(2).next_multiple_of(2) as usize;
+    let res = height_grid.resolution();
     let half = res / 2;
     let quadrants: [Patch; 4] = std::array::from_fn(|q| {
         let (i0, j0) = ((q & 1) * half, (q >> 1) * half);
-        build_patch(tile, data, res, i0, j0, half, mode)
+        build_patch(tile, data, height_grid, i0, j0, half, mode, clipmap)
     });
-    let last_sample = (TILE_SAMPLES - 1) as f32;
-    let to_sample = last_sample / tile.world_size();
+    let size = tile.world_size();
+    let world_origin = Vec2::from(tile.world_min());
     let ground = |x: f32, z: f32| {
-        data.height.sample(
-            (x * to_sample).min(last_sample),
-            (z * to_sample).min(last_sample),
-        )
+        let sample = |position| match height_grid {
+            HeightGrid::EdgeAligned(_) => position * (height_grid.scale() / size),
+            HeightGrid::TexelCentered(_) => height_grid.sample(position / size),
+        };
+        let base = data.height.sample(sample(x), sample(z));
+        clipmap.map_or(base, |clipmap| clipmap.blend(world_origin + Vec2::new(x, z), base))
     };
     let water_patches = std::array::from_fn(|q| {
         let (source, surface) = water.as_ref()?;
@@ -251,18 +281,22 @@ fn build_water_patch(
 fn build_patch(
     tile: TileId,
     data: &TileData,
-    res: usize,
+    height_grid: HeightGrid,
     i0: usize,
     j0: usize,
     count: usize,
     mode: ColorMode,
+    clipmap: Option<&HeightClipmap>,
 ) -> Patch {
     let verts_per_edge = count + 1;
     let size = tile.world_size();
     let last_sample = (TILE_SAMPLES - 1) as f32;
+    let res = height_grid.resolution();
     let to_sample = |i: usize| i as f32 / res as f32 * last_sample;
+    let height_sample = |i: usize| height_grid.sample(i as f32 / res as f32).clamp(0.0, last_sample);
     // World distance between two source samples, for slope-correct normals.
-    let sample_spacing = size / last_sample;
+    let sample_spacing = size / height_grid.scale();
+    let origin = Vec2::from(tile.world_min());
 
     let mut positions = Vec::with_capacity(verts_per_edge * verts_per_edge + 4 * verts_per_edge);
     let mut normals = Vec::with_capacity(positions.capacity());
@@ -271,27 +305,38 @@ fn build_patch(
 
     for j in j0..=j0 + count {
         for i in i0..=i0 + count {
-            let (u, v) = (to_sample(i), to_sample(j));
-            let h = data.height.sample(u, v);
+            let (u, v) = (height_sample(i), height_sample(j));
+            let local = Vec2::new(i as f32 / res as f32 * size, j as f32 / res as f32 * size);
+            let sample = |su, sv| {
+                let base = data.height.sample(su, sv);
+                clipmap.map_or(base, |clipmap| {
+                    let world = origin + local + Vec2::new(su - u, sv - v) * sample_spacing;
+                    clipmap.blend(world, base)
+                })
+            };
+            let h = sample(u, v);
             min_height = min_height.min(h);
             max_height = max_height.max(h);
             // Central differences, one-sided at tile edges (divided by the
             // actual span so edge normals match the neighbour's).
             let (u0, u1) = ((u - 1.0).max(0.0), (u + 1.0).min(last_sample));
             let (v0, v1) = ((v - 1.0).max(0.0), (v + 1.0).min(last_sample));
-            let dhdx = (data.height.sample(u1, v) - data.height.sample(u0, v))
+            let dhdx = (sample(u1, v) - sample(u0, v))
                 / ((u1 - u0) * sample_spacing);
-            let dhdz = (data.height.sample(u, v1) - data.height.sample(u, v0))
+            let dhdz = (sample(u, v1) - sample(u, v0))
                 / ((v1 - v0) * sample_spacing);
             let normal = Vec3::new(-dhdx, 1.0, -dhdz).normalize();
 
-            positions.push([
-                i as f32 / res as f32 * size,
-                h,
-                j as f32 / res as f32 * size,
-            ]);
+            positions.push([local.x, h, local.y]);
             normals.push(normal.to_array());
-            colors.push(vertex_color(mode, h, normal, data.material.as_ref(), u, v));
+            colors.push(vertex_color(
+                mode,
+                h,
+                normal,
+                data.material.as_ref(),
+                to_sample(i),
+                to_sample(j),
+            ));
         }
     }
 
@@ -473,7 +518,7 @@ mod tests {
         let tile = TileId::from_grid(4, 5, 9).unwrap();
         let data = data(true);
         for mode in [ColorMode::Natural, ColorMode::Materials] {
-            let built = build(tile, &data, None, 16, mode);
+            let built = build(tile, &data, None, HeightGrid::EdgeAligned(16), mode, None);
             for (q, patch) in built.quadrants.iter().enumerate() {
                 let Some(VertexAttributeValues::Float32x3(positions)) =
                     patch.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -502,13 +547,13 @@ mod tests {
         let root = TileId::ROOT;
         let low = (root, Arc::new(flat_water(0.0)));
         assert!(
-            build(tile, &data, Some(low), 8, ColorMode::Natural)
+            build(tile, &data, Some(low), HeightGrid::EdgeAligned(8), ColorMode::Natural, None)
                 .water
                 .iter()
                 .all(Option::is_none)
         );
         let high = (root, Arc::new(flat_water(900.0)));
-        let built = build(tile, &data, Some(high), 8, ColorMode::Natural);
+        let built = build(tile, &data, Some(high), HeightGrid::EdgeAligned(8), ColorMode::Natural, None);
         for patch in &built.water {
             let patch = patch.as_ref().expect("water above the terrain everywhere");
             assert!(patch.water.is_some() && patch.lava.is_none());
@@ -519,7 +564,7 @@ mod tests {
     fn quadrant_edges_agree() {
         let tile = TileId::from_grid(3, 2, 2).unwrap();
         let data = data(false);
-        let built = build(tile, &data, None, 8, ColorMode::Natural);
+        let built = build(tile, &data, None, HeightGrid::EdgeAligned(8), ColorMode::Natural, None);
         let positions = |q: usize| match built.quadrants[q].mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         {
             Some(VertexAttributeValues::Float32x3(p)) => p.clone(),

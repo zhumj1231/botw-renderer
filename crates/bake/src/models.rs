@@ -369,6 +369,9 @@ fn bake_model(
         // Skinned models also keep UV1 for layered face shader paths which
         // are not represented by the ordinary maps' `second_uv` flags.
         let info = &baked.materials[index as usize].info;
+        if !skinned && info.wind_intensity.is_some() {
+            mesh.wind_weights = mesh.colors.iter().map(|color| [1.0 - color[3]]).collect();
+        }
         if info.xlu.is_none() {
             if info.dual_uv_srt.is_none() {
                 mesh.colors.clear();
@@ -622,6 +625,7 @@ fn build_mesh(model: &Model, shape: &Shape, bones: &[Mat4], second_uv: bool) -> 
         uvs: uv,
         tangents,
         colors,
+        wind_weights: Vec::new(),
         uvs1,
         lods,
         uvs2: Vec::new(),
@@ -1067,6 +1071,7 @@ fn material_info(material: &Material) -> MaterialInfo {
             alpha_test: state.alpha_test,
             cull_back: state.cull_back,
         },
+        wind_intensity: wind_intensity(material),
         tex_srt0: match material.shader_param("tex_srt0") {
             Some(&[mode, sx, sy, rotation, tx, ty]) => Some([mode, sx, sy, rotation, tx, ty]),
             _ => None,
@@ -1082,6 +1087,30 @@ fn material_info(material: &Material) -> MaterialInfo {
     };
     info.look = material_look(material, info.leaves());
     info
+}
+
+fn wind_intensity(material: &Material) -> Option<f32> {
+    // The verified channel-41 program uses one minus _c0 alpha as its weight.
+    let option = |name| material.shader_option(name);
+    if option("uking_enable_wind_vtx_transform") != Some("1")
+        || option("uking_wind_vtx_transform_channel") != Some("41")
+        || [
+            "uking_enable_wind_vtx_transform_coreinfo",
+            "uking_enable_wind_vtx_transform_normal_lock",
+            "uking_enable_wind_vtx_transform_lie",
+            "uking_enable_wind_vtx_transform_height",
+            "uking_edit_enable_wind_vtx_transform_scale",
+        ]
+        .iter()
+        .any(|name| option(name).is_some_and(|value| value != "0"))
+    {
+        return None;
+    }
+    material
+        .shader_param("uking_wind_vtx_transform_intensity")?
+        .first()
+        .copied()
+        .filter(|value| value.is_finite())
 }
 
 /// A render-info flag that is on (a non-zero number), as the viewer's

@@ -30,7 +30,7 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 
 use super::{
-    CameraPrecipitation, EffectLibrary, EffectOwner, EffectSet, FieldHazePlusProbe, PlayerHazeSource,
+    CameraWeatherEffect, EffectLibrary, EffectOwner, EffectSet, FieldHazePlusProbe, PlayerHazeSource,
 };
 use crate::camera::MainView;
 use crate::grass::buffer::SeadRandom;
@@ -256,9 +256,11 @@ fn update_global_properties(
     mut globals: ResMut<GlobalProperties>,
     mut elink: ResMut<Elink>,
     real: Res<Time>,
+    clock: Res<Time<Virtual>>,
     weather: Option<Res<crate::climate::Weather>>,
     climate: Option<Res<crate::climate::Climate>>,
     time: Option<Res<crate::daynight::TimeOfDay>>,
+    environment: Option<Res<crate::daynight::Environment>>,
     precipitation: Option<Res<crate::precipitation::Precipitation>>,
     wind: Option<Res<crate::grass::GrassWind>>,
     haze: Res<super::LiveHazeStrength>,
@@ -287,7 +289,22 @@ fn update_global_properties(
     // the camera (`0x0366d388`); the world's wind (`getWindSpeed`).
     let speed = wind.as_ref().map_or(0.0, |w| w.world().0);
     let frames = real.delta_secs() * 30.0;
-    if frames > 0.0 {
+    if clock.is_paused() {
+        // A fixed-camera capture starts with a settled world wind.
+        // Its climate can load after the wind resource, with no game tick
+        // to propagate the new climate power to the sampled speed.
+        // Seed the history without advancing the paused simulation.
+        let settled_speed = environment
+            .as_deref()
+            .zip(climate.as_deref())
+            .and_then(|(environment, climate)| environment.climates.get(climate.current))
+            .map_or(speed, |climate| {
+                wind.as_deref().map_or(climate.wind_power, |wind| {
+                    wind.world_speed_for(climate.wind_power)
+                })
+            });
+        elink.wind.fill(settled_speed);
+    } else if frames > 0.0 {
         elink.wind.rotate_left(1);
         elink.wind[3] = speed;
     }
@@ -633,15 +650,17 @@ impl Io<'_, '_, '_> {
             if let Some(owner) = self.owner {
                 entity.insert(EffectOwner(owner));
             }
-            if self.user_name == "Camera"
-                && file == asset_format::effects::RESIDENT
-                && matches!(
-                    asset.set.as_ref(),
+            if self.user_name == "Camera" && file == asset_format::effects::RESIDENT {
+                match asset.set.as_ref() {
                     "FieldRain01" | "FieldRain01BlueSky" | "FieldRain02a"
-                        | "FieldRain02b" | "FieldSnow" | "FieldSnowHeavy"
-                )
-            {
-                entity.insert(CameraPrecipitation);
+                    | "FieldRain02b" | "FieldSnow" | "FieldSnowHeavy" => {
+                        entity.insert(CameraWeatherEffect::Precipitation);
+                    }
+                    "VolumeMaskAdd01test" | "VolumeMaskFog01" => {
+                        entity.insert(CameraWeatherEffect::VolumeHaze);
+                    }
+                    _ => {}
+                }
             }
             if asset.set == "FieldHaze_Plus" && let Some(options) = self.field_haze {
                 entity.insert(options);
