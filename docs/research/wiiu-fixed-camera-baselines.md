@@ -3095,6 +3095,82 @@ Local reproduction: `render-snow-rock-material-blend.ps1`,
 [Normal prepass comparison](../../captures/research-figures/snow-night-slope-normal-check.png) ·
 [Original object variants](wiiu-field-shading.md).
 
+##### Right-slope ownership from the original draw
+
+At `[800,960) × [360,450)`, both snow-scene frames have 4,103 pixels
+with native class 4 and a zero class in the viewer's independent field
+G-buffer. Of these, 4,058 match camera-axis depth within 2 cm.
+A zero raw RT0 can become class 5 after reading Bevy's normal
+prepass. Class 5 contributes to Expand and Pre-Shading. The full HDR
+Compose handles class 4, and the viewer lights class 5 objects in its
+forward material.
+
+In day frame 142924, native E3662 is the last depth writer at three
+of five tracked sites. Compare attachment bytes before and after the
+draw. An indirect draw's parent action can already include the draw
+in the replay prefix, so `eventId − 1` needs verification.
+The native 16-bit indices, viewer E11381 32-bit indices and the baked
+LOD0 primitive indices are identical after decoding all 2,691 values.
+The unique matching primitive among 838 baked GLBs is
+`FldObj_CliffSnowLargeWall_D_02`, mesh 1, material
+`Mt_Rock_LargeCliff_A_Bld02`. The raw depth is within 0.35 mm at four
+class-mismatch sites. The other sites have different depth owners.
+
+The observed native PS4 and PS5 array slice zero hashes match
+`terrain/albedo.ktx2` and `terrain/normals.ktx2` mip 0 slice zero,
+BC1 sRGB 1024² and BC1 UNORM 512² respectively. The viewer's PS
+albedo hash matches baked albedo slice 52. The array slice a debugger
+exports by default and the slice addressed by the shader can differ.
+The baked primitive selects 52 for the primary pair and 46 for the
+secondary pair.
+
+E3662 samples both the albedo and normal/gloss arrays twice, at the
+two UV pairs. The varyings provide the first-layer weight and the
+albedo multiplier. It reconstructs each tangent-space normal's Z
+before blending and transforms it through TBN. RT0.r is `4/255`,
+RT1.a is zero, and RT3.a is `(4 * floor(63.75 * gloss) + 1) / 255`.
+The opaque shader has no alpha discard. See the local ancestry,
+compressed texture hashes and index readbacks in
+`snow-fg-current/class-ownership-before-draw.json` and
+`snow-fg-current/owner-geometry-scan.json`.
+
+
+The instrumented renderer moved this complete opaque dual-layer family
+into RT0/RT1/RT3, then suppressed the corresponding forward draws
+for views with prepared HDR Compose. Its separate G-buffer vertex
+path initially used fixed-function D32 `Equal`. In the daylight
+capture, it filled only 285 of the 4,058 registered cohort pixels.
+The visible black triangles appeared wherever the G-buffer rejected
+fragments while the viewer suppressed the whole mesh's forward draw.
+
+A second implementation checked the copied prepass depth per fragment
+with an approximately 2 mm camera-axis tolerance. It depends on the
+registered perspective projection. The matched primitive wrote class 4
+at three traced positions in E11957, and the full G-buffer covered
+3,997 of the 4,058 cohort pixels. Narrow gaps remained at some edges.
+This experiment duplicated mesh submission and disabled Bevy automatic
+batching for the selected meshes. Its GPU frame cost was not measured.
+
+| Displayed RGB8 MAE, sampled-depth experiment | Forward | Class-4 route |
+| --- | ---: | ---: |
+| 133790, registered right-slope cohort | 7.859 | 8.093 |
+| 142924, registered right-slope cohort | 5.610 | 6.256 |
+| 133790, whole image | 5.883 | 5.898 |
+| 142924, whole image | 7.924 | 8.022 |
+
+Both arms in this last table use the same executable, dual albedo and
+normal/gloss arrays, YFog profile and packed cube filtering. The
+fixed-function `Equal` trial raised the daylight cohort from 5.500 to
+120.143 RGB8 MAE. The experiment retains the forward route. The
+ownership result helps locate genuine material differences, while
+this route by itself gives no visual improvement in these two frames.
+
+[Day and night depth-route comparison](../../captures/research-figures/snow-slope-class4-depth-routing.png).
+The local `snow-object-deferred-ab-v3` directory keeps the same-build
+score, per-arm screenshots and archived code patch. The
+`snow-object-deferred-trace-v2` and `-v3` directories keep direct
+attachment reads, shader identifiers and matching index evidence.
+
 ##### Paired right-slope YFog control
 
 Apply `BOTW_EXPERIMENT_HEIGHT_FOG_YFOG=rgba-range` to the current
