@@ -16,6 +16,8 @@ param(
     [switch] $LocalObjectLighting,
     [ValidateRange(2, 256)] [int] $TerrainCenteredGrid,
     [switch] $TerrainClipmapHeight,
+    [string] $ShadowSplits,
+    [switch] $NativeShadowProjection,
     [switch] $RegisteredSnowWind,
     [switch] $RegisteredHillsideWind,
     [string] $CloudCaptureState,
@@ -88,6 +90,8 @@ if ($PSBoundParameters.ContainsKey('TerrainCenteredGrid')) {
     $label += "-centered-grid-$TerrainCenteredGrid"
 }
 if ($TerrainClipmapHeight) { $label += '-clipmap-height' }
+if ($ShadowSplits) { $label += '-shadow-splits' }
+if ($NativeShadowProjection) { $label += '-native-shadow' }
 if ($RegisteredSnowWind) { $label += '-registered-snow-wind' }
 if ($RegisteredHillsideWind) { $label += '-registered-hillside-wind' }
 if ($CloudCaptureState) { $label += '-cloud-state' }
@@ -161,6 +165,12 @@ try {
         }
         if ($TerrainClipmapHeight) {
             $renderArgs += '--terrain-clipmap-height'
+        }
+        if ($ShadowSplits) {
+            $renderArgs += @('--shadow-cascades', $ShadowSplits)
+        }
+        if ($NativeShadowProjection) {
+            $renderArgs += '--native-shadow-projection'
         }
         if ($CloudCaptureState) {
             $renderArgs += @('--cloud-capture-state', $CloudCaptureState)

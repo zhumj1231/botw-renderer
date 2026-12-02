@@ -81,14 +81,15 @@ usage: render [options]
   --projection fov,near,far  set vertical FOV (degrees) and clip planes (metres)
   --shadow-cascades <a,b,c>  override the three shadow split distances (metres)
   --shadow-fixture <json>   use measured shadow projection in a fixed-camera screenshot
+  --native-near-shadow     build the near cascade from the camera and main-light direction
+  --native-shadow-projection build all three cascades from the camera and main light
   --cross-card-fixture <json>   draw generated ground-cover cards for a fixed-camera test
   --turf-fixture <json>         draw procedural turf on measured tiles with --terrain-deferred
   --snow-turf-probe            generate near-camera turf from baked snow material
   --grass-turf-probe           generate near-camera turf from baked grass coverage
   --cloud-shadow-offset u,v   initial cloud projector offset in texture repeats
   --cloud-capture-state <json>  measured inputs for the main view's reduced clouds
-  --time <HH:MM>   time of day to start at (default 10:00); screenshots
-                   hold it still
+  --time <HH:MM[:SS]> start time (default 10:00). Screenshots hold it still
   --weather <name> keep one weather everywhere: bluesky, cloudy, rain,
                    heavyrain, snow, heavysnow, thunderstorm, thunderrain
   --air-moisture <percent> hold air moisture at 0–100 for a controlled view
@@ -171,6 +172,7 @@ struct Args {
     projection: PerspectiveProjection,
     shadow_cascades: Option<[f32; 3]>,
     shadow_fixture: Option<PathBuf>,
+    native_shadow_projection: Option<shadow_fixture::NativeProjection>,
     cross_card_fixture: Option<PathBuf>,
     turf_fixture: Option<PathBuf>,
     snow_turf_probe: bool,
@@ -219,6 +221,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         },
         shadow_cascades: None,
         shadow_fixture: None,
+        native_shadow_projection: None,
         cross_card_fixture: None,
         turf_fixture: None,
         snow_turf_probe: false,
@@ -338,6 +341,12 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--projection" => args.projection = parse_projection(&value()?)?,
             "--sky-cover-fixture" => args.sky_cover_fixture = Some(value()?.into()),
             "--shadow-fixture" => args.shadow_fixture = Some(value()?.into()),
+            "--native-near-shadow" => {
+                args.native_shadow_projection = Some(shadow_fixture::NativeProjection::Near);
+            }
+            "--native-shadow-projection" => {
+                args.native_shadow_projection = Some(shadow_fixture::NativeProjection::All);
+            }
             "--cross-card-fixture" => args.cross_card_fixture = Some(value()?.into()),
             "--turf-fixture" => args.turf_fixture = Some(value()?.into()),
             "--snow-turf-probe" => args.snow_turf_probe = true,
@@ -483,6 +492,9 @@ fn parse_args() -> Result<Option<Args>, String> {
     if args.sky_cover_fixture.is_some() && args.screenshot.is_none() {
         return Err("--sky-cover-fixture requires --screenshot".into());
     }
+    if args.native_shadow_projection.is_some() && args.shadow_fixture.is_some() {
+        return Err("select either a live native shadow projection or --shadow-fixture".into());
+    }
     if args.turf_fixture.is_some()
         && !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
     {
@@ -599,14 +611,18 @@ fn parse_resolution(text: &str) -> Result<(u32, u32), String> {
     Ok((width, height))
 }
 
-/// `HH:MM` (or `HH`) as hours.
+/// `HH`, `HH:MM` or `HH:MM:SS` as hours.
 fn parse_time(text: &str) -> Result<f32, String> {
-    let (hours, minutes) = text.split_once(':').unwrap_or((text, "0"));
+    let (hours, minute_and_second) = text.split_once(':').unwrap_or((text, "0"));
+    let (minutes, seconds) = minute_and_second
+        .split_once(':')
+        .unwrap_or((minute_and_second, "0"));
     let (hours, minutes): (u32, u32) = (parse_number(hours)?, parse_number(minutes)?);
-    if hours > 24 || minutes > 59 {
-        return Err(format!("--time needs HH:MM, got {text}"));
+    let seconds = parse_number::<f32>(seconds)?;
+    if hours > 24 || minutes > 59 || !(0.0..60.0).contains(&seconds) {
+        return Err(format!("--time needs HH:MM[:SS], got {text}"));
     }
-    Ok(hours as f32 + minutes as f32 / 60.0)
+    Ok(hours as f32 + minutes as f32 / 60.0 + seconds / 3600.0)
 }
 
 fn parse_number<T: std::str::FromStr>(text: &str) -> Result<T, String> {
@@ -922,6 +938,9 @@ fn main() -> AppExit {
     }
     if let Some(fixture) = shadow_fixture {
         fixture.install(&mut app);
+    }
+    if let Some(projection) = args.native_shadow_projection {
+        projection.install(&mut app);
     }
     if let Some(fixture) = cross_fixture {
         fixture.install(&mut app);
