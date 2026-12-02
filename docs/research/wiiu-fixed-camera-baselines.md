@@ -6914,6 +6914,55 @@ Local evidence is in `night-native-cross-input.json`,
 `drawcross-audit/cross-fixture-12902.json` and
 `tarrey-cross-pair/presented-score.json`.
 
+##### Forward DrawCross overwrite after Scene Compose
+
+JP v208 frame 4188 uses deferred class 4 for these ground receivers.
+In the independent Vulkan capture before this fix, Scene Compose E22558
+produces linear HDR `(0.64746, 0.60742, 0.15771)` at pixel `(838,472)`.
+Pixel History shows an unblended 28,608-index draw at E24108 replacing
+it with `(0.52100, 0.36792, 0.07355)`. Its fragment shader and
+256×128 BC3 atlas identify `CrossMaterial`. Five tested receivers
+retain the same D32 depth. The late fog blend changes red by at most
+0.00049 at those points. The two rendering routes shade coincident
+coverage and the second one wins.
+
+`CrossMaterial` uses `AlphaMode::Mask`, so Bevy 0.19.1 queues its
+fallback in `AlphaMask3d`. The field G-buffer includes the fixture
+without `--field-grass-gbuffer`. Enabling that flag submits batches
+of live grass, while the three tested Tarrey path crops remain
+pixel-identical. The draw guard now applies to both `Opaque3d` and
+`AlphaMask3d`. It skips a registered field entity's forward draw
+only in a view with prepared deferred composition. Prepass and
+shadow phases retain their own draw functions.
+
+The corrected Vulkan replay has byte-identical D32, RT1, RT3, Expand
+and Scene Compose readbacks. At the same five receivers, Pixel
+History shows the later fog and alpha writes. The unblended
+overwrite is gone. At `(838,472)` the HDR display input is now
+`(0.64697, 0.60742, 0.15771)`.
+
+Repeat both cameras with the 12-tick authored fire, the frame 27/7
+FSHU overlays and the existing `--cross-card-fixture` inputs. Use
+the light-off day arm and the complete scene-occlusion night arm
+of the [fire factorial](#factorial-test-for-emission-and-locational-lighting).
+Both arms use the same camera and lighting controls before and after
+the code change. The right-path bounds are `[745,950) × [460,565)`.
+
+| Displayed RGB8 MAE | 4188 before → after | 12902 before → after |
+| --- | ---: | ---: |
+| Right-path rectangle | 9.99 → 7.97 | 11.27 → 9.27 |
+| Same class, depth, albedo and normal in the right path | 12.66 → 4.97 | — |
+| Full frame | 12.407 → 12.176 | 11.515 → 11.328 |
+
+The tighter 4188 cohort retains 3,116 class-4 pixels with depth
+within 5 mm, albedo within 4 RGB8 codes per channel and normal
+within 4°. Its mean displayed signed RGB error changes from
+`(-5.48, -10.36, -9.57)` to `(+0.63, +4.62, +5.09)` codes.
+The residual includes a positive cyan bias and spatial coverage
+differences. The selected 12902 probe at `(838,472)` is unchanged,
+even as the surrounding right-path rectangle improves.
+[Comparison and Pixel History method](experiment-appendix.md#drawcross-forward-overwrite).
+
 #### Tarrey static-model emission units
 
 Baked object emission is expressed in frame units. `cpu_material`

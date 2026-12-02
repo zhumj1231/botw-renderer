@@ -152,6 +152,29 @@ Verify both variants use the original viewport and target format, and
 check that the target has enough range for the accumulated count.
 [Snow-night coverage A/B](wiiu-fixed-camera-baselines.md#matched-snow-night-haze-opacity)
 
+### DrawCross forward overwrite
+
+The 4188 right-path heatmap shows dark areas near the grass. Compare the
+same pixel after Scene Compose and before the display transform. Here
+the viewer starts slightly brighter than the original at a matched
+receiver, then ends darker. Pixel History on the HDR attachment lists
+successful writes between those two events. At E24108, blend is
+disabled and the fragment shader matches the viewer's DrawCross
+fallback. The selected depths agree before and after the draw.
+
+The first A/B enabled live grass in the field G-buffer with
+`--field-grass-gbuffer`. All three path crops stayed pixel-identical.
+The fixture was already in the G-buffer. Inspecting its material
+showed that Bevy scheduled its other draw in `AlphaMask3d`, outside
+the existing guard for `Opaque3d`. Applying the guard at the second
+phase removed the duplicate while keeping the same fixed-camera
+inputs. Use the same workflow whenever HDR changes sign between
+composite and display or when a later draw could replace a correct
+intermediate. Depth alone cannot distinguish coincident writes.
+
+[Local day/night A/B figure](../../captures/research-figures/tarrey-alphamask-ownership-ab.png) ·
+[Fixed-camera inputs and results](wiiu-fixed-camera-baselines.md#forward-drawcross-overwrite-after-scene-compose)
+
 ## A1. Shadow cascades and the depth interval
 
 The first projection check assumed that the two outer cascades cover all
@@ -1081,6 +1104,18 @@ condition's broader terrain and foreground mismatch.
 
 ## Latest composed environment comparisons
 
+- [Six registered frames, 2026-12-03](../../captures/research-figures/six-registered-environment-comparison-20261203.png)
+  combines the Tarrey effect and FSHU controls, the prior hillside
+  controls, and the snow albedo and foliage receiver updates.
+  Full-resolution RGB8 MAE outside the common rectangles is
+  10.65 / 9.89 for Tarrey day/night, 9.66 / 6.43 for hillside
+  clear/rain and 4.59 / 5.11 for snow night/day. The image
+  and heatmap still show player and HUD pixels. Use the scene
+  controls for attribution and the six presented views for
+  end-to-end visual review. No pair has passed that review.
+  Local recipes are `rank-registered-after-foliage.py`,
+  `registered-six-post-foliage.json` and
+  `plot-registered-six-current.py`.
 - [Six registered frames](../../captures/research-figures/six-frame-current-controls.png)
   compare native, independent and absolute displayed RGB8 difference.
   Locate high-error areas in the third column, then compare the first

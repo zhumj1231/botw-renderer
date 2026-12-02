@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use bevy::asset::{load_internal_asset, uuid_handle};
 use bevy::camera::CameraUpdateSystems;
-use bevy::core_pipeline::core_3d::{Opaque3d, main_opaque_pass_3d};
+use bevy::core_pipeline::core_3d::{AlphaMask3d, Opaque3d, main_opaque_pass_3d};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::ecs::system::{SystemParamItem, lifetimeless::SRes};
@@ -71,7 +71,7 @@ impl Plugin for TerrainLightingPlugin {
             return;
         };
         render_app
-            .add_systems(RenderStartup, (init_layouts, register_opaque_draw))
+            .add_systems(RenderStartup, (init_layouts, register_forward_draws))
             .add_systems(
                 Core3d,
                 (
@@ -149,7 +149,7 @@ fn resize_preshading(
     }
 }
 
-fn register_opaque_draw(world: &mut World) {
+fn register_forward_draws(world: &mut World) {
     // Use the normal material draw for other batches and views. Prepass and
     // shadow phases have their own draw functions.
     let draw = RenderCommandState::<Opaque3d, (SkipDeferredTerrain, DrawMaterial)>::new(world);
@@ -157,17 +157,23 @@ fn register_opaque_draw(world: &mut World) {
         .resource::<DrawFunctions<Opaque3d>>()
         .write()
         .add_with::<DrawMaterial, _>(draw);
+    // DrawCross cards use AlphaMode::Mask even when the field pass draws them.
+    let draw = RenderCommandState::<AlphaMask3d, (SkipDeferredTerrain, DrawMaterial)>::new(world);
+    world
+        .resource::<DrawFunctions<AlphaMask3d>>()
+        .write()
+        .add_with::<DrawMaterial, _>(draw);
 }
 
 struct SkipDeferredTerrain;
 
-impl RenderCommand<Opaque3d> for SkipDeferredTerrain {
+impl<P: PhaseItem> RenderCommand<P> for SkipDeferredTerrain {
     type Param = (SRes<TerrainMeshes>, Local<'static, (bool, bool)>);
     type ViewQuery = Option<&'static Targets>;
     type ItemQuery = ();
 
     fn render<'w>(
-        item: &Opaque3d,
+        item: &P,
         targets: Option<&'w Targets>,
         _: Option<()>,
         (terrain, mut reported): SystemParamItem<'w, '_, Self::Param>,
@@ -181,13 +187,13 @@ impl RenderCommand<Opaque3d> for SkipDeferredTerrain {
         }
         if targets.lighting_passes.is_some() {
             if !reported.0 {
-                debug!("Terrain forward opaque draw skipped: deferred geometry and lighting ready");
+                debug!("Field forward draw skipped: deferred geometry and lighting ready");
                 reported.0 = true;
             }
             return RenderCommandResult::Skip;
         }
         if !reported.1 {
-            debug!("Terrain forward opaque fallback selected: deferred geometry or lighting pending");
+            debug!("Field forward fallback selected: deferred geometry or lighting pending");
             reported.1 = true;
         }
         RenderCommandResult::Success

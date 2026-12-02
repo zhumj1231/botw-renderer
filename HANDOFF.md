@@ -53,6 +53,11 @@ The [paired Tarrey DrawCross A/B](docs/research/wiiu-fixed-camera-baselines.md#p
 validates the night 12902 draw sequence as well as daytime. Each
 camera selects the same 22 terrain tiles. DrawCross reduces the
 near-path error on both frames when given these tile parameters.
+The [forward-overwrite fix](docs/research/wiiu-fixed-camera-baselines.md#forward-drawcross-overwrite-after-scene-compose)
+adds the deferred draw guard for Bevy's `AlphaMask3d` phase. The
+right-path RGB8 MAE is 7.97 by day and 9.27 at night in the paired
+fire and lighting control. Keep the remaining coverage and color
+differences in the baseline comparison.
 The [RPX tile-record audit](docs/research/wiiu-deferred-shading.md#jp-v208-cpu-cross-card-templates)
 now verifies the `0x02` corner flag. The raw baked height codes
 recover at most three of 22 tiles with the tested standalone gate.
