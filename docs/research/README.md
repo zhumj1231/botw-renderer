@@ -230,9 +230,12 @@ environment images.
 The [Tarrey paired road trace](wiiu-fixed-camera-baselines.md#tarrey-paired-road-hdr-and-reduced-fog)
 updates items 4, 6 and 7. It follows 624 shared terrain pixels
 through PreShading, LightPrePass, Scene Compose and the late
-depth-guided composite. Match the missing `FieldHaze_Lv01/Haze_30`
-contribution and the two dominant variant-102 lights. The phase
-control for Camera Fog01 still leaves the near-night road dark.
+depth-guided composite. Repairing three models' locator metadata
+restores the dominant variant-102 lights and cuts the night
+road cohort error from 40.98 to 18.60 RGB8 codes. Continue with
+the `FieldHaze_Lv01/Haze_30` coverage and matched background
+foliage. The Camera Fog01 phase control leaves significant
+near-night road error.
 
 The current [cube-terrain analyzer A/B](wiiu-fixed-camera-baselines.md#independent-cubemap-terrain-analyzer-across-the-three-pairs)
 changes item 3. The opt-in, live CubeMean path brings the

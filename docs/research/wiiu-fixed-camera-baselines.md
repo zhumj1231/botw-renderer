@@ -7640,6 +7640,47 @@ median primary increment at zero in this cohort. In daylight a
 separate fullscreen pre-shading class draw (E11397) writes after
 E11389. Exclude that write when summing local-light increments.
 
+###### Recovering missing model light locators
+
+The viewer's night capture has 22 authored LightPrePass draws.
+Read each draw's 128-byte uniform block, RGB increment and
+scissor. The primary red increments sum to 0.02914 across the
+same 624 receivers. The accepted light nearest to the native
+E11050 center is 4.062 m away. A current
+`--locational-light-audit` export contains 37 resolved locators,
+all with profiles. It contains zero A_06 locators.
+
+The I-3 map tile contains both expected A_06 placement records,
+with hashes 1836201597 and 2604287636. Both use the A_06 model
+in the actor index. Its `IC_Po_OrangeRamp_E_00` locator survives
+in the earlier point-light bake. The FSHU 27 and 7 overlays were
+built from a base that had already lost that metadata. Compare
+the three relevant GLBs with the earlier local bake. A_01, A_02
+and A_06 lack `extras.pointLightLocators` while their BIN chunks
+are byte-identical to their donor files.
+
+Restore just those locator rows into each FSHU overlay. The
+other GLB JSON values, BIN chunks, existing material animation
+frames and map transforms remain identical in this control.
+Both viewer runs then submit 42 lights with 42 baked occlusion
+matches. Repeat the same executable, views, weather, effect and
+light flags.
+
+| Displayed RGB8 MAE | 4188, 22 → 42 lights | 12902, 22 → 42 lights |
+| --- | ---: | ---: |
+| Same 624 class-4 receivers | 14.029 → 7.205 | 40.978 → 18.603 |
+| Entire right-path rectangle | 11.544 → 10.625 | 25.632 → 21.407 |
+| Full frame | 12.257 → 12.244 | 11.272 → 11.206 |
+
+[Corrected locator comparison](../../captures/research-figures/tarrey-locator-metadata-ab.png).
+The current model bake exports `extras.pointLightLocators`
+and the renderer reads those extras. For a fresh bake, use
+the same base and v208 update with `bake --only sky,models`.
+Inspect the locator metadata when mixing model outputs from
+several bake runs. The original and restored file hashes,
+backup copies and per-frame screenshots are under
+`tarrey-paired-hdr` in the local research scratch directory.
+
 [Reference and live Fog01 crop comparison](../../captures/research-figures/tarrey-road-deferred-and-camera-fog.png).
 [Replay export](../../tools/research/export_tarrey_lighting_stages.py) reads
 linear HDR, the reduced inputs and each fullscreen draw in the

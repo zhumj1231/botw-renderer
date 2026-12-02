@@ -61,7 +61,11 @@ The [live near layer](docs/research/wiiu-fixed-camera-baselines.md#live-near-fie
 uses `BOTW_FIELD_HAZE=1`, `BOTW_NEAR_FIELD_HAZE=1` and
 `--warm-precipitation`. The registered night run produces
 four particles versus seven captured instances. Match the
-emission history and the missing locational lamps next.
+emission history next. The
+[model metadata repair](docs/research/wiiu-fixed-camera-baselines.md#recovering-missing-model-light-locators)
+restores 20 visible lights in both views. Use the repaired
+local FSHU overlays for the paired verification. The shared
+night road improves from 40.98 to 18.60 RGB8 codes MAE.
 The [snow-day conifer controls](docs/research/wiiu-fixed-camera-baselines.md#snow-day-conifer-depth-and-radiance-attribution)
 trace a broader lighting residual at matched leaf depth. Authored
 transmission now drives the PS 120 receiver offset bit. The optional

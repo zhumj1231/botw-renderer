@@ -1245,6 +1245,14 @@ condition's broader terrain and foreground mismatch.
   layer that the Camera Fog01 control leaves out. The
   [paired stage table](wiiu-fixed-camera-baselines.md#tarrey-paired-road-hdr-and-reduced-fog)
   retains the daytime regression and the adjacent holdout.
+  - [Near FieldHaze dropout](../../captures/research-figures/tarrey-night-near-field-haze-native-ab.png)
+    isolates the night effect before the final blend. It shows
+    where the draw contributes blue. The replay restores the
+    original presented bytes after removing the replacement.
+  - [GLB locator recovery](../../captures/research-figures/tarrey-locator-metadata-ab.png)
+    restores the light pools on the same geometry. The metadata
+    comparison and GPU draw records explain why intensity fitting
+    alone left these pixels dark.
 - [Snow-day conifer depth and appearance](../../captures/research-figures/snow-day-conifer-depth-and-appearance.png)
   puts the native material mask under the screenshot. Teal marks
   class-7 pixels whose camera-axis depths agree within 5 mm. Red
