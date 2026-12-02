@@ -1576,6 +1576,101 @@ Local replay data are in `rain-stage-density-current` and
 `rain-cover-current`.
 [Local replay and fixed crop comparison](../../captures/research-figures/hillside-rain-near-ground-attribution.png).
 
+###### Independent FieldHaze_Plus rain control
+
+Repeat frame 85916 with the same Vulkan build, temporal cubemap,
+registered cascade, cloud and vegetation inputs, warm precipitation
+and Camera VFog at 0.35 in both arms. The local asset overlay adds
+the baked `Player_GameRom` ELink user to both arms and preserves the
+existing environment. Its control differs from the prior registered
+screenshot by 0.014 RGB8 MAE over the full frame.
+
+The live arm uses the player's captured emitter root
+`3185.60515,301.03839,-1651.15668,-86.072,0` and the
+[established seed, phase and warm wind history](experiment-appendix.md#matching-the-particle-rng-before-comparing-advection).
+Apply `--field-haze-warm-step 1 --field-haze-warm-time 198` and
+`--field-haze-ground-projection`. Set `BOTW_FIELD_HAZE_REDUCED=1`,
+`BOTW_FIELD_HAZE_SHADOW_TARGET=1`, `BOTW_FIELD_HAZE_WARM_COLLISION=off`,
+`BOTW_FIELD_HAZE_LCG_SEED=1c6f2568` and the observed UV wind phase
+`-207.39111328125,-399.78192138671875`. The matched warmup uses
+three wind intervals fitted to captured motion at ticks 0, 29 and 139.
+The renderer logs
+40 live particles using the authored emitter.
+
+| Region | Control RGB8 MAE | With live FieldHaze_Plus | Native draw effect, RGB8 MAE | Live draw effect, RGB8 MAE |
+| --- | ---: | ---: | ---: | ---: |
+| Full frame | 8.016 | 7.658 | 1.267 | 0.996 |
+| Near ground `[480,800) × [540,630)` | 18.736 | 14.616 | 8.618 | 5.691 |
+| Actor-free `[726,800) × [540,630)` | 14.737 | 13.642 | 10.449 | 1.267 |
+| Sky holdout `[400,880) × [30,120)` | 3.674 | 3.674 | 0.000 | <0.001 |
+
+The composite delivers the strongest improvement on the central
+ground. On the actor-free strip, the independent contribution remains
+9.206 RGB8 codes MAE from the native signed draw effect. Evaluate
+support, summed alpha and linear RGB independently at the reduced
+target before fitting a global intensity. The batch uses registered
+warmup inputs. Live initial-state generation remains open.
+Scores and the two ordinary Vulkan screenshots are under the local
+`hillside-packed-cube-holdout/field-haze-ab` experiment.
+
+At native E13504 and viewer E18968, both draws use
+`SrcAlpha, One` for RGB. Replay with unit RGB and retain the
+actual alpha. Subtract the same draw's dropout attachment to
+measure the sum of source alpha contributions. Both readbacks use
+the active 640×360 area. The native allocation has eight padded rows.
+
+| Actor-free right strip, 1,665 half texels | Native | Viewer |
+| --- | ---: | ---: |
+| Texels within a projected mesh before depth and fragment tests | 1,665 | 1,665 |
+| Mean number of projected meshes per texel | 3.828 | 3.624 |
+| Texels with summed alpha greater than 0.01 | 1,603 | 0 |
+| Mean summed alpha | 0.025010 | 0.002299 |
+
+The 40 same-age particles share the exact LCG states and scales.
+Mean XZ and Y center errors are 10.66 mm and 117.07 mm. The
+projected mesh test conservatively ignores depth tests and material
+cutoffs. The available geometry covers the strip in both replays.
+The primary measured difference is effective opacity. On the
+2,427 near-ground half texels where both sums exceed 0.01, the
+viewer source is already slightly brighter in red and green.
+[Local projected support and alpha](../../captures/research-figures/hillside-rain-fieldhaze-opacity-coverage.png).
+
+###### Binding and opacity controls on the right strip
+
+Both Vulkan draws have culling disabled. Their two alpha textures
+match all eight mips byte-for-byte. Native uses linear minification
+and magnification with point mip selection. The viewer used
+linear interpolation between mips. Both agree on Repeat for
+the 200² BC4 texture and ClampToEdge for the 128² BC3 texture.
+Set `BOTW_FIELD_HAZE_POINT_MIPS=1` to select the measured state
+for the verified VS/PS pair and two alpha slots. A new capture
+confirms both point mip samplers. The right-strip summed alpha
+is unchanged at 0.002299 on this frame. Whole-frame screenshot
+changes also occur beyond the measured FieldHaze support.
+
+Replaying the viewer with the native alpha product
+`color0.a * color1.a * texture0.a * texture1.a` gives exactly
+the existing alpha attachment. The explicit second-texture UV
+control also gives identical bytes. The corresponding right-strip
+PostVS vertices agree in UV to 4.77e−7 and in the product of the
+two material alphas to 1.57e−8. The fragment-level changes below
+isolate the contribution of larger controls.
+
+| Viewer opacity diagnostic, same crop | Mean accumulated alpha |
+| --- | ---: |
+| Stock | 0.002299 |
+| Use original scene depth samples | 0.001919 |
+| Remove the soft fade after depth testing | 0.003711 |
+| Remove both depth discard and soft fade | 0.008139 |
+| Set the vertex fade to one | 0.007346 |
+| Native draw with original inputs | 0.025010 |
+
+The native input is the PS4 normalized linear depth in the
+registered original frame. These single-factor controls leave a
+large opacity residual. Keep both measured sampler modes, and
+compare admitted fragments and sampled alpha over the matched
+triangles before changing runtime opacity.
+
 With `--terrain-deferred --field-grass-gbuffer`, the viewer
 reuses the live blade and card meshes, placement, deformation
 and material data. The field geometry pass writes class 4,

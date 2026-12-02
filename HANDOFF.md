@@ -92,8 +92,11 @@ The [rain near-ground display A/B](docs/research/wiiu-fixed-camera-baselines.md#
 isolates screen-space wetness and two haze paths on the same crop.
 Native Shadow.G replacement and Camera Fog01 dropout each change
 the crop by less than one RGB8 code on average. Native FieldHaze_Plus
-adds about nine codes. Prioritize a live matched emitter comparison
-using the registered rain scene.
+adds about nine codes. The live registered emitter reduces near-ground
+RGB8 MAE from 18.736 to 14.616 and full-frame MAE from 8.016 to 7.658.
+Its contribution remains too weak on the actor-free right strip.
+Compare the two draw effects at the reduced target by alpha, coverage
+and linear RGB.
 Keep the JSON fixtures under the ignored `captures/research-fixtures/` directory.
 Keep the registered phase control available while tracing live SkyMgr
 init and progression. Continue to compare terrain, vegetation and

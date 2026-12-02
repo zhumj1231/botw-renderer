@@ -344,7 +344,7 @@ pub fn particle_bytes(particles: &[ParticleAttr]) -> Vec<u8> {
 
 /// A texture with the emitter's sampler: wrap (0 mirror, 1 repeat,
 /// 2 clamp, 3 mirror once) and filter (0 linear, else point).
-pub fn sampler(s: &fx::Sampler) -> ImageSampler {
+pub fn sampler(s: &fx::Sampler, point_mips: bool) -> ImageSampler {
     let wrap = |w: u8| match w {
         0 => ImageAddressMode::MirrorRepeat,
         1 => ImageAddressMode::Repeat,
@@ -361,7 +361,11 @@ pub fn sampler(s: &fx::Sampler) -> ImageSampler {
         address_mode_v: wrap(s.wrap[1]),
         mag_filter: filter,
         min_filter: filter,
-        mipmap_filter: ImageFilterMode::Linear,
+        mipmap_filter: if point_mips {
+            ImageFilterMode::Nearest
+        } else {
+            ImageFilterMode::Linear
+        },
         lod_max_clamp: s.max_lod.max(0.0),
         ..default()
     })

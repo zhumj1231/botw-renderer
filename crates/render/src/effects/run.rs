@@ -39,7 +39,7 @@ pub struct EffectRuntime {
     /// Per baked emitter: its static block and draw switches on the GPU.
     gpu: HashMap<usize, Arc<EmitterGpu>>,
     /// Images by (file, texture id, sampler).
-    images: HashMap<(usize, u32, [u8; 3]), Handle<Image>>,
+    images: HashMap<(usize, u32, [u8; 4]), Handle<Image>>,
     white: Option<Handle<Image>>,
     /// Running emitters and live particles (the overlay).
     pub emitters: usize,
@@ -219,7 +219,8 @@ pub fn run_sets(
                 commands.entity(entity).despawn();
                 continue;
             };
-            let should_warm = field_haze_probe.is_some_and(|probe| probe.warm) || warm_camera_effect;
+            let should_warm =
+                field_haze_probe.is_some_and(|probe| probe.warm) || warm_camera_effect;
             let warmup = warm_ticks.map(|ticks| ticks.0).or_else(|| {
                 should_warm.then(|| {
                     file.file.sets[index]
@@ -238,8 +239,9 @@ pub fn run_sets(
             let set_random = runtime.random.next();
             let mut params = set_params(set, field_haze_probe);
             if camera_precipitation && set.set.as_ref() == "FieldRain01" {
-                params.initial_lcg_seed =
-                    warm_precipitation.as_deref().and_then(|options| options.near_rain_seed);
+                params.initial_lcg_seed = warm_precipitation
+                    .as_deref()
+                    .and_then(|options| options.near_rain_seed);
             }
             let mut sim = EmitterSetSim::new(
                 file,
@@ -254,17 +256,22 @@ pub fn run_sets(
                 // The fixed-camera runner pauses virtual time. Give this diagnostic
                 // one authored lifetime before capturing the steady batch.
                 let step = field_haze_probe.map_or(1, |probe| probe.warm_step);
-                let warmup = field_haze_probe.and_then(|probe| probe.warm_time).unwrap_or(warmup);
+                let warmup = field_haze_probe
+                    .and_then(|probe| probe.warm_time)
+                    .unwrap_or(warmup);
                 let mut remaining = warmup;
                 let mut warm_env = env.clone();
                 if let Some(probe) = field_haze_probe {
-                    warm_env.disable_depth_collision = probe.warm_collision == super::WarmCollision::Disabled;
+                    warm_env.disable_depth_collision =
+                        probe.warm_collision == super::WarmCollision::Disabled;
                     if probe.warm_collision == super::WarmCollision::ViewRay {
                         warm_env.collision_view = Some((eye, camera_rotation * -Vec3::Z));
                     }
                 }
                 let warm_wind = if camera_precipitation {
-                    warm_precipitation.as_deref().and_then(|options| options.wind)
+                    warm_precipitation
+                        .as_deref()
+                        .and_then(|options| options.wind)
                 } else {
                     field_haze_probe.and_then(|probe| probe.warm_wind)
                 };
@@ -272,9 +279,13 @@ pub fn run_sets(
                     warm_env.wind_speed = open;
                     warm_env.sheltered_wind_speed = sheltered;
                     warm_env.wind_direction = Vec3::new(x, 0.0, z);
-                    info!("{} warmup uses mapped wind {open}, {sheltered}, direction ({x}, {z})", set.set);
+                    info!(
+                        "{} warmup uses mapped wind {open}, {sheltered}, direction ({x}, {z})",
+                        set.set
+                    );
                 }
-                let turn_per_tick = warm_precipitation.as_deref()
+                let turn_per_tick = warm_precipitation
+                    .as_deref()
                     .filter(|options| camera_precipitation && options.wind.is_some())
                     .map_or(0.0, |options| options.wind_turn_per_tick);
                 let haze_wind_history = if field_haze_probe.is_some() {
@@ -305,7 +316,8 @@ pub fn run_sets(
                     } else if turn_per_tick != 0.0 {
                         let end = warm_env.wind_direction.xz();
                         let direction =
-                            Vec2::from_angle(-turn_per_tick * ticks_before_capture as f32).rotate(end);
+                            Vec2::from_angle(-turn_per_tick * ticks_before_capture as f32)
+                                .rotate(end);
                         let mut tick_env = warm_env.clone();
                         tick_env.wind_direction = Vec3::new(direction.x, 0.0, direction.y);
                         sim.set_stream_out_env(tick_env);
@@ -314,7 +326,10 @@ pub fn run_sets(
                     remaining -= advance;
                 }
                 let count: usize = sim.views().iter().map(|view| view.particles.len()).sum();
-                info!("{} warmed for {warmup} ticks at step {step}: {count} particles", set.set);
+                info!(
+                    "{} warmed for {warmup} ticks at step {step}: {count} particles",
+                    set.set
+                );
             }
             commands.entity(entity).insert(SetRun {
                 sim,
@@ -322,7 +337,9 @@ pub fn run_sets(
                 faded: false,
                 mask_frame_remainder: 0.0,
                 tracks_wind_uv,
-                wind_uv: field_haze_probe.and_then(|probe| probe.warm_uv_wind).unwrap_or_default(),
+                wind_uv: field_haze_probe
+                    .and_then(|probe| probe.warm_uv_wind)
+                    .unwrap_or_default(),
                 warm_report: if field_haze_probe.is_some() && warmup.is_some() {
                     std::env::var_os("BOTW_FIELD_HAZE_WARM_REPORT").map(PathBuf::from)
                 } else {
@@ -342,7 +359,8 @@ pub fn run_sets(
             let right = camera_rotation * Vec3::X;
             let right = Vec2::new(right.x, right.z).normalize_or_zero();
             let cross = right.dot(Vec2::new(env.wind_direction.x, env.wind_direction.z));
-            run.wind_uv += Vec2::new(cross, -(1.0 - cross.abs())) * runtime.wind[0] * (0.05 * frames);
+            run.wind_uv +=
+                Vec2::new(cross, -(1.0 - cross.abs())) * runtime.wind[0] * (0.05 * frames);
         }
         if set.fading && !run.faded {
             run.sim.fade();
@@ -561,6 +579,12 @@ fn gpu_for(
         return gpu.clone();
     }
     let p = &emitter.params;
+    let light = light_family(&p.vertex_program);
+    // The measured localized-haze program uses point mip selection for
+    // both alpha textures with linear filtering within each level.
+    let field_haze_point_mips = light == 2
+        && p.pixel_program.starts_with("5b102f169c83")
+        && std::env::var_os("BOTW_FIELD_HAZE_POINT_MIPS").as_deref() == Some("1".as_ref());
     let statics = buffers.add(ShaderBuffer::new(
         file.block(emitter.static_block),
         RenderAssetUsages::default(),
@@ -582,17 +606,18 @@ fn gpu_for(
             return white.clone();
         };
         present[s] = true;
+        let point_mips = field_haze_point_mips && s < 2;
         let cache = (
             source as *const EffectData as usize,
             smp.texture,
-            [smp.wrap[0], smp.wrap[1], smp.filter],
+            [smp.wrap[0], smp.wrap[1], smp.filter, u8::from(point_mips)],
         );
         runtime
             .images
             .entry(cache)
             .or_insert_with(|| {
                 let mut image = images.get(base).cloned().unwrap_or_default();
-                image.sampler = sampler(smp);
+                image.sampler = sampler(smp, point_mips);
                 images.add(image)
             })
             .clone()
@@ -610,7 +635,7 @@ fn gpu_for(
     draw.textures.y = super::programs::distance_scale(&p.vertex_program);
     // FieldHaze_Plus's vertex program reads the primitive UV (native Sem13).
     draw.textures.z = u32::from(p.vertex_program.starts_with("ef1612941174"));
-    draw.swizzles.w = light_family(&p.vertex_program);
+    draw.swizzles.w = light;
     for (s, smp) in emitter.samplers.iter().enumerate() {
         let Some(smp) = smp else { continue };
         let source = if smp.resident { resident } else { Some(file) };
@@ -674,7 +699,11 @@ fn warm_particle_report(view: &EmitterView<'_>) -> serde_json::Value {
         if age < 0.0 || age >= particle.local_pos.w as i32 as f32 {
             continue;
         }
-        let birth_matrix: Vec<_> = particle.emt_mat.iter().flat_map(|row| row.to_array()).collect();
+        let birth_matrix: Vec<_> = particle
+            .emt_mat
+            .iter()
+            .flat_map(|row| row.to_array())
+            .collect();
         live.push(serde_json::json!({
             "age": age,
             "position": particle.local_pos.truncate().to_array(),
