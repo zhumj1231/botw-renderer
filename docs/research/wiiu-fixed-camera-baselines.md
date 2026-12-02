@@ -8438,6 +8438,66 @@ The local `live-distant-phase-4188` and
 `cross-eligibility-static/haze500-*-candidates.json` hold the
 display test and backsolved candidates.
 
+
+##### Isolating the live Fog01 mask
+
+A fresh same-build `BOTW_HAZE_LIVE=0.35` A/B keeps all 42
+authored lights, the fire warmup and the registered cameras.
+Both the near and distant FieldHaze switches are off.
+The `0.35` value is an ELink VFog input. It is not the mask
+value read by the shader.
+
+| Displayed RGB8 MAE | 4188 control → Fog01 | 12902 control → Fog01 |
+| --- | ---: | ---: |
+| Full frame | 12.325 → 13.965 | 11.306 → 10.059 |
+| Inner sky | 3.803 → 7.065 | 8.377 → 4.017 |
+| Right middle sky | 16.251 → 18.682 | 13.157 → 9.271 |
+| Right top sky | 13.041 → 26.543 | 15.405 → 9.495 |
+
+To measure the pass independently of display mapping, read the
+RGBA16F target immediately before and after the actual Fog01 draw.
+The blend is `RGB_after = C * a + RGB_before * (1 - a)`
+and `T_after = T_before * (1 - a)`. This gives an effective
+opacity `a = 1 - T_after / T_before` and source color
+`C = (RGB_after - RGB_before * (1 - a)) / a`.
+Avoid estimating the source color on near-zero opacity, where
+half-float rounding is amplified. The common cohorts below
+require opacity above 0.005 on both sides.
+
+At 4188 the right-middle sky median effective source RGB is
+`(2.377, 2.523, 0.984)` native and `(2.375, 2.521, 0.983)`
+in the renderer. At 12902 it is `(0.054, 0.541, 0.465)` and
+`(0.054, 0.540, 0.464)`. The baked Tarm Plain climate
+multiplier 1.25 gives the native palette intensities 3.5 and
+0.75 from the authored values 2.8 and 0.6.
+
+The mask uses bilinear sampling at the matching screen
+coordinates and `saturate(mask / 2)`. Preserve the renderer's
+effective opacity divided by this term, then multiply by the
+native mask term. This offline substitution uses the renderer's
+emitter and primitive coefficients. It yields:
+
+| Right-middle sky opacity MAE | Live mask | Native mask substitution |
+| --- | ---: | ---: |
+| 4188 | 0.009957 | 0.000159 |
+| 12902 | 0.014274 | 0.000230 |
+
+The base masks before the particle update have MAE 0.04408
+and 0.04426 across the active 160×90 pixels. After the update those
+values become 0.34174 and 0.29121. Preserving the live base and
+applying the native after/before ratio reduces final mask MAE to
+0.03524 and 0.03727. Keeping the native base with the live
+ratio gives 0.35173 and 0.29477. This separates the particle
+update from the base mask, palette and the later Fog01 composite.
+
+[Day and night displayed A/B](../../captures/research-figures/tarrey-volume-fog01-paired-ab.png).
+[Mask and effective opacity comparison](../../captures/research-figures/tarrey-volume-fog01-spatial-mask.png).
+The local `current-volumemaskfog-stage` directory has both
+renderer events (4188 E24741 and 12902 E24652), the exact masks, the
+producer report and the two substitutions. The full-frame
+comparison is in `current-volumemaskfog-ab`. The substitution
+does not feed a captured mask into the live renderer.
+
 #### Night local-light replay at E11040
 
 With the native 12902 capture, set `BOTW_LIGHTPREPASS_DRAW_FRAME=12902`
