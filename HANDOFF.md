@@ -75,8 +75,14 @@ The [snow-day clock A/B](docs/research/wiiu-fixed-camera-baselines.md#snow-day-c
 shows that 09:05 misaligns the light direction. The precise
 09:06:03.814 live arm matches the six integer edge offsets of
 the matrix control and gives 6.3978 RGB8 MAE with HUD regions excluded.
-Continue the foreground coverage and replay-based shadow filtering
-checks separately.
+The [foreground layer A/B](docs/research/wiiu-fixed-camera-baselines.md#drawcross-and-drawturf-at-the-exact-snow-day-clock)
+selects DrawTurf as the main near-ground coverage target. It
+lowers six-pixel-blurred foreground RGB8 MAE from 4.88 to 2.50.
+The [summary history probe](docs/research/wiiu-fixed-camera-baselines.md#drawturf-summary-temporal-write)
+verifies a 30% current-frame update and rules out the viewer's final
+quantizer as the source of the 0.953-code height error. The 3 m tile
+and Morton selector remains the larger ground-cover question. Keep the
+texture phase, summary history and shadow filtering errors as follow-ups.
 
 The Tarrey [linear-light emission bake](docs/research/wiiu-fixed-camera-baselines.md#linear-light-emission-masks)
 requires re-baking model masks. A targeted two-texture replacement

@@ -649,6 +649,23 @@ upload and score reports are `snow-live-all-gpu-readback/uploaded-matrices.json`
 
 [Snow-day clock comparison](../../captures/research-figures/snow-day-clock-and-live-cascades.png).
 
+Apply the same X/Z inversion to four other registered frames as a
+holdout, with the same live projection code, split inputs and per-scene
+controls. The comparison uses full presented RGB8 MAE.
+
+| Frame | Direction-derived clock | Nominal clock | Derived clock |
+| --- | --- | ---: | ---: |
+| 4188, Tarrey day | 17:29:39.958 | 12.6176 | 12.6231 |
+| 12902, Tarrey night | 22:20:03.699 | 11.8764 | 11.8720 |
+| 78333, hillside clear | 04:48:07.925 | 11.1512 | 11.3889 |
+| 85916, hillside rain | 09:01:09.219 | 8.0167 | 7.9635 |
+
+A clock estimated from one light-vector ratio can shift several
+environment terms together. Keep the nominal times for those four
+baselines and retain the precise 142924 clock as a snow-day control.
+Reproduction files: `render-shadow-clock-holdouts.ps1` and
+`shadow-clock-holdouts/scored.json`.
+
 #### Six-frame post-haze check
 
 Use the same release build for all six frames in registered
@@ -2601,6 +2618,37 @@ terrain-summary and wind substitutions in the DrawCross viewer.
 The combined display still shows warm glints on the lit slope and
 sharper dark bands in shadow. Keep the combined capture as a control
 for separating these visible color and coverage differences.
+
+#### DrawCross and DrawTurf at the exact snow-day clock
+
+For 142924, hold `--time 09:06:03.814`, all three live shadow
+projections and the composed atmosphere fixed. Export DrawCross
+with the same snow exporter and DrawTurf with the verified range
+fixture. The fixtures supply draw-state parameters. The renderer
+generates the two layers from its own templates, assets and terrain.
+
+| Near-ground layer | Full RGB8 MAE | Foreground RGB8 MAE | After a 2 px box blur | After a 6 px box blur |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 8.4877 | 7.2970 | 5.6738 | 4.8817 |
+| DrawCross | 8.7752 | 7.4748 | 5.6608 | 4.8021 |
+| DrawTurf | 8.4918 | 8.0327 | 4.2534 | 2.5046 |
+| DrawCross and DrawTurf | 8.7418 | 8.1920 | 4.2881 | 2.4643 |
+
+All foreground scores use x=[140,545), y=[470,685).
+Measure the blurred columns by applying the same square box
+filter to both RGB8 crops before taking the mean absolute
+difference. The unfiltered score responds to individual blade
+positions. The blurred score is a coarse comparison of coverage
+and brightness, and the side-by-side crop shows that DrawTurf
+restores the visible snow-white blades. DrawCross mostly adds a
+few warmer fragments and has a smaller effect in this region.
+Track the morphological improvement alongside the pixel error.
+Prioritize the 3 m DrawTurf grid and summary over the 10 m
+DrawCross tint for this foreground.
+
+[Snow-day vegetation layer comparison](../../captures/research-figures/snow-day-ground-layer-factorial.png).
+The local reproducible runner is `render-snow-ground-layers.ps1`
+and the score JSON is `snow-ground-layers/layer-scores-142924.json`.
 
 #### DrawCross root height and terrain lookup
 
@@ -5928,6 +5976,54 @@ foreground image. Keep the active near clipmap for this baseline.
 The four histograms are in the local `active-summary-texel-errors.json`
 report. The captured codes are used only to compare the live writer.
 
+##### DrawTurf summary temporal write
+
+The extended `BOTW_TURF_SUMMARY_TRACE` also exports the source
+height before the last UNORM16 conversion. The current near
+clipmap has already placed all 955 values on integer height codes.
+Floor, round and ceil give the same 294 exact samples and 0.953-code
+MAE. This rules out the final conversion as the source of the
+signed −0.869-code difference.
+
+In JP v208 frame 142924, E95, E104 and E107 write the same 128²
+summary later bound at E5158. Each draw submits a 6-index quad
+with four wrapped instances. Pixel program `39f2299183ef…`
+samples the 1024² R16_UNORM height atlas at layer 7. Its two
+branches select mip 1 and mip 2. The coarse weight depends on
+the maximum extent of the local coordinate about the window
+center, and the coarse lookup runs when the weight exceeds 0.01.
+All 768 texels covered inside the summary in this capture use
+mip 1 alone. The same fragment outputs the encoded normal in
+R/G and the height in B with a world scale of 800 m.
+
+| Event | Summary pixel | Incoming B | Shader B | Stored B |
+| --- | --- | ---: | ---: | ---: |
+| E95 | (96, 40) | 20,270 | 20,270 | 20,270 |
+| E104 | (80, 40) | 20,032 | 20,032 | 20,032 |
+| E107 | (16, 88) | 20,984 | 20,983 | 20,984 |
+
+PixelHistory shows these fragments passed. The captured color
+blend state is `Add` with `FactorAlpha` and `InvFactorAlpha` and
+a constant alpha of 0.30. The quantized sum of 30% shader result
+and 70% earlier value matches the stored RGBA for all three
+probes. E107 therefore leaves an identical stored B despite
+producing a different code. Direct bilinear sampling reproduces
+the stored B within one code for all 768 texels, with a signed
+offset of −0.934 in E107. That comparison uses stored history as
+its reference. It cannot by itself measure sampler precision.
+
+The independent near-window mapping has a stable offset of
+about (0.0645, 0.0606) mip-1 texels at the three probes. Preserve
+it and the parent-atlas input as separate follow-ups. The
+one-code error is small and the terrain and grass-patch checks
+remain useful without a fitted global bias. Replay with
+[`validate_turf_summary_history.py`](../../tools/research/validate_turf_summary_history.py),
+using `BOTW_TURF_WRITERS_CAPTURE` for the original 142924 RDC and
+`BOTW_TURF_WRITERS_OUT` for the local output directory. The audit
+reports per-channel codes and the Vulkan blend constants.
+
+##### DrawTurf native submission
+
 The local RPX passes the JP v208 static checks for this routine.
 The draw writer `0x0390934c` has an unbinned selector -1 and a branch for
 selectors 4–19. That branch uses the selector minus 4 and
@@ -5966,9 +6062,16 @@ further filters bins. The local audit is `day-prefix-audit.json`.
 
 The allocation at `0x0390931c` stores the allocated pointer at
 `+0x54`, the outer stride at `+0x4c` and 16 at `+0x50`.
-At `0x03909620..0x039096b8` the draw loads the entry indexed
-by bin and outer instance. Follow the table's writer before
-treating any CPU culling substitute as the native submission rule.
+The filler at `0x0390a5dc..0x0390a7c8` reads the packed atoms at
+`+0x58` and uses X/Z thresholds `0x60`, `0x80`, `0xa0`. The draw
+at `0x03909620..0x039096b8` loads the resulting count by bin and
+outer instance. The separate 47×47 producer with stride 24 and
+mask at `+0x12` is a candidate for fine selection. Its
+`0x035bdb44` helper tests four planes. The upstream vector
+transform near `0x035b1774` is located, with the plane space and
+call mode still open. A coarse grouping alone cannot explain
+the 50 omitted, nonzero prefixes. The observed trace includes
+11 complete groups submitted as four individual fine draws.
 
 ##### Snow-day mountain depth split
 

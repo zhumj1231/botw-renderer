@@ -111,14 +111,14 @@ rejected hypotheses and reproduction notes to the seven research items.
 Start with the [pixel-difference heatmap method](experiment-appendix.md#a0-pixel-difference-heatmaps-for-registered-images)
 to compare registered screenshots or pass readbacks.
 
-**Checkpoint: 2026-12-02.** None of the three fixed-camera pairs below has
+**Checkpoint: 2026-12-03.** None of the three fixed-camera pairs below has
 met end-to-end visual acceptance. This table covers representative outdoor
 paths. Long-displacement and moving-camera tests apply to streaming and
 view-dependent modules. Native hardware performance needs separate measurements.
 
 | Item | Verified or implemented | Remaining work for representative visual acceptance | Stage |
 | --- | --- | --- | --- |
-| 1. Shadows | Six Wii U frames support disjoint camera depth intervals. Captured projections drive a viewer control. The native live matrix writer is located. | Decode the writer's outer warp and caster margins. Verify coverage and stability during camera motion. | Runtime integration |
+| 1. Shadows | All 18 live CPU cascade projections match native within 2.68e−5 UV/depth in the registration set. At the direction-derived snow-day clock, the live path matches all six measured edge offsets of the captured-matrix control. | Verify rasterized caster coverage, filtering, margins and motion stability across scenes. | Runtime projection validated, rasterization pending |
 | 2. AO | The field SSAO kernel agrees within one 8-bit code on audited day/night samples using each side's own depth. DrawCross summary height affects foreground coverage. Live blade/card G-buffer depth now reaches Expand, but does not improve the common hillside AO cohort. | Match native DrawCross scatter placement and summary heights. Verify contact edges and Expand.B with live ground-cover depth. | Input parity |
 | 3. Indirect light | Three stock Wii U frames confirm per-mip history blending. The viewer's opt-in two-face publisher passes an offscreen Vulkan readback and feeds CubeMean. | Resolve native cold initialization, recentering and mip filtering. Compare ambient and reflection color after motion and across scenes. | Lifecycle and color parity |
 | 4. Atmosphere and day/night | Snow uses the wind-driven moisture path. A snow-night A/B verifies the YFog inputs. The hillside clear B strength and shape reduce far-cohort transmission error from 20.09 to 1.56 codes in replay. | Match the humidity state and transitions. Verify nearby projected haze and the remaining palette transitions. | Runtime input parity |
@@ -134,11 +134,10 @@ composition. The original field HDR and water paths both use the second
 layer, through distinct shader variants.
 [Current LightPrePass checkpoint](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188)
 
-- Item 1 now has complete projection rows and a corner-coverage check.
-  All six baseline views cover disjoint split corners. Three reject
-  cumulative-frustum coverage in the two outer cascades. Next resolve
-  warp parameters and edge margins for the live builder.
-  [Cascade projection data](wiiu-deferred-shading.md#cascade-projections-in-the-two-original-frames)
+- Item 1 now has a [live LiSPSM projection builder](wiiu-deferred-shading.md#live-perspective-middle-and-far-cascades)
+  and [same-camera snow-day edge validation](wiiu-fixed-camera-baselines.md#snow-day-clock-precision-and-the-live-shadow-projection).
+  The dated holdout table preserves the mixed whole-image result of
+  applying the direction-derived clock to the other scenes.
 - Item 2 now has a channel A/B on the recorded 160×160 summary.
   Flattening R/G with B/A unchanged reduces shared DrawCross depth
   coverage from 1,103 to 304 pixels. Baked terrain normals at recorded

@@ -92,13 +92,25 @@ impl Native {
             let mut cells: Vec<_> = summary
                 .samples
                 .iter()
-                .map(|(cell, value)| (cell.to_array(), terrain::hght::world_to_raw(value.z)))
+                .map(|(cell, (value, height))| {
+                    (
+                        cell.to_array(),
+                        terrain::hght::world_to_raw(value.z),
+                        *height,
+                    )
+                })
                 .collect();
-            cells.sort_unstable_by_key(|(cell, _)| *cell);
+            cells.sort_unstable_by_key(|(cell, _, _)| *cell);
+            let height_codes: Vec<_> = cells.iter().map(|(cell, code, _)| (*cell, *code)).collect();
+            let height_source_m: Vec<_> = cells
+                .iter()
+                .map(|(cell, _, height)| (*cell, *height))
+                .collect();
             let record = serde_json::json!({
                 "origin": self.summary_origin,
                 "pitch_m": SUMMARY_PITCH,
-                "height_codes": cells,
+                "height_codes": height_codes,
+                "height_source_m": height_source_m,
             });
             let data = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
             std::fs::write(path, data).map_err(|error| error.to_string())?;
@@ -212,7 +224,7 @@ struct Summary<'a> {
     origin: Vec2,
     baked_layout: Option<BakedSummaryLayout>,
     sample_shift: Vec2,
-    samples: HashMap<IVec2, Vec3>,
+    samples: HashMap<IVec2, (Vec3, f32)>,
 }
 
 impl Summary<'_> {
@@ -236,7 +248,7 @@ impl Summary<'_> {
     }
 
     fn texel(&mut self, cell: IVec2) -> Option<Vec3> {
-        if let Some(value) = self.samples.get(&cell) {
+        if let Some((value, _)) = self.samples.get(&cell) {
             return Some(*value);
         }
         let world = self.origin + (cell.as_vec2() + 0.5) * SUMMARY_PITCH;
@@ -257,7 +269,7 @@ impl Summary<'_> {
         };
         let h = terrain::hght::raw_to_world(terrain::hght::world_to_raw(height));
         let result = Vec3::new(unorm(n.x), unorm(n.z), h);
-        self.samples.insert(cell, result);
+        self.samples.insert(cell, (result, height));
         Some(result)
     }
 }

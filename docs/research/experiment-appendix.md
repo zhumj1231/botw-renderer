@@ -1106,3 +1106,24 @@ condition's broader terrain and foreground mismatch.
   explanation for the same visible edge. The [clock study](wiiu-fixed-camera-baselines.md#snow-day-clock-precision-and-the-live-shadow-projection)
   records the native and viewer event IDs, six edge samples, and
   exact clock needed to rebuild the viewer variant.
+- [Snow daylight near-ground vegetation layers](../../captures/research-figures/snow-day-ground-layer-factorial.png)
+  keeps the camera, exact time and three live cascade projections
+  fixed, then adds DrawCross and DrawTurf in isolation and together.
+  At native resolution the shifted blade locations increase MAE.
+  At six-pixel blur radius the DrawTurf crop drops from 4.88 to
+  2.50 RGB8 MAE, consistent with the observed return of the white
+  blades. The [full measurement](wiiu-fixed-camera-baselines.md#drawcross-and-drawturf-at-the-exact-snow-day-clock)
+  keeps the two scores side by side.
+  - The [height write follow-up](wiiu-fixed-camera-baselines.md#drawturf-summary-temporal-write)
+    shows how PixelHistory separates a fragment result from the
+    value stored in a UNORM16 attachment. Keep the hypothesis about
+    floor, round and ceil with the test that ruled it out. The remaining
+    height error is roughly 11.6 mm MAE on the active summary texels.
+- [Snow pair residual crops](../../captures/research-figures/snow-current-residual-priority.png)
+  show the right-hand slope at night, the displaced blades
+  in the day DrawTurf arm and the lower-right shadow in the day
+  no-turf arm. The heatmap uses mean absolute RGB8 error per pixel,
+  with a 30-code ceiling shared by all three rows. The daytime
+  shadow crop still contains part of the original HUD. The top
+  row isolates a clear polygonal boundary in the independent
+  image that remains after the snow-night environment changes.
