@@ -8274,6 +8274,103 @@ same sky ROI from 3.81 to 7.95. This is an input isolation with
 nighttime benefit. Recover the moisture history and compare the sky
 and terrain programs separately before changing live defaults.
 
+
+##### Camera haze layers over the Tarrey skyline
+
+Native Compose E13390 in 4188 and E11757 in 12902 read a
+640×360 RGBA16F texture. At the draw, PS0 contains a copy of the
+active 640×360 area of the 640×368 reduced effect target. The
+final writer's active area and the copy match across all 921,600
+16-bit components in each frame. PS1 and PS2 hold the 1280×720
+R16F and 640×360 R32F depth inputs. A usage list for PS0 itself
+begins at CopyDst. Trace the source attachment to find the original
+draws.
+
+The full-resolution rectangle `[960,1120) × [90,180)`
+maps to 3,600 half-resolution pixels. Before and after attachment
+reads give these means over that same region. RGB is linear HDR.
+Alpha is accumulated transmittance.
+
+| Frame | Draw and effect | ΔR | ΔG | ΔB | Δα |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4188 | E13169, Camera distant FieldHaze | +0.09489 | +0.06754 | +0.04258 | −0.03900 |
+| 4188 | E13377, VolumeMaskFog01 | +0.04272 | +0.04599 | +0.01756 | −0.01704 |
+| 12902 | E11531, Camera distant FieldHaze | +0.00156 | +0.00315 | +0.00356 | −0.00978 |
+| 12902 | E11744, VolumeMaskFog01 | +0.00219 | +0.02290 | +0.01959 | −0.03918 |
+
+Haze_30 leaves this rectangle unchanged in both original frames. The
+listed deltas quantify native contributions before the final
+Composite. They do not estimate a renderer's display error directly.
+
+The 15-index native far draw uses 14 instances in 4188 and 13 in
+12902. Byte-exact Cemu transferable extraction gives GX2 VS SHA-1
+`54e8848934daeac14a29ac57222ffd8dc7734fe5` and PS SHA-1
+`9498454f270201fbaaa5d5874ff630192e08b36f`. The packed
+`GameResident` recipes for FieldHaze_Lv04–06 reference this pair.
+All three mip-0 texture hashes, BC5 `6c2bd315`,
+BC5 `6419935c` and BC4 `eba3e940`, match Lv04/Haze_500.
+Lv05 and Lv06 use different first textures. That distinguishes
+the Lv04 draw from the other recipes in the baked pack.
+
+The far fragment program uses the same warp, detail and coverage
+structure as the near Camera haze. Its linear depth fades over 70 m.
+It adds a directional cube lobe to the VS13 LightAnalyzer term
+before three fog color blends. Original RGB blending is
+`SrcAlpha + InvSrcAlpha` and alpha blending is
+`Zero + InvSrcAlpha` on all four draws above.
+
+The 480-index draws use GX2 VS SHA-1
+`cc92776e0a11f5e53284fcb6aba69b88339a3203` and PS SHA-1
+`e76f4107e1bc19f3d533a49b85bc71b471a63af9`, the
+VolumeMaskFog01 `Haze_Far_simple_new` pair. PS9 is a
+160×90 R16F texture that matches the captured Camera mask copy
+byte for byte on both frames. Fragments combine the projected
+mask with the emitter's interpolated alpha and vertex factors.
+
+The same renderer build with 42 local lights also tested a day-only
+moisture input of 16.20297. The sky rectangle `[390,950) × [8,124)`
+increased from 3.803 to 7.973 displayed RGB8 MAE. The ridge rectangle
+`[180,555) × [165,244)` increased from 9.734 to 15.971.
+The current moisture control drives both sky and surface fog. The
+older isolated Pre-Shading experiment measured a surface improvement
+and this full-view test still needs an independent sky control.
+
+Local evidence is in `tarrey-cloud-boundary`, including the native
+copy, separate shade and blend reports, and `day-moisture-ab`.
+The source attachment reads are under `tarrey-paired-hdr/reduced-ancestry`.
+
+
+Decode the native calc1 instance attributes as big-endian floats.
+Sem3 supplies the emitter-local position and lifetime, Sem4.w the
+birth tick, Sem7 four consecutive LCG outputs, and Sem0–2 the
+emitter's transform rows. The rows at birth carry a yaw-only
+rotation and a translation within centimeters of the registered
+camera. Apply those rows to each center and sample the matching
+finest resident terrain tile with bilinear height interpolation.
+The median absolute vertical difference is 0.048 m across 14
+day centers and 0.076 m across 13 night centers. The maxima are
+0.895 m and 0.246 m. This supports terrain projection at emission
+and keeps the held camera's world placement separate from
+the vertical origin of each particle.
+
+Every captured Sem7 has a unique emitter LCG candidate under
+the game's 32-bit recurrence. Ordering by Sem4.w gives day gaps
+25/38 ticks with one 63-tick gap, and night gaps 12/25 ticks.
+The 63-tick gap also contains a longer LCG transition, consistent
+with an unobserved earlier birth. These records determine the
+local RNG phase at the visible births. A global session seed and
+the preceding wind and ELink history remain unknown.
+
+The first runtime experiment used the authored emitter and primitive,
+a paused 480-tick simulation warmup and the same 42 lights in both
+A/B arms. Both frames submitted the new Distant FieldHaze pipeline,
+but the target sky crop was byte-identical across each A/B. The
+day Lv04 population was 4 versus 14 native. The night population
+was 8 versus 13. Renderer positions in this experiment lacked the
+terrain projection identified above. See `native-instances` and
+`live-distant-ab` under `tarrey-cloud-boundary` for instance bytes,
+scores and logs.
+
 #### Night local-light replay at E11040
 
 With the native 12902 capture, set `BOTW_LIGHTPREPASS_DRAW_FRAME=12902`
