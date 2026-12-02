@@ -2952,6 +2952,28 @@ comparison. For the remaining direction-specific mismatch,
 compare the actual published input on this short capture
 sequence against the source and history at every mip.
 
+##### Paired snow control for packed cubemap precision
+
+Native consecutive-frame readbacks establish
+[per-pass truncation and the temporal recurrence](wiiu-deferred-shading.md#r11g11b10_float-storage-and-history).
+The independent A/B compares the original FP16 angular experiment with
+the same angular passes quantized after every stage and a packed
+history attachment. The two controls use the same scene registration
+and renderer options apart from the storage change.
+
+| Displayed RGB8 MAE | 133790 Bevy / Angular FP16 / Angular packed | 142924 Bevy / Angular FP16 / Angular packed |
+| --- | ---: | ---: |
+| Upper slope `[1120,1280) × [90,180)` | 5.485 / 3.996 / 2.431 | 2.935 / 2.973 / 2.299 |
+| Right slope `[1120,1280) × [90,270)` | 4.080 / 3.059 / 1.861 | 2.311 / 2.306 / 1.847 |
+| Full frame | 6.171 / 6.167 / 6.043 | 8.042 / 8.123 / 7.933 |
+
+The Bevy arm was rerendered for this comparison. Its night slope
+differs by 0.083 RGB8 MAE from the earlier Bevy run, consistent
+with a small change in temporal history. The packed arm saves
+1.198 codes on the night slope and 0.459 by day against the original
+angular filter. This control covers the registered snow pair.
+[Local full-frame, crop and fixed-gain heatmaps](../../captures/research-figures/snow-day-night-packed-cube-history.png).
+
 #### DrawCross root height and terrain lookup
 
 [validate_snow_cross_vertices.py](../../tools/research/validate_snow_cross_vertices.py)

@@ -18,6 +18,17 @@ fn rotate(q: vec3<f32>, w: f32, v: vec3<f32>) -> vec3<f32> {
     let t = 2.0 * cross(q, v);
     return v + w * t + cross(q, t);
 }
+
+// Match the unsigned packed target used between the native filter
+// passes. RGBA16F storage can represent these truncated values exactly.
+fn stage_precision(rgb: vec3<f32>) -> vec3<f32> {
+    let v = clamp(rgb, vec3(0.0), vec3(65024.0, 65024.0, 64512.0));
+    let quantum = vec3(0.00000095367431640625, 0.00000095367431640625, 0.0000019073486328125);
+    let subnormal = floor(v / quantum) * quantum;
+    let mantissa_mask = vec3<u32>(0xfffe0000u, 0xfffe0000u, 0xfffc0000u);
+    let normal = bitcast<vec3<f32>>(bitcast<vec3<u32>>(v) & mantissa_mask);
+    return select(subnormal, normal, v >= vec3(0.00006103515625));
+}
 @compute @workgroup_size(8, 8, 1)
 fn filter_cube_faces(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(output_image);
@@ -51,5 +62,5 @@ fn filter_cube_faces(@builtin(global_invocation_id) id: vec3<u32>) {
             + 25.0 * textureSampleLevel(source, linear_sampler, b - d0 * tangent, 0.0)
             + 7.0 * textureSampleLevel(source, linear_sampler, b - d1 * tangent, 0.0)) / 64.0;
     }
-    textureStore(output_image, vec2<i32>(id.xy), i32(id.z), value);
+    textureStore(output_image, vec2<i32>(id.xy), i32(id.z), vec4(stage_precision(value.rgb), value.a));
 }

@@ -2070,25 +2070,76 @@ dimensions, mip generation and warmup differ from the measured Wii U
 terrain cubemap. History starts at zero and accumulates after the first
 usable filter result.
 
+### R11G11B10_FLOAT storage and history
+
+The JP v208 captures 133790, 133791 and 133792 update consecutive
+face pairs (0/1, 2/3, 4/5). For each face the publication draws read
+the staging cube `tex_3ce62000_fmt0816` at 64², 32², 16² and 8².
+The temporary attachment begins with the previous published mip and
+its final bytes match the copy to the consumer cube. Frame 133792
+writes face 5 at E965/E978/E991/E1004.
+
+The first native angular reduction is a separate test of storage
+precision. With the original 64² input and the four measured angular
+taps, 5,267 of 5,376 interior 32² RGB texels match after truncation to
+`R11G11B10_FLOAT`. Round-to-nearest matches 744. The packed unsigned
+format has six stored fraction bits for R/G and five for B. Applying
+truncation at each angular pass lowers blue MAE for the final 8²
+staging input from 0.03617 to 0.01556 across the five usable faces in the
+consecutive snow sequence. This CPU reconstruction uses a stitched
+input cube assembled from three frames and approximates seam sampling.
+
+Define `Q_down` as quantization toward zero to the unsigned packed
+format. In linear RGB, the observed publication recurrence is
+
+```text
+published_next = Q_down(0.8 * published_previous + 0.2 * staging)
+```
+
+It reproduces all 32,576 readable RGB texels exactly, across
+23 face/mip subresources. The local security scanner prevented reading
+the remaining 64 texels for 133791 face 3 at 8², so that subresource
+was excluded. In 133792 the write to the face-5 8² level leaves the
+old value in all 64 texels. Every mixture remains in its prior
+quantization bin. A fixed source can therefore retain different
+steady values depending on the initial history. These captures begin
+after the environment has warmed up, so they establish the update
+rule and leave the original cold-start seed open.
+
+### Angular filter in the independent renderer
+
 `--native-cubemap-filter` is a second temporal publication mode.
 It seeds a 64² staging cube from the renderer's live 256² raw
 faces, then runs the measured four-direction filter in two
-RGBA16F staging banks. Twelve compute dispatches cover the
+RGBA16F staging banks. Each stage stores RGB truncated to the
+precision of `R11G11B10_FLOAT`, using exactly representable
+half-float values for storage. Twelve compute dispatches cover the
 64² seed plus the 2/3/6 passes for 32²/16²/8². Each dispatch
 writes six layers. The published cube receives these four levels
 as mips 2–5, which are the levels addressed by `cube_at` for
 logical LOD 0–3. The other five levels come from the Bevy
 filter. The publisher starts after the first complete staging
-update and uses the existing two-face temporal blend.
+update and uses the existing two-face temporal blend with a
+`Rg11b10Ufloat` history texture. The Bevy-only
+`--temporal-cubemap` path retains RGBA16F.
 
-The 133790 Vulkan readback verifies the 12 dispatches and
+The initial FP16 133790 Vulkan readback verifies the 12 dispatches and
 eight staging inputs for two faces across the four published
 levels. At 8² the GPU versus CPU linear RGB MAE is
 `(0.00080, 0.00092, 0.00095)` on the same live raw cube.
 The CPU calculation approximates cubemap seam interpolation
 and applies half-float rounding at each pass. The runtime
-uses the shader's filterable cube sampler. Cross-device cost
-and native packed-FP quantization remain separate checks.
+uses the shader's filterable cube sampler.
+
+After switching to the packed history attachment, a second Vulkan
+capture again records 12 staging dispatches and 18 publication draws.
+All 10,880 checked RGB texels from two faces at mips 2–5 match
+`Q_down(0.8 * previous + 0.2 * source)` in the live viewer.
+Round-to-nearest matches 5,792 of those texels. The checked machine
+is the Vulkan research host. Other devices and APIs need their own
+readback before assuming identical conversion at the attachment.
+[Paired snow images and scores](wiiu-fixed-camera-baselines.md#paired-snow-control-for-packed-cubemap-precision)
+cover the visual effect under the current registration.
 
 In a Tarrey Town fixed-camera GPU capture with terrain deferred
 shading, the publisher issues 18 draws for faces 4 and 5. All 36

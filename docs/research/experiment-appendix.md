@@ -259,9 +259,18 @@ the regression from an analyzer-only swap.
 
 Then hold the live raw cube constant and switch its filter.
 The four-sample angular chain corrects part of the measured
-residual. It leaves the source-face and history questions open.
+residual. The first experiment kept FP16 staging and publication.
+The next test held the directions fixed and changed only the storage
+model. Comparison at the first reduction discriminates truncation
+from round-to-nearest. Comparison at publication uses the actual
+prior value and incoming mip for every readable subresource.
+The runtime A/B shows where the resulting improvement is visible
+in the final frame. The filter and full-frame images answer
+different questions.
 [Native inputs, directional filter and measured results](wiiu-fixed-camera-baselines.md#isolated-snow-night-ambient-residual) ·
-[Local HDR and signed blue error figure](../../captures/research-figures/snow-night-ambient-source-controls.png)
+[Local HDR and signed blue error figure](../../captures/research-figures/snow-night-ambient-source-controls.png) ·
+[Native storage comparison](wiiu-deferred-shading.md#r11g11b10_float-storage-and-history) ·
+[Local packed precision A/B and heatmaps](../../captures/research-figures/snow-day-night-packed-cube-history.png)
 
 ## A4. Hillside far fog and humidity
 

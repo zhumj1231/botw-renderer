@@ -132,7 +132,7 @@ impl Plugin for CubeMapPlugin {
                     .before(bevy::pbr::generate::downsampling_system),
             );
         if self.temporal {
-            temporal::install(app);
+            temporal::install(app, self.native_filter);
             if self.native_filter {
                 native_filter::install(app);
             }

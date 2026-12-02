@@ -23,11 +23,21 @@ const SOURCE_WEIGHT: f32 = 0.2;
 #[derive(SystemSet, Debug, Hash, PartialEq, Eq, Clone)]
 pub(crate) struct PublishCube;
 
-pub(super) fn install(app: &mut App) {
+pub(super) fn install(app: &mut App, native_filter: bool) {
     load_internal_asset!(app, PUBLISH_SHADER, "publish.wgsl", Shader::from_wgsl);
-    app.init_resource::<TemporalTargets>()
-        .add_plugins(ExtractResourcePlugin::<TemporalTargets>::default());
+    let format = if native_filter {
+        TextureFormat::Rg11b10Ufloat
+    } else {
+        TextureFormat::Rgba16Float
+    };
+    app.insert_resource(TemporalTargets {
+        filtered: default(),
+        published: default(),
+        format,
+    })
+    .add_plugins(ExtractResourcePlugin::<TemporalTargets>::default());
     app.sub_app_mut(RenderApp)
+        .insert_resource(PublishFormat(format))
         .add_systems(RenderStartup, init_pipeline)
         .add_systems(
             Render,
@@ -43,10 +53,11 @@ pub(super) fn install(app: &mut App) {
         );
 }
 
-#[derive(Resource, Clone, Default, ExtractResource)]
+#[derive(Resource, Clone, ExtractResource)]
 pub(super) struct TemporalTargets {
     filtered: Handle<Image>,
     published: Handle<Image>,
+    format: TextureFormat,
 }
 
 impl TemporalTargets {
@@ -54,14 +65,21 @@ impl TemporalTargets {
         self.filtered = images.add(cube_image(
             FACE_SIZE,
             MIP_COUNT,
+            TextureFormat::Rgba16Float,
             TextureUsages::STORAGE_BINDING,
         ));
         self.published = images.add(cube_image(
             FACE_SIZE,
             MIP_COUNT,
+            self.format,
             TextureUsages::RENDER_ATTACHMENT,
         ));
-        let diffuse = images.add(cube_image(32, 1, TextureUsages::STORAGE_BINDING));
+        let diffuse = images.add(cube_image(
+            32,
+            1,
+            TextureFormat::Rgba16Float,
+            TextureUsages::STORAGE_BINDING,
+        ));
         EnvironmentMapLight {
             diffuse_map: diffuse,
             specular_map: self.published.clone(),
@@ -71,7 +89,7 @@ impl TemporalTargets {
     }
 }
 
-fn cube_image(size: u32, mip_count: u32, usage: TextureUsages) -> Image {
+fn cube_image(size: u32, mip_count: u32, format: TextureFormat, usage: TextureUsages) -> Image {
     let mut image = Image::new_fill(
         Extent3d {
             width: size,
@@ -80,7 +98,7 @@ fn cube_image(size: u32, mip_count: u32, usage: TextureUsages) -> Image {
         },
         TextureDimension::D2,
         &[0; 8],
-        TextureFormat::Rgba16Float,
+        format,
         RenderAssetUsages::all(),
     );
     image.data = None;
@@ -120,10 +138,14 @@ struct PublishPipeline {
     pipeline: CachedRenderPipelineId,
 }
 
+#[derive(Resource)]
+struct PublishFormat(TextureFormat);
+
 fn init_pipeline(
     mut commands: Commands,
     fullscreen: Res<FullscreenShader>,
     cache: Res<PipelineCache>,
+    format: Res<PublishFormat>,
 ) {
     let layout = BindGroupLayoutDescriptor::new(
         "cube_temporal_publish",
@@ -145,7 +167,7 @@ fn init_pipeline(
             shader: PUBLISH_SHADER,
             entry_point: Some("publish".into()),
             targets: vec![Some(ColorTargetState {
-                format: TextureFormat::Rgba16Float,
+                format: format.0,
                 blend: Some(BlendState {
                     color: weights,
                     alpha: weights,
