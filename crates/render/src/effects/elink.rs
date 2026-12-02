@@ -672,6 +672,12 @@ impl Io<'_, '_, '_> {
                     {
                         entity.insert(CameraWeatherEffect::NearFieldHaze);
                     }
+                    "FieldHaze_Lv04" | "FieldHaze_Lv05" | "FieldHaze_Lv06"
+                        if std::env::var_os("BOTW_DISTANT_FIELD_HAZE").as_deref()
+                            == Some("1".as_ref()) =>
+                    {
+                        entity.insert(CameraWeatherEffect::DistantFieldHaze);
+                    }
                     _ => {}
                 }
             }

@@ -766,7 +766,8 @@ fn draw_reduced_clouds(
             );
         }
     };
-    // The near Camera layer writes before projected Fog01 in the native pass.
+    // The two Camera layers precede the projected Fog01 in the native pass.
+    draw_field(HazeStage::DistantFieldHaze, encoder);
     draw_field(HazeStage::NearFieldHaze, encoder);
     if let (Some(haze), Some(volume), Some(postfx)) = (live_haze, volume, postfx) {
         haze.draw(

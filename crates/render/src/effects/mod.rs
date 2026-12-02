@@ -307,6 +307,7 @@ pub(crate) enum CameraWeatherEffect {
     Precipitation,
     VolumeHaze,
     NearFieldHaze,
+    DistantFieldHaze,
 }
 
 /// Prepare settled precipitation and opted-in volume haze for a paused screenshot.

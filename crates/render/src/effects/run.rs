@@ -121,12 +121,17 @@ pub(crate) enum HazeStage {
     Effect,
     FieldHaze,
     NearFieldHaze,
+    DistantFieldHaze,
 }
 
 #[derive(Resource, Clone, Default, bevy::render::extract_resource::ExtractResource)]
 pub(crate) struct HazeDraws(pub Vec<(HazeStage, Handle<Mesh>, ParticleMaterial)>);
 
-fn set_params(set: &EffectSet, probe: Option<&super::FieldHazePlusProbe>) -> SetParams {
+fn set_params(
+    set: &EffectSet,
+    probe: Option<&super::FieldHazePlusProbe>,
+    camera_effect: Option<&CameraWeatherEffect>,
+) -> SetParams {
     SetParams {
         scale: set.scale,
         offset: set.offset,
@@ -139,7 +144,8 @@ fn set_params(set: &EffectSet, probe: Option<&super::FieldHazePlusProbe>) -> Set
         emission_ratio: set.emission_rate,
         interval_scale: set.emission_interval,
         life_scale: set.life_scale,
-        project_spawn_to_terrain: probe.is_some_and(|probe| probe.ground_projection),
+        project_spawn_to_terrain: probe.is_some_and(|probe| probe.ground_projection)
+            || matches!(camera_effect, Some(CameraWeatherEffect::DistantFieldHaze)),
         initial_lcg_seed: probe.and_then(|probe| probe.lcg_seed),
         emission_scale: Vec3::splat(set.emission_scale),
         ..default()
@@ -225,8 +231,14 @@ pub fn run_sets(
             let mask_warmup = (warm_camera_effect && set.set.as_ref() == "VolumeMaskAdd01test")
                 .then(camera_mask_warmup)
                 .flatten();
+            let distant_warmup = (warm_camera_effect
+                && matches!(camera_effect, Some(CameraWeatherEffect::DistantFieldHaze))
+                && set.set.as_ref() == "FieldHaze_Lv04")
+                .then(distant_haze_warmup)
+                .flatten();
             let warmup = mask_warmup
                 .map(|(ticks, _)| ticks)
+                .or_else(|| distant_warmup.map(|(ticks, _, _)| ticks))
                 .or_else(|| warm_ticks.map(|ticks| ticks.0))
                 .or_else(|| {
                     should_warm.then(|| {
@@ -244,9 +256,13 @@ pub fn run_sets(
                 .iter()
                 .any(|emitter| emitter.params.custom_switches[1] & 0x40 != 0);
             let set_random = runtime.random.next();
-            let mut params = set_params(set, field_haze_probe);
+            let mut params = set_params(set, field_haze_probe, camera_effect);
             if let Some((_, seed)) = mask_warmup {
                 params.initial_lcg_seed = Some(seed);
+            }
+            if let Some((_, seed, life_scale)) = distant_warmup {
+                params.initial_lcg_seed = Some(seed);
+                params.life_scale = life_scale;
             }
             if camera_precipitation && set.set.as_ref() == "FieldRain01" {
                 params.initial_lcg_seed = warm_precipitation
@@ -361,7 +377,7 @@ pub fn run_sets(
             continue;
         };
         let run = &mut *run;
-        let params = set_params(set, field_haze_probe);
+        let params = set_params(set, field_haze_probe, camera_effect);
         if run.sim.params() != &params {
             run.sim.update_params(|p| *p = params);
         }
@@ -547,6 +563,12 @@ pub fn run_sets(
             {
                 debug_once!("Near FieldHaze selected by the baked shader pair ({count} particles)");
                 Some(HazeStage::NearFieldHaze)
+            } else if matches!(camera_effect, Some(CameraWeatherEffect::DistantFieldHaze))
+                && p.vertex_program == "54e8848934daeac14a29ac57222ffd8dc7734fe5"
+                && p.pixel_program == "9498454f270201fbaaa5d5874ff630192e08b36f"
+            {
+                debug_once!("Distant FieldHaze selected by the baked shader pair ({count} particles)");
+                Some(HazeStage::DistantFieldHaze)
             } else if field_haze_probe.is_some_and(|probe| probe.reduced) {
                 Some(HazeStage::FieldHaze)
             } else {
@@ -718,6 +740,25 @@ fn extra_for(p: &fx::EmitterParams, dynamic: &EmitterDynamic, eye: Vec3, camera:
 }
 
 /// Frozen camera-mask control. Births still come from the emitter runtime.
+/// Fixed-camera diagnostic for the distant layer's first emitter. Use
+/// its ordinary particle simulation with an explicitly selected phase.
+fn distant_haze_warmup() -> Option<(i32, u32, f32)> {
+    let value = std::env::var("BOTW_DISTANT_FIELD_HAZE_WARMUP").ok()?;
+    let mut fields = value.split(',').map(str::trim);
+    let ticks = fields.next().and_then(|v| v.parse::<i32>().ok());
+    let seed = fields.next().and_then(|v| u32::from_str_radix(v, 16).ok());
+    let life = fields.next().and_then(|v| v.parse::<f32>().ok());
+    if let (Some(ticks), Some(seed), Some(life), None) = (ticks, seed, life, fields.next())
+        && (1..=1920).contains(&ticks)
+        && life > 0.0
+        && life <= 1.0
+    {
+        return Some((ticks, seed, life));
+    }
+    warn_once!("BOTW_DISTANT_FIELD_HAZE_WARMUP expects ticks (1–1920), hex seed and life scale (0–1]");
+    None
+}
+
 fn camera_mask_warmup() -> Option<(i32, u32)> {
     let value = std::env::var("BOTW_CAMERA_MASK_WARMUP").ok()?;
     if let Some((ticks, seed)) = value.split_once(',')

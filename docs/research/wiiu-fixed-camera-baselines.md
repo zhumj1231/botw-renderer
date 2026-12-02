@@ -8371,6 +8371,73 @@ terrain projection identified above. See `native-instances` and
 `live-distant-ab` under `tarrey-cloud-boundary` for instance bytes,
 scores and logs.
 
+
+The independent renderer's opt-in `BOTW_DISTANT_FIELD_HAZE=1`
+adds Lv04–06 to the reduced effect chain before the near Camera
+layer and projected Fog01. It requires the existing
+`BOTW_FIELD_HAZE=1` selector. For frozen screenshots,
+`--warm-precipitation` advances those authored emitters using the
+ordinary particle simulation. Its second experiment applies the
+existing terrain height query to the birth position. No captured
+mesh or particle buffer feeds the draw.
+
+The shader shares the near shader's distortion and coverage
+math, reads each emitter's authored depth interval, and uses
+the existing analyzer estimate and cubemap. For distant particles
+the current atmosphere helper approximates the native sequence
+of three color mixes. Preceding wind history and particle
+population remain different from the reference.
+
+| Displayed RGB8 MAE, terrain-projected A/B | Control | Live distant haze |
+| --- | ---: | ---: |
+| 4188, right sky rectangle | 16.251 | 16.225 |
+| 12902, right sky rectangle | 13.157 | 13.157 |
+| 4188, whole image | 12.325 | 12.325 |
+| 12902, whole image | 11.306 | 11.360 |
+
+In 4188 the grounded arm changes 1,346 displayed pixels in the
+target rectangle. The first arm without terrain projection
+changed zero there. The 12902 route still changes the road and
+has no effect in the target sky rectangle. Keep the route opt-in.
+The local `live-distant-ground-ab` directory records the paired
+screenshots and logs. The current results do not establish the
+original's temporal state or a pair-level visual pass.
+
+
+For a fixed-camera daytime diagnostic,
+`BOTW_DISTANT_FIELD_HAZE_WARMUP=481,910ea197,0.93`
+sets the first Lv04 emitter's warmup, initial LCG, and
+lifetime multiplier. It leaves live ELink updates and the
+other emitters' warmup unchanged. The CPU recurrence matches
+all 14 captured birth ages and random states for this candidate.
+Rewinding the random state by six and five steps gives the
+angle and radius samples. The ordinary trigonometric functions
+and authored 500 m radius reproduce local XZ with a mean
+distance error of 0.0197 m. Nearby random-call offsets give
+mean errors of hundreds of meters.
+
+The frozen renderer draws 15 Lv04 particles with this phase,
+versus four in the regular warmup. Of the 17 modeled births,
+the current renderer keeps one more particle than the original
+draw's 14 instances. The native lifetime ratios range from
+0.91996 to 0.94342 under the current random-draw model. The
+0.93 override is a diagnostic constant. With the same build,
+right-sky RGB8 MAE moves from 16.225 to 16.343 and full-frame
+MAE from 12.325 to 12.337.
+
+At night the authored 22:20 fixed rate found no matching
+initial-state candidate across ticks 250–1,000. One fitted
+rate of 0.60475 gives a candidate phase at 541 ticks. It
+does not establish the original ELink rate. Two of the 13
+original draw records have ages greater than the stored
+lifetimes. Draw record count and live particle count
+therefore require separate comparisons.
+
+[Daylight phase and terrain projection comparison](../../captures/research-figures/tarrey-distant-field-haze-phase-ab.png).
+The local `live-distant-phase-4188` and
+`cross-eligibility-static/haze500-*-candidates.json` hold the
+display test and backsolved candidates.
+
 #### Night local-light replay at E11040
 
 With the native 12902 capture, set `BOTW_LIGHTPREPASS_DRAW_FRAME=12902`

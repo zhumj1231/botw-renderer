@@ -85,11 +85,9 @@ fn queue_pipeline(
     stage: HazeStage,
     cache: &PipelineCache,
 ) -> Result<CachedRenderPipelineId, SpecializedMeshPipelineError> {
-    let near_haze = stage == HazeStage::NearFieldHaze;
+    let camera_haze = matches!(stage, HazeStage::NearFieldHaze | HazeStage::DistantFieldHaze);
     let mut desc = mesh_pipeline.specialize(key, &mesh.layout)?;
-    desc.label = Some(
-        if near_haze { "reduced_near_field_haze" } else { "reduced_field_haze" }.into()
-    );
+    desc.label = Some(stage_label(stage).into());
     desc.layout[2] = mesh_pipeline.get_view_layout(key.into()).empty_layout;
     desc.layout.push(material_layout.clone());
     desc.vertex.shader = PARTICLE_SHADER;
@@ -109,15 +107,18 @@ fn queue_pipeline(
     frag.entry_point = Some("fragment".into());
     for defs in [&mut desc.vertex.shader_defs, &mut frag.shader_defs] {
         defs.push("BOTW_FIELD_HAZE_REDUCED".into());
-        if near_haze {
-            defs.push("BOTW_NEAR_FIELD_HAZE".into());
+        if camera_haze {
+            defs.push("BOTW_CAMERA_FIELD_HAZE".into());
+        }
+        if stage == HazeStage::DistantFieldHaze {
+            defs.push("BOTW_DISTANT_FIELD_HAZE".into());
         }
         defs.push(ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3));
         if evaluate_visibility {
             defs.push("BOTW_FIELD_HAZE_SHADOW_TARGET".into());
         }
     }
-    let attenuation = if near_haze {
+    let attenuation = if camera_haze {
         BlendFactor::OneMinusSrcAlpha
     } else {
         BlendFactor::One
@@ -148,6 +149,14 @@ fn queue_pipeline(
     Ok(cache.queue_render_pipeline(desc))
 }
 
+fn stage_label(stage: HazeStage) -> &'static str {
+    match stage {
+        HazeStage::NearFieldHaze => "reduced_near_field_haze",
+        HazeStage::DistantFieldHaze => "reduced_distant_field_haze",
+        _ => "reduced_field_haze",
+    }
+}
+
 impl ReducedFieldHaze<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(
@@ -173,8 +182,7 @@ impl ReducedFieldHaze<'_, '_> {
         let Some(planes) = planes.binding() else {
             return;
         };
-        let near_haze = stage == HazeStage::NearFieldHaze;
-        let evaluate_visibility = !near_haze
+        let evaluate_visibility = stage == HazeStage::FieldHaze
             && *self.evaluate_visibility.get_or_insert_with(|| {
                 std::env::var_os("BOTW_FIELD_HAZE_SHADOW_TARGET").is_some_and(|value| value == "1")
             });
@@ -289,7 +297,7 @@ impl ReducedFieldHaze<'_, '_> {
                 extended_entries.as_deref().unwrap_or(&entries),
             );
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some(if near_haze { "reduced_near_field_haze" } else { "reduced_field_haze" }),
+                label: Some(stage_label(stage)),
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: color,
                     depth_slice: None,
@@ -313,8 +321,14 @@ impl ReducedFieldHaze<'_, '_> {
                 vertices.range.start as i32,
                 0..1,
             );
-            if near_haze {
-                debug_once!("Near FieldHaze submitted {count} indices to ReducedBuffer");
+            match stage {
+                HazeStage::NearFieldHaze => {
+                    debug_once!("Near FieldHaze submitted {count} indices to ReducedBuffer");
+                }
+                HazeStage::DistantFieldHaze => {
+                    debug_once!("Distant FieldHaze submitted {count} indices to ReducedBuffer");
+                }
+                _ => {}
             }
         }
     }

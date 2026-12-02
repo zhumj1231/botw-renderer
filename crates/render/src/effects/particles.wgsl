@@ -893,8 +893,8 @@ fn cloud_program(in: Varyings) -> vec4<f32> {
     return vec4<f32>(color, alpha);
 }
 
-#ifdef BOTW_NEAR_FIELD_HAZE
-fn near_field_haze(in: Varyings) -> vec4<f32> {
+#ifdef BOTW_CAMERA_FIELD_HAZE
+fn camera_field_haze(in: Varyings) -> vec4<f32> {
     let noise = sample_raw(0u, in.uv01.xy).ra;
     let warp = (2.0 * noise - 1.0) * sv2(0x100u) * in.factors.y;
     let detail = sample_raw(1u, in.uv01.zw + warp);
@@ -910,7 +910,15 @@ fn near_field_haze(in: Varyings) -> vec4<f32> {
     let color = in.vertex_color.rgb * mix(in.color1.rgb, in.color0.rgb, detail.rgb * detail.rgb);
     let screen_v = in.clip.y / f32(textureDimensions(field_haze_depth).y);
     let height_mix = 1.0 - saturate((1.0 - screen_v) * 0.7 + 0.15);
+#ifdef BOTW_DISTANT_FIELD_HAZE
+    // The distant shader combines analyzer lighting with a directional
+    // cube lobe. Approximate the three native fog blends with the shared
+    // atmosphere until their vertex varyings have been reproduced.
+    let amb = field_ambient(cube_means);
+    let light = mix(amb.up, amb.down, height_mix) + dyn.reserved[0].y * cube_at(normalize(in.normal), 0.0);
+#else
     let light = effect_light(height_mix) + dyn.reserved[0].y * cube_at(normalize(in.normal), 0.0);
+#endif
     let look = read_look_at(look_texture, in.world);
     let haze = apply_haze(look, color * light, in.world, normalize(in.world - view.world_position));
     return vec4<f32>(haze, alpha);
@@ -981,8 +989,8 @@ fn distorted_alpha_program(in: Varyings) -> vec4<f32> {
 
 @fragment
 fn fragment(in: Varyings) -> @location(0) vec4<f32> {
-#ifdef BOTW_NEAR_FIELD_HAZE
-    return near_field_haze(in);
+#ifdef BOTW_CAMERA_FIELD_HAZE
+    return camera_field_haze(in);
 #else
 #ifdef DEPTH_PREPASS
     if draw.shape.w == 4u {
