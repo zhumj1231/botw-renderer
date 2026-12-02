@@ -368,11 +368,16 @@ pub fn run_sets(
                 wind_uv: field_haze_probe
                     .and_then(|probe| probe.warm_uv_wind)
                     .unwrap_or_default(),
-                warm_report: if field_haze_probe.is_some() && warmup.is_some() {
-                    std::env::var_os("BOTW_FIELD_HAZE_WARM_REPORT").map(PathBuf::from)
-                } else {
-                    None
-                },
+                warm_report: warmup.and_then(|_| {
+                    let variable = if field_haze_probe.is_some() {
+                        "BOTW_FIELD_HAZE_WARM_REPORT"
+                    } else if warm_camera_effect && set.set.as_ref() == "VolumeMaskAdd01test" {
+                        "BOTW_CAMERA_MASK_WARM_REPORT"
+                    } else {
+                        return None;
+                    };
+                    std::env::var_os(variable).map(PathBuf::from)
+                }),
             });
             continue;
         };
@@ -426,7 +431,7 @@ pub fn run_sets(
             && let Some(path) = run.warm_report.take()
         {
             if let Err(error) = std::fs::write(&path, warm_particle_report(view).to_string()) {
-                warn!("Writing warm field haze report {path:?} failed: {error}");
+                warn!("Writing warm particle report {path:?} failed: {error}");
             }
         }
         emitter_count += views.len();
@@ -788,6 +793,7 @@ fn warm_particle_report(view: &EmitterView<'_>) -> serde_json::Value {
             .collect();
         live.push(serde_json::json!({
             "age": age,
+            "life": particle.local_pos.w,
             "position": particle.local_pos.truncate().to_array(),
             "velocity": particle.local_vec.truncate().to_array(),
             "scale": particle.scale.to_array(),

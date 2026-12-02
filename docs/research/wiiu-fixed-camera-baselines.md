@@ -8498,6 +8498,101 @@ producer report and the two substitutions. The full-frame
 comparison is in `current-volumemaskfog-ab`. The substitution
 does not feed a captured mask into the live renderer.
 
+##### Matching Camera mask particle state
+
+At E6201 and E5136, the native stream-out updater writes each
+particle's current local position and life to a 16-byte record.
+The copy to the draw's Sem3 buffer matches the byte range and
+SHA-256. Read the current positions as little-endian float32.
+The source attributes, including the birth matrix, are
+big-endian. Match particles using the four LCG floats as a
+128-bit key and check their ages separately.
+
+With the registered camera warmups, all 20 active particles at
+4188 and all 19 at 12902 match the native age and random tuple.
+`BOTW_CAMERA_MASK_WARM_REPORT` saves the renderer's particle
+attributes when an output path is supplied for the frozen run.
+The measured current wind was held constant throughout warmup.
+Live-to-native local position mean distance is 1.246 m at 4188
+and 5.433 m at 12902. Transforming both sets by their respective
+birth matrices gives 1.248 m and 5.443 m in world space.
+
+| Same-mode captured comparison | 4188 unseeded → registered phase | 12902 unseeded → registered phase |
+| --- | ---: | ---: |
+| Active R16F mask MAE | 0.34174 → 0.18778 | 0.29121 → 0.26837 |
+| Full-frame RGB8 MAE | 14.884 → 13.978 | 10.255 → 10.156 |
+| Inner sky RGB8 MAE | 11.856 → 6.481 | 3.100 → 4.089 |
+| Right top sky RGB8 MAE | 23.932 → 23.627 | 10.583 → 8.678 |
+
+The R16F mask values are linear and are reported in mask units.
+The display errors use 8-bit channel values. These numbers use
+two Vulkan capture arms. The standalone A/B above is a separate
+run. [Mask and display comparison](../../captures/research-figures/tarrey-camera-mask-phase-wind-ab.png)
+
+The authored FCSF flags `0x19` select wind, the sheltered speed,
+and curl perturbation. The displacement coefficient is 0.8,
+the wind-velocity coefficient is zero, the random reduction is
+0.3 and the gain grows over the first tick. The acceleration
+from gravity is zero. The CPU forward simulation with the
+renderer sampler and fitted constant inputs reproduces the
+renderer local positions with median errors below 0.00001 m
+in both captures. This checks the implementation used for the
+fit. Native curl Z filtering still needs an independent check.
+
+For the two native frames, fit only alternating particles in
+age order. The held-out median distance at 4188 is 0.089 m
+with one wind interval and 0.068 m with two. At 12902 it is
+1.888 m with one interval, 0.514 m with two and 0.214 m with
+three. The fit lets the horizontal direction components vary
+independently and shares the capture with the holdout. Treat
+the result as an effective warmup input for this experiment.
+The history of the native wind is still unknown.
+
+For the captured comparison above, keep `BOTW_HAZE_LIVE=0.35`
+and `--warm-precipitation`. Set the registered phase and replace
+the constant-wind control with these warmup inputs. Each interval
+is `ticks_before_capture:open,sheltered,x,z`. This emitter only
+reads sheltered speed.
+
+| Frame | `BOTW_CAMERA_MASK_WARMUP` | `BOTW_CAMERA_MASK_WIND_HISTORY` |
+| --- | --- | --- |
+| 4188 | `240,6a69a5b8` | `0:1.809,1.809,-0.65028,0.65507;100:1.6955,1.6955,-0.81538,0.81120` |
+| 12902 | `218,59bbc398` | `0:2.80035,2.80035,-0.44145,0.76967;65:2.60684,2.60684,-0.18423,1.06044;130:2.55260,2.55260,0.15258,1.02434` |
+
+The registered constant-wind controls use the native updater's
+last measured sheltered speeds 1.611838 and 2.595810, with
+XZ directions (−0.707107, 0.707107) and (−0.608216, 0.793771).
+Both fit arms use the renderer's own particle vertices,
+textures, and FCSF simulation. The live CPU report confirms
+0.071 m and 0.214 m mean position distances, and 0.069 m and
+0.289 m held-out median distances for 4188 and 12902.
+
+| Registered phase, constant → fitted wind | 4188 | 12902 |
+| --- | ---: | ---: |
+| Active R16F mask MAE | 0.18778 → 0.05633 | 0.26837 → 0.04643 |
+| Full-frame RGB8 MAE | 13.978 → 14.006 | 10.156 → 9.890 |
+| Inner sky RGB8 MAE | 6.481 → 7.745 | 4.089 → 2.123 |
+| Right top sky RGB8 MAE | 23.627 → 19.419 | 8.678 → 8.619 |
+
+The mask is close to the 0.03524 and 0.03727 native-update
+substitution controls. The daytime residual still spreads
+outside this pass. Keep the fitted wind as a fixed-camera
+diagnostic and repeat on held-out frames before changing
+the runtime weather model.
+[Native and three live arms](../../captures/research-figures/tarrey-camera-mask-fitted-wind-ab.png)
+
+The local `camera-mask-wind-fit` directory has the forward
+model and the train/holdout results. The render, position,
+and attachment reports are in `fitted-camera-mask-captures`
+and `fitted-camera-mask-stage`.
+
+The observed active native draws in both captures are strictly
+ordered by descending projected birth depth, consistent with
+the authored sort mode 2. The renderer uploads particles in
+slot order. Since the measured birth matrices are effectively
+common within each capture, these samples do not distinguish
+local from world-space sorting when the emitter moves.
+
 #### Night local-light replay at E11040
 
 With the native 12902 capture, set `BOTW_LIGHTPREPASS_DRAW_FRAME=12902`
