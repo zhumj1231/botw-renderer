@@ -961,6 +961,12 @@ fn main() -> AppExit {
             args.field_haze_ground_projection,
         );
     }
+    if let Some(path) = std::env::var_os("BOTW_AUTHORED_EFFECT_PROBE")
+        && let Err(error) = effects::install_authored_effect_probe(&mut app, std::path::Path::new(&path))
+    {
+        eprintln!("error: {error}");
+        return AppExit::error();
+    }
     if let Some((root, speed)) = args.player_haze_root {
         effects::install_player_haze_source(
             &mut app,

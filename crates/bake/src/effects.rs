@@ -30,8 +30,8 @@ use crate::objects::{parallel, read_cell};
 #[path = "eft_tables.rs"]
 pub(crate) mod eft_tables;
 
-/// Effect files the weather plays (not through an actor's ELink).
-const WEATHER_FILES: &[&str] = crate::elink::EFFECT_FILES;
+/// Additional authored effects used by the weather and state-driven controls.
+const ADDITIONAL_FILES: &[&str] = crate::elink::EFFECT_FILES;
 
 /// What an actor pack says about effects.
 struct ActorEffects {
@@ -93,7 +93,7 @@ pub fn bake(roots: &ContentRoots, out: &Path) -> Result<(), String> {
     }
 
     let mut out_index = EffectIndex::default();
-    let mut wanted: BTreeSet<String> = WEATHER_FILES.iter().map(|s| s.to_string()).collect();
+    let mut wanted: BTreeSet<String> = ADDITIONAL_FILES.iter().map(|s| s.to_string()).collect();
     for (name, effects) in &actors {
         let effect_only = !effects.has_models;
         if !in_reach.contains(name) && !effect_only {

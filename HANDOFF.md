@@ -30,6 +30,13 @@ reduces HDR window clipping. Combining it with the measured 12902
 reduces whole presented error from 17.57 to 11.82 RGB codes. The
 daylight moisture control worsens the sky and the runtime baseline
 keeps its existing moisture selection.
+The [cooking-fire control](docs/research/wiiu-fixed-camera-baselines.md#independent-authored-cooking-fire-playback)
+reuses the authored ELink set in the live particle runtime. Its 12-tick
+start reduces the flame crop RGB8 MAE from 36.53 to 26.26 by day and
+51.44 to 34.14 at night. In frame 12902 a nearby streetlamp contributes
+the measured ground lighting at E10950 in LightPrePass. Opaque emission
+and the particle shader brighten the pot itself. The source BC4 mask
+matches the native texture and its authored static color is black.
 The [paired Tarrey DrawCross A/B](docs/research/wiiu-fixed-camera-baselines.md#paired-tarrey-drawcross-coverage)
 validates the night 12902 draw sequence as well as daytime. Each
 camera selects the same 22 terrain tiles. DrawCross reduces the

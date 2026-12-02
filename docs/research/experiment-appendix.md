@@ -1149,3 +1149,11 @@ condition's broader terrain and foreground mismatch.
     The [stage measurements](wiiu-fixed-camera-baselines.md#dual-terrain-array-material-in-the-independent-renderer)
     retain the improved input-normal comparison and the higher final
     RGB8 error of that normal/gloss variant side by side.
+- [Tarrey cooking-fire phases, day and night](../../captures/research-figures/tarrey-cooking-fire-authored-phases.png)
+  shows how an effect recovered from its original authored parameters
+  looks at three simulation ages. Read the reference and no-emitter
+  columns first to locate the gap, then scan the 6-, 12- and 20-tick
+  images to see which parts move with the fire. The table gives separate
+  scores for the flame and adjacent ground. The [playback and LightPrePass trace](wiiu-fixed-camera-baselines.md#independent-authored-cooking-fire-playback)
+  separates the recovered particle work from the incomplete opaque
+  emission and local-light inputs.

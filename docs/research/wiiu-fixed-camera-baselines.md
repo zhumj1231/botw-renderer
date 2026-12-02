@@ -6963,6 +6963,73 @@ Local evidence under the `fire` run includes
 `fire-day-night-draws.json`, `fire-emitter-uniform-matches.json` and
 `cookset-material-ab.json`.
 
+##### Independent authored cooking-fire playback
+
+The JP v208 ELink entry `Item_CookSet/Chemical_Fire` resolves to
+`Chemical_Fire_CookSet` in `Effect/Item_CookSet.sesetlist`.
+The three `Fire_Front*` emitters use custom shader 3, switches
+`(0,16)`, primitive `eb1d07ed` and the same `fe827e34` and
+`7f730a68` textures found in the native draws above. This
+asset path and the measured translation identify a reproducible
+source for independent playback. The exact native emitter-to-draw
+order and particle simulation age remain open.
+
+Bake effects with the normal `bake effects` path to include the
+additional authored file. Set `BOTW_AUTHORED_EFFECT_PROBE` to a
+JSON file under the ignored research-fixture directory with
+`file: "Item_CookSet"`, `set: "Chemical_Fire_CookSet"`,
+`translation: [3946.687,233.66858,-1603.1757]` and
+`warm_ticks: 12`. Use `--freeze-animation` with each
+registered Tarrey camera. The fixture gives the set, location
+and tick count. The live effect system simulates particles,
+generates their geometry and composites them in the scene.
+An automatic ignition lifecycle requires the actor's state.
+
+| Frame | Fire body stock / 6 / 12 / 20 ticks | Ground stock / 12 ticks | Whole frame stock / 12 ticks |
+| --- | ---: | ---: | ---: |
+| 4188 day | 36.528 / 27.889 / 26.261 / 28.469 | 11.758 / 10.422 | 12.505 / 12.411 |
+| 12902 night | 51.437 / 36.034 / 34.142 / 41.343 | 14.793 / 12.816 | 11.808 / 11.649 |
+
+The units are displayed RGB8 codes of mean absolute error.
+The body crop is `[998,1075) × [424,486)` and the ground crop
+is `[972,1120) × [486,530)` in the 1,280 × 720 frames.
+The 12-tick control reduces the missing orange silhouette at
+both times. The native body remains brighter and its contour differs.
+The [phase comparison](../../captures/research-figures/tarrey-cooking-fire-authored-phases.png)
+includes the original, no-emitter arm and all three simulated phases.
+
+The authored `Spotlight` emitter has a CADP payload, an EAC0
+animation and no bound primitive or textures. Native LightPrePass
+12902 E10950 separately illuminates the ground crop. At its
+half-resolution sample (525,244), from full-resolution (1050,489),
+the primary R11G11B10 red channel increases from 0.04199
+to 0.57031 in that draw and is unchanged through the final additive
+draw E11161. The secondary layer after E10950 stores red 0.01294
+at the same location. E11040 adds zero to all ten pot-neighborhood
+samples checked. E10950's center is within 0.77 mm of
+`TwnObj_Village_IchikaraLamp_B_01/IC_Po_OrangeRamp_I_00`, a
+streetlamp locator with authored intensity 40. Its center is
+4.47 m from the cooking `Spotlight`. The latter's CADP binding
+remains open. The sampled HDR after Scene Compose also contains
+warm radiance on the pot itself before the particle draws.
+
+Source validation identifies the missing opaque mask. In
+`Obj_CookSet_A.Tex1.sbfres`, `CookSet_A_Emm` is BC4 UNORM,
+128 × 128, with eight mips. Its untiled level 0 matches the
+bound 12902 PS6 mip byte-for-byte. The same-named Tex2 level 0
+has a different payload. The `CookSet_A/Mt_Body` FMAT enables
+emission and selects combiner 203. Color3 type 9 evaluates
+`_e0.r × const_color0.rgb × const_value0`. The source assigns
+black to `const_color0` and one to `const_value0`. The baker
+currently drops a statically black emission term and its mask.
+The capture's live color is `(24.36501,1.93650,0)`. Its source
+still needs to be traced through actor state or a material animation.
+
+Local run files are `render-tarrey-fire-control.ps1`,
+`score-tarrey-fire-phases.py`, `tarrey-cooking-fire/screenshots/tarrey-fire-ab-scores.json`
+and `tarrey-cooking-fire/native-pool-stage.json`. The 252
+asset-format, bake and render unit tests pass, with six ignored.
+
 #### Combined Tarrey moisture and ground-cover controls
 
 Rebuild and score the paired story-flag bake after the emission

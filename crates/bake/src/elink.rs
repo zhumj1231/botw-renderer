@@ -38,7 +38,8 @@ use crate::objects::{parallel, read_cell};
 /// an actor's always-played sets: the distant weather and the map's
 /// effect-only actors whose `Always` is a container (census of all cells,
 /// v208: their users' own files; `Camera` and `Chemical` play the resident
-/// file's sets).
+/// file's sets). Also includes the cooking fire, whose `Chemical_Fire`
+/// state drives an authored set through ELink.
 pub const EFFECT_FILES: &[&str] = &[
     "Rain_Distance",
     "Snow_Distance_Gerudo",
@@ -61,6 +62,7 @@ pub const EFFECT_FILES: &[&str] = &[
     "FlyLocater",
     "Grudge_HyruleCastle",
     "HazeEffectLocater_r50",
+    "Item_CookSet",
     "MayoiFogEftLocater",
     "SpiritForest_Effect",
     "TwnObj_AncientCivilLabo_B_01",

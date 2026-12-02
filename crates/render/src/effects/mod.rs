@@ -167,6 +167,56 @@ impl EffectSet {
     }
 }
 
+/// A fixed-camera control that plays an authored set through the live effect
+/// runtime. The fixture supplies placement and age only.
+#[derive(serde::Deserialize)]
+struct AuthoredEffectProbe {
+    file: String,
+    set: String,
+    translation: [f32; 3],
+    #[serde(default)]
+    rotation_radians: [f32; 3],
+    warm_ticks: u16,
+}
+
+#[derive(Component)]
+pub(super) struct EffectWarmTicks(i32);
+
+pub(crate) fn install_authored_effect_probe(
+    app: &mut App,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    let data = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let probe: AuthoredEffectProbe =
+        serde_json::from_slice(&data).map_err(|error| format!("{}: {error}", path.display()))?;
+    if probe.file.is_empty()
+        || probe.set.is_empty()
+        || probe.warm_ticks > 480
+        || !probe
+            .translation
+            .into_iter()
+            .chain(probe.rotation_radians)
+            .all(f32::is_finite)
+    {
+        return Err(format!(
+            "{}: invalid effect probe placement or age",
+            path.display()
+        ));
+    }
+    let [x, y, z] = probe.rotation_radians;
+    let transform = Transform::from_translation(Vec3::from(probe.translation))
+        .with_rotation(Quat::from_euler(EulerRot::ZYX, z, y, x));
+    app.add_systems(Startup, move |mut commands: Commands| {
+        commands.spawn((
+            EffectSet::new(&probe.file, &probe.set),
+            transform,
+            EffectWarmTicks(i32::from(probe.warm_ticks)),
+            Visibility::Inherited,
+        ));
+    });
+    Ok(())
+}
+
 /// Simulation and draw options shared by the two field-haze controls.
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct FieldHazePlusProbe {

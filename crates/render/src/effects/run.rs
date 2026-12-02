@@ -159,6 +159,7 @@ pub fn run_sets(
         Option<&mut SetRun>,
         Option<&super::FieldHazePlusProbe>,
         Option<&CameraWeatherEffect>,
+        Option<&super::EffectWarmTicks>,
     )>,
     draws: Query<&EmitterDraw>,
     mut uploads: ResMut<super::upload::EffectUploads>,
@@ -197,7 +198,7 @@ pub fn run_sets(
     uploads.0.clear();
     let env = stream_out_env(&mut runtime, grass_wind.as_deref(), frames);
     let (mut emitter_count, mut particle_count) = (0, 0);
-    for (entity, set, transform, run, field_haze_probe, camera_effect) in &mut sets {
+    for (entity, set, transform, run, field_haze_probe, camera_effect, warm_ticks) in &mut sets {
         let camera_precipitation =
             matches!(camera_effect, Some(CameraWeatherEffect::Precipitation));
         let warm_camera_effect = camera_effect.is_some() && warm_precipitation.is_some();
@@ -219,14 +220,16 @@ pub fn run_sets(
                 continue;
             };
             let should_warm = field_haze_probe.is_some_and(|probe| probe.warm) || warm_camera_effect;
-            let warmup = should_warm.then(|| {
-                file.file.sets[index]
-                    .emitters
-                    .iter()
-                    .map(|emitter| emitter.params.life)
-                    .max()
-                    .unwrap_or(0)
-                    .min(480)
+            let warmup = warm_ticks.map(|ticks| ticks.0).or_else(|| {
+                should_warm.then(|| {
+                    file.file.sets[index]
+                        .emitters
+                        .iter()
+                        .map(|emitter| emitter.params.life)
+                        .max()
+                        .unwrap_or(0)
+                        .min(480)
+                })
             });
             let tracks_wind_uv = file.file.sets[index]
                 .emitters
