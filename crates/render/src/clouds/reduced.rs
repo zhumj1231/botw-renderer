@@ -43,6 +43,8 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthTexture, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::{ShaderDefVal, ShaderRef};
+use serde::Deserialize;
+use std::path::Path;
 
 use crate::postfx::{PostFx, haze_field, haze_live};
 use crate::volume_mask::VolumeMaskTextures;
@@ -111,6 +113,73 @@ impl Plugin for ReducedBufferPlugin {
 /// A camera whose clouds go through the reduced buffer (the main one).
 #[derive(Component, ExtractComponent, Clone, Copy, Debug)]
 pub struct ReducedClouds;
+
+/// Per-layer inputs observed at a fixed camera. The reduced pass still
+/// evaluates its own dome, textures, light and depth at the new frame.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloudLayerState {
+    height_m: f32,
+    density: f32,
+    alpha_mul: f32,
+    alpha_threshold: f32,
+    base_tex_scale: f32,
+    distortion: f32,
+    scroll: [f32; 2],
+    noise_offset: [f32; 4],
+    texture_blend: f32,
+    density_spot: [f32; 4],
+}
+
+#[derive(Resource, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CloudCaptureState {
+    upper: CloudLayerState,
+    lower: CloudLayerState,
+}
+
+impl CloudCaptureState {
+    pub(crate) fn read(path: &Path) -> Result<Self, String> {
+        let reader = std::fs::File::open(path).map_err(|error| error.to_string())?;
+        let state: Self = serde_json::from_reader(reader).map_err(|error| error.to_string())?;
+        for layer in [&state.upper, &state.lower] {
+            if layer.height_m <= 0.0
+                || layer.base_tex_scale <= 0.0
+                || !(0.0..=1.0).contains(&layer.alpha_threshold)
+                || !(0.0..=1.0).contains(&layer.texture_blend)
+                || layer.density_spot[2] <= 0.0
+            {
+                return Err("invalid cloud height, scale, alpha threshold, blend or spot radius".into());
+            }
+        }
+        Ok(state)
+    }
+
+    fn apply(&self, material: &mut CloudMaterial) {
+        let layers = [
+            (&self.upper, &mut material.params.upper, &mut material.light.upper),
+            (&self.lower, &mut material.params.lower, &mut material.light.lower),
+        ];
+        for (state, params, light) in layers {
+            params.shape = Vec4::new(
+                state.height_m,
+                state.density,
+                state.alpha_mul,
+                state.alpha_threshold,
+            );
+            params.shape_swing = Vec4::ZERO;
+            params.shape_swing_cloudy = Vec4::ZERO;
+            params.pattern.x = state.base_tex_scale / super::PATTERN_SPAN;
+            params.pattern.z = state.distortion;
+            params.pattern_swing = Vec4::ZERO;
+            params.pattern_swing_cloudy = Vec4::ZERO;
+            light.scroll = Vec2::from_array(state.scroll).extend(0.0).extend(0.0);
+            light.noise_offset = Vec4::from_array(state.noise_offset);
+            light.texture_blend.x = state.texture_blend;
+            light.spot = Vec4::from_array(state.density_spot);
+        }
+    }
+}
 
 /// The targets and what the reduced pass draws: the camera's planes and
 /// the clouds' material as `clouds.rs` leaves it this frame.
@@ -297,6 +366,7 @@ fn follow_frame(
     cameras: Query<(&Camera, &Projection, &GlobalTransform), With<ReducedClouds>>,
     clouds: Query<&MeshMaterial3d<CloudMaterial>, With<CloudDome>>,
     cloud_materials: Res<Assets<CloudMaterial>>,
+    cloud_state: Option<Res<CloudCaptureState>>,
     mut domes: Query<
         (
             &mut Transform,
@@ -366,6 +436,9 @@ fn follow_frame(
         .ok()
         .and_then(|handle| cloud_materials.get(&handle.0))
         .cloned();
+    if let (Some(state), Some(material)) = (cloud_state, &mut reduced.clouds) {
+        state.apply(material);
+    }
     visibility.set_if_neq(if reduced.clouds.is_some() {
         Visibility::Visible
     } else {

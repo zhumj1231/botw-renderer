@@ -20,7 +20,9 @@ use crate::deferred_light::{CubeMean, SsaoNoise};
 use crate::look::LookTexture;
 use crate::mesh::{self, ColorMode, HeightGrid, TileMesh, WaterSource};
 use crate::source::TerrainSource;
-use crate::terrain_material::{self, TerrainExtension, TerrainLook, TerrainMaterial};
+use crate::terrain_material::{
+    self, CubeTerrainShading, TerrainExtension, TerrainLook, TerrainMaterial,
+};
 use crate::water_material::{self, WaterLook};
 
 pub struct TerrainPlugin {
@@ -54,7 +56,7 @@ pub struct TerrainSettings {
     /// Loaded tiles to keep before evicting the least recently used.
     pub cache_budget: usize,
     pub color_mode: ColorMode,
-    pub cube_terrain_diffuse: bool,
+    pub cube_shading: CubeTerrainShading,
 }
 
 impl Default for TerrainSettings {
@@ -69,7 +71,7 @@ impl Default for TerrainSettings {
             max_loads_in_flight: 12,
             cache_budget: 1500,
             color_mode: ColorMode::default(),
-            cube_terrain_diffuse: false,
+            cube_shading: CubeTerrainShading::Field,
         }
     }
 }
@@ -192,7 +194,7 @@ fn finish_loads(
                                     ..default()
                                 },
                                 extension: TerrainExtension {
-                                    cube_diffuse: false,
+                                    cube_shading: CubeTerrainShading::Field,
                                     albedo: albedo.clone(),
                                     mate,
                                     tile: Vec4::new(x, z, tile.world_size(), 0.0),
@@ -234,7 +236,7 @@ fn finish_loads(
                             ..default()
                         },
                         extension: TerrainExtension {
-                            cube_diffuse: false,
+                            cube_shading: CubeTerrainShading::Field,
                             albedo,
                             mate: images.add(terrain_material::blank_mate()),
                             tile: Vec4::new(0.0, 0.0, 1.0, terrain_material::PLAIN),
@@ -263,10 +265,10 @@ fn finish_loads(
                     Some(material) => material,
                     None => stream.plain_material.get_or_insert_with(plain).clone(),
                 };
-                let cube_material = if settings.cube_terrain_diffuse {
+                let cube_material = if settings.cube_shading != CubeTerrainShading::Field {
                     let mut for_cube = || {
                         let mut cube = terrain_materials.get(&material).unwrap().clone();
-                        cube.extension.cube_diffuse = true;
+                        cube.extension.cube_shading = settings.cube_shading;
                         terrain_materials.add(cube)
                     };
                     Some(if stream.plain_material.as_ref() == Some(&material) {

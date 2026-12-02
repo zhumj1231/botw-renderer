@@ -69,6 +69,7 @@ use camera::{CameraPlugin, FlyCamera, MainView};
 use heights::HeightSampler;
 use source::TerrainSource;
 use terrain::{TerrainPlugin, TerrainSettings};
+use terrain_material::CubeTerrainShading;
 
 const USAGE: &str = "\
 usage: render [options]
@@ -85,6 +86,7 @@ usage: render [options]
   --snow-turf-probe            generate near-camera turf from baked snow material
   --grass-turf-probe           generate near-camera turf from baked grass coverage
   --cloud-shadow-offset u,v   initial cloud projector offset in texture repeats
+  --cloud-capture-state <json>  measured inputs for the main view's reduced clouds
   --time <HH:MM>   time of day to start at (default 10:00); screenshots
                    hold it still
   --weather <name> keep one weather everywhere: bluesky, cloudy, rain,
@@ -100,6 +102,7 @@ usage: render [options]
   --temporal-cubemap  enable experimental persistent specular cube publication
   --cube-no-feedback  omit indirect environment light from cube face cameras
   --cube-terrain-diffuse  experiment with diffuse-only terrain shading in cube faces
+  --cube-terrain-analyzer use the achromatic LightAnalyzer ambient for cube terrain
   --cube-origin x,y,z   pin cube face cameras to a world-space position
   --capture-cube-face <0-5>  wait for that cubemap face when taking an offscreen screenshot
   --terrain-deferred  shade the main view's terrain through the experimental G-buffer
@@ -173,6 +176,7 @@ struct Args {
     snow_turf_probe: bool,
     grass_turf_probe: bool,
     cloud_shadow_offset: Option<Vec2>,
+    cloud_capture_state: Option<PathBuf>,
     /// Time of day to start at, in hours.
     time: Option<f32>,
     /// Weather to keep everywhere (index into `env::WEATHERS`).
@@ -185,7 +189,7 @@ struct Args {
     profile: bool,
     temporal_cubemap: bool,
     cube_no_feedback: bool,
-    cube_terrain_diffuse: bool,
+    cube_shading: CubeTerrainShading,
     cube_origin: Option<Vec3>,
     capture_cube_face: Option<u8>,
     terrain_gbuffer: Option<terrain_gbuffer::TerrainGBuffer>,
@@ -220,6 +224,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         snow_turf_probe: false,
         grass_turf_probe: false,
         cloud_shadow_offset: None,
+        cloud_capture_state: None,
         time: None,
         weather: None,
         air_moisture: None,
@@ -230,7 +235,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         profile: false,
         temporal_cubemap: false,
         cube_no_feedback: false,
-        cube_terrain_diffuse: false,
+        cube_shading: CubeTerrainShading::Field,
         cube_origin: None,
         capture_cube_face: None,
         terrain_gbuffer: None,
@@ -337,6 +342,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--turf-fixture" => args.turf_fixture = Some(value()?.into()),
             "--snow-turf-probe" => args.snow_turf_probe = true,
             "--grass-turf-probe" => args.grass_turf_probe = true,
+            "--cloud-capture-state" => args.cloud_capture_state = Some(value()?.into()),
             "--cloud-shadow-offset" => {
                 let text = value()?;
                 let (u, v) = text
@@ -381,7 +387,8 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--profile" => args.profile = true,
             "--temporal-cubemap" => args.temporal_cubemap = true,
             "--cube-no-feedback" => args.cube_no_feedback = true,
-            "--cube-terrain-diffuse" => args.cube_terrain_diffuse = true,
+            "--cube-terrain-diffuse" => args.cube_shading = CubeTerrainShading::DiffuseOnly,
+            "--cube-terrain-analyzer" => args.cube_shading = CubeTerrainShading::AnalyzerAmbient,
             "--cube-origin" => {
                 let coordinates = value()?
                     .split(',')
@@ -635,6 +642,17 @@ fn main() -> AppExit {
             Ok(fixture) => Some(fixture),
             Err(error) => {
                 eprintln!("error: sky-cover fixture {}: {error}", path.display());
+                return AppExit::error();
+            }
+        }
+    } else {
+        None
+    };
+    let cloud_capture_state = if let Some(path) = &args.cloud_capture_state {
+        match clouds::reduced::CloudCaptureState::read(path) {
+            Ok(state) => Some(state),
+            Err(error) => {
+                eprintln!("error: cloud state {}: {error}", path.display());
                 return AppExit::error();
             }
         }
@@ -939,6 +957,9 @@ fn main() -> AppExit {
     if let Some(fixture) = sky_cover_fixture {
         app.insert_resource(fixture);
     }
+    if let Some(state) = cloud_capture_state {
+        app.insert_resource(state);
+    }
     if let Some(path) = args.screenshot.clone() {
         app.add_plugins(capture::CapturePlugin {
             path,
@@ -969,7 +990,11 @@ fn main() -> AppExit {
             TerrainPlugin {
                 source,
                 settings: TerrainSettings {
-                    cube_terrain_diffuse: baked_sky && args.cube_terrain_diffuse,
+                    cube_shading: if baked_sky {
+                        args.cube_shading
+                    } else {
+                        CubeTerrainShading::Field
+                    },
                     centered_fine_grid: args.terrain_centered_grid,
                     near_height_clipmap,
                     ..default()

@@ -666,7 +666,14 @@ fn field_color_with_lighting(pbr: PbrInput, s_in: FieldSurface, frame: Frame, sh
         } else {
             S = shadow * field_surface_shadow(light, pbr, frame.p.z);
         }
+#ifdef CUBE_TERRAIN_ANALYZER_AMBIENT
+        // LightAnalyzer texels 6 and 7 supply the same achromatic term to
+        // the raw cubemap terrain writer. Use the live scene mean.
+        let mean = cube_mean(means);
+        ambient = vec3(mean / (mean + 0.01));
+#else
         ambient = field_ambient_at(s_in, -frame.p.z, ao, vis, means);
+#endif
     }
     let s = wet_field(s_in, -pbr.V, rain);
     return field_compose(pbr, s, frame, light, S, ambient, vis, overcast);

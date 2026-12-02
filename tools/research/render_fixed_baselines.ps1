@@ -11,11 +11,14 @@ param(
     [switch] $WarmPrecipitation,
     [switch] $ObservedMoisture,
     [switch] $CubeTerrainDiffuse,
+    [switch] $CubeTerrainAnalyzer,
     [switch] $FieldGrassGbuffer,
     [switch] $LocalObjectLighting,
     [ValidateRange(2, 256)] [int] $TerrainCenteredGrid,
     [switch] $TerrainClipmapHeight,
     [switch] $RegisteredSnowWind,
+    [switch] $RegisteredHillsideWind,
+    [string] $CloudCaptureState,
     [ValidateRange(0, 5)] [int] $CaptureCubeFace,
     [switch] $AuthoredLocalLights,
     [string] $LocalLightOcclusionBake
@@ -25,8 +28,14 @@ $ErrorActionPreference = 'Stop'
 if ($LocalLightOcclusionBake -and !$AuthoredLocalLights) {
     throw '-LocalLightOcclusionBake requires -AuthoredLocalLights.'
 }
+if ($CubeTerrainDiffuse -and $CubeTerrainAnalyzer) {
+    throw 'Select a single cubemap terrain lighting experiment.'
+}
 if ($LocalLightOcclusionBake) {
     $LocalLightOcclusionBake = (Get-Item -LiteralPath $LocalLightOcclusionBake).FullName
+}
+if ($CloudCaptureState) {
+    $CloudCaptureState = (Get-Item -LiteralPath $CloudCaptureState).FullName
 }
 $rendererPath = (Get-Item -LiteralPath $Renderer).FullName
 $tarrey = (Get-Item -LiteralPath $TarreyAssets).FullName
@@ -71,6 +80,7 @@ if ($ObservedMoisture) {
 }
 $label = if ($ObservedMoisture) { "$Mode-moisture" } else { $Mode }
 if ($CubeTerrainDiffuse) { $label += '-cube-diffuse' }
+if ($CubeTerrainAnalyzer) { $label += '-cube-analyzer' }
 if ($FieldGrassGbuffer) { $label += '-field-grass-gbuffer' }
 if ($LocalObjectLighting) { $label += '-local-object-lighting' }
 if ($PSBoundParameters.ContainsKey('TerrainCenteredGrid')) {
@@ -79,6 +89,8 @@ if ($PSBoundParameters.ContainsKey('TerrainCenteredGrid')) {
 }
 if ($TerrainClipmapHeight) { $label += '-clipmap-height' }
 if ($RegisteredSnowWind) { $label += '-registered-snow-wind' }
+if ($RegisteredHillsideWind) { $label += '-registered-hillside-wind' }
+if ($CloudCaptureState) { $label += '-cloud-state' }
 if ($PSBoundParameters.ContainsKey('CaptureCubeFace')) { $label += "-cube-face-$CaptureCubeFace" }
 if ($AuthoredLocalLights) { $label += '-authored-local-lights' }
 if ($LocalLightOcclusionBake) { $label += '-baked-occlusion' }
@@ -90,7 +102,15 @@ $previousTmp = $env:TMP
 $previousObjectLighting = $env:BOTW_LOCAL_OBJECT_LIGHTING
 $previousObjectWind = $env:BOTW_OBJECT_WIND
 $previousObjectWindState = $env:BOTW_OBJECT_WIND_STATE
-$snowWindPhase = @{ 133790 = '1.1519792'; 142924 = '1.0557292' }
+$registeredWind = @{}
+if ($RegisteredSnowWind) {
+    $registeredWind[133790] = '1,-0.99999994,0,1.1519792,0,0.75404674,0.6568206,1'
+    $registeredWind[142924] = '1,-0.99999994,0,1.0557292,0,0.75404674,0.6568206,1'
+}
+if ($RegisteredHillsideWind) {
+    $registeredWind[78333] = '0.427971333,0.707106829,-0.707106709,0.024166666,0,0.708173931,-0.706037939,1'
+    $registeredWind[85916] = '0.810464263,0.999987364,0.004999957,1.605937481,0.490000397,0.999999940,0,0.509999633'
+}
 try {
     $env:WGPU_BACKEND = 'vulkan'
     $env:BOTW_RENDERER_AO_CORNER = '0,0'
@@ -102,14 +122,9 @@ try {
         Remove-Item Env:BOTW_LOCAL_OBJECT_LIGHTING -ErrorAction SilentlyContinue
     }
     foreach ($id in $Frame) {
-        if ($RegisteredSnowWind) {
-            if ($snowWindPhase.ContainsKey($id)) {
-                $env:BOTW_OBJECT_WIND = '1'
-                $env:BOTW_OBJECT_WIND_STATE = "1,-0.99999994,0,$($snowWindPhase[$id]),0,0.75404674,0.6568206,1"
-            } else {
-                $env:BOTW_OBJECT_WIND = $null
-                $env:BOTW_OBJECT_WIND_STATE = $null
-            }
+        if ($RegisteredSnowWind -or $RegisteredHillsideWind) {
+            $env:BOTW_OBJECT_WIND_STATE = $registeredWind[$id]
+            $env:BOTW_OBJECT_WIND = if ($env:BOTW_OBJECT_WIND_STATE) { '1' } else { $null }
         }
         $case = $cases[$id]
         $stem = Join-Path $out "renderer-$label-$id"
@@ -135,6 +150,9 @@ try {
         if ($CubeTerrainDiffuse) {
             $renderArgs += '--cube-terrain-diffuse'
         }
+        if ($CubeTerrainAnalyzer) {
+            $renderArgs += '--cube-terrain-analyzer'
+        }
         if ($FieldGrassGbuffer) {
             $renderArgs += '--field-grass-gbuffer'
         }
@@ -143,6 +161,9 @@ try {
         }
         if ($TerrainClipmapHeight) {
             $renderArgs += '--terrain-clipmap-height'
+        }
+        if ($CloudCaptureState) {
+            $renderArgs += @('--cloud-capture-state', $CloudCaptureState)
         }
         if ($PSBoundParameters.ContainsKey('CaptureCubeFace')) {
             $renderArgs += @('--capture-cube-face', [string] $CaptureCubeFace)

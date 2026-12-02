@@ -52,11 +52,19 @@ impl Plugin for TerrainMaterialPlugin {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CubeTerrainShading {
+    #[default]
+    Field,
+    DiffuseOnly,
+    AnalyzerAmbient,
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
-#[bind_group_data(CubeTerrainKey)]
+#[bind_group_data(CubeTerrainShading)]
 pub struct TerrainExtension {
     /// Specialize the writer used by the cubemap face cameras.
-    pub cube_diffuse: bool,
+    pub cube_shading: CubeTerrainShading,
     #[texture(100, dimension = "2d_array")]
     #[sampler(101)]
     pub albedo: Handle<Image>,
@@ -89,12 +97,9 @@ pub struct TerrainExtension {
     pub cube_mean: Handle<Image>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct CubeTerrainKey(bool);
-
-impl From<&TerrainExtension> for CubeTerrainKey {
+impl From<&TerrainExtension> for CubeTerrainShading {
     fn from(extension: &TerrainExtension) -> Self {
-        Self(extension.cube_diffuse)
+        extension.cube_shading
     }
 }
 
@@ -109,10 +114,13 @@ impl MaterialExtension for TerrainExtension {
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        if key.bind_group_data.0
-            && let Some(fragment) = &mut descriptor.fragment
-        {
-            fragment.shader_defs.push("CUBE_TERRAIN_DIFFUSE".into());
+        let shader_def = match key.bind_group_data {
+            CubeTerrainShading::Field => return Ok(()),
+            CubeTerrainShading::DiffuseOnly => "CUBE_TERRAIN_DIFFUSE",
+            CubeTerrainShading::AnalyzerAmbient => "CUBE_TERRAIN_ANALYZER_AMBIENT",
+        };
+        if let Some(fragment) = &mut descriptor.fragment {
+            fragment.shader_defs.push(shader_def.into());
         }
         Ok(())
     }
