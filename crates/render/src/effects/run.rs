@@ -115,11 +115,12 @@ pub struct EmitterDraw {
     material: Handle<ParticleMaterial>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum HazeStage {
     Mask,
     Effect,
     FieldHaze,
+    NearFieldHaze,
 }
 
 #[derive(Resource, Clone, Default, bevy::render::extract_resource::ExtractResource)]
@@ -540,7 +541,12 @@ pub fn run_sets(
             uploads
                 .0
                 .push((dynamic, dynamic_bytes(&draw_dynamic, counts, &extra).into()));
-            let haze_stage = if field_haze_probe.is_some_and(|probe| probe.reduced) {
+            let haze_stage = if matches!(camera_effect, Some(CameraWeatherEffect::NearFieldHaze))
+                && p.vertex_program == "01516f62f96a0794cdb78069a22145de4d8043d1"
+                && p.pixel_program == "020916ca4d1175e8281259c4d9b69c2cdeb89"
+            {
+                Some(HazeStage::NearFieldHaze)
+            } else if field_haze_probe.is_some_and(|probe| probe.reduced) {
                 Some(HazeStage::FieldHaze)
             } else {
                 live_haze.0.and_then(|_| match p.pixel_program.get(..12) {

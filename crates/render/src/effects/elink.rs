@@ -111,6 +111,7 @@ pub struct PlayElinkKey {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PropertyValue {
     Enum(i32),
+    UnsetEnum,
     Int(i32),
     Float(f32),
 }
@@ -119,6 +120,7 @@ impl PropertyValue {
     pub fn as_f32(self) -> f32 {
         match self {
             PropertyValue::Enum(v) | PropertyValue::Int(v) => v as f32,
+            PropertyValue::UnsetEnum => -1.0,
             PropertyValue::Float(v) => v,
         }
     }
@@ -223,12 +225,16 @@ impl Properties<'_> {
         match (current, value) {
             (Some(PropertyValue::Float(p)), Value::Float(v)) => compare.holds(p, *v),
             (Some(PropertyValue::Float(p)), Value::Int(v)) => compare.holds(p, *v as f32),
+            (Some(PropertyValue::UnsetEnum), Value::Float(v)) => compare.holds(-1.0, *v),
             (None, Value::Float(v)) => compare.holds(0.0, *v),
+            // An explicitly empty value precedes every named entry, even
+            // when the preview has no index table for the named entries.
+            (Some(PropertyValue::UnsetEnum), Value::Enum(_)) => compare.holds(-1, 0),
             (p, Value::Enum(name)) => {
                 let p = match p {
                     Some(PropertyValue::Enum(i) | PropertyValue::Int(i)) => i,
                     Some(PropertyValue::Float(f)) => f as i32,
-                    None => 0,
+                    Some(PropertyValue::UnsetEnum) | None => 0,
                 };
                 let entry = enum_entries(&property.name)
                     .and_then(|entries| entries.iter().position(|e| e == name))
@@ -238,6 +244,7 @@ impl Properties<'_> {
             (p, Value::Int(v)) => {
                 let p = match p {
                     Some(PropertyValue::Enum(i) | PropertyValue::Int(i)) => i,
+                    Some(PropertyValue::UnsetEnum) => -1,
                     _ => 0,
                 };
                 compare.holds(p, *v)
@@ -336,7 +343,7 @@ fn update_global_properties(
         .or_insert(PropertyValue::Int(0));
     g.values
         .entry("近傍マテリアル")
-        .or_insert(PropertyValue::Enum(-1));
+        .or_insert(PropertyValue::UnsetEnum);
 }
 
 // ---------------------------------------------------------------------
@@ -658,6 +665,12 @@ impl Io<'_, '_, '_> {
                     }
                     "VolumeMaskAdd01test" | "VolumeMaskFog01" => {
                         entity.insert(CameraWeatherEffect::VolumeHaze);
+                    }
+                    "FieldHaze_Lv01"
+                        if std::env::var_os("BOTW_NEAR_FIELD_HAZE").as_deref()
+                            == Some("1".as_ref()) =>
+                    {
+                        entity.insert(CameraWeatherEffect::NearFieldHaze);
                     }
                     _ => {}
                 }
@@ -1480,11 +1493,16 @@ mod tests {
         assert!(!p.holds(&weather, Compare::Equal, &named("Rain")));
         assert!(p.holds(&weather, Compare::NotEqual, &named("Unknown")));
         g.set("地方", PropertyValue::Enum(6));
+        g.set("近傍マテリアル", PropertyValue::UnsetEnum);
         let p = Properties {
             globals: &g,
             locals: &locals,
         };
         assert!(p.holds(&global("地方"), Compare::Equal, &named("ゲルド高原乾燥")));
+        let material = global("近傍マテリアル");
+        assert!(p.holds(&material, Compare::NotEqual, &named("Stone")));
+        assert!(p.holds(&material, Compare::NotEqual, &named("Sand")));
+        assert!(!p.holds(&material, Compare::Equal, &named("Stone")));
         // An unset float reads 0.
         assert!(!p.holds(
             &global("濃度:砂嵐"),

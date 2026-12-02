@@ -46,6 +46,7 @@ use bevy::shader::{ShaderDefVal, ShaderRef};
 use serde::Deserialize;
 use std::path::Path;
 
+use crate::effects::HazeStage;
 use crate::postfx::{PostFx, haze_field, haze_live};
 use crate::volume_mask::VolumeMaskTextures;
 use bevy::render::texture::TextureCache;
@@ -748,8 +749,25 @@ fn draw_reduced_clouds(
         clouds_pipeline,
         &[(&view_group, &[view_offset.offset]), (&buffers.clouds, &[])],
     );
-    // Native cloud and projected haze draws accumulate in one reduced colour
-    // target. Preserve the cloud's transmission for the final composition.
+    let mut draw_field = |stage, encoder: &mut CommandEncoder| {
+        if let Some(view_groups) = view_groups {
+            field_haze.draw(
+                stage,
+                encoder,
+                &device,
+                &queue,
+                &pipeline_cache,
+                extracted,
+                view_groups,
+                &images,
+                &half.texture_view,
+                &color.texture_view,
+                &buffers.planes,
+            );
+        }
+    };
+    // The near Camera layer writes before projected Fog01 in the native pass.
+    draw_field(HazeStage::NearFieldHaze, encoder);
     if let (Some(haze), Some(volume), Some(postfx)) = (live_haze, volume, postfx) {
         haze.draw(
             encoder,
@@ -765,20 +783,7 @@ fn draw_reduced_clouds(
             postfx.haze_palette,
         );
     }
-    if let Some(view_groups) = view_groups {
-        field_haze.draw(
-            encoder,
-            &device,
-            &queue,
-            &pipeline_cache,
-            extracted,
-            view_groups,
-            &images,
-            &half.texture_view,
-            &color.texture_view,
-            &buffers.planes,
-        );
-    }
+    draw_field(HazeStage::FieldHaze, encoder);
     encoder.pop_debug_group();
 }
 

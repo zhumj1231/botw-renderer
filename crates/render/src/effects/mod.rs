@@ -306,6 +306,7 @@ pub(crate) fn install_player_haze_source(
 pub(crate) enum CameraWeatherEffect {
     Precipitation,
     VolumeHaze,
+    NearFieldHaze,
 }
 
 /// Prepare settled precipitation and opted-in volume haze for a paused screenshot.

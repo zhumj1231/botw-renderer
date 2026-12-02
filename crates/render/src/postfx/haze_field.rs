@@ -39,7 +39,7 @@ pub(crate) struct ReducedFieldHaze<'w, 's> {
     view_keys: Res<'w, ViewKeyCache>,
     pipelines: Local<
         's,
-        HashMap<(MeshPipelineKey, MeshVertexBufferLayoutRef, u8, bool), CachedRenderPipelineId>,
+        HashMap<(MeshPipelineKey, MeshVertexBufferLayoutRef, u8, bool, HazeStage), CachedRenderPipelineId>,
     >,
 }
 
@@ -82,10 +82,14 @@ fn queue_pipeline(
     material_layout: &BindGroupLayoutDescriptor,
     cull: u8,
     evaluate_visibility: bool,
+    stage: HazeStage,
     cache: &PipelineCache,
 ) -> Result<CachedRenderPipelineId, SpecializedMeshPipelineError> {
+    let near_haze = stage == HazeStage::NearFieldHaze;
     let mut desc = mesh_pipeline.specialize(key, &mesh.layout)?;
-    desc.label = Some("reduced_field_haze".into());
+    desc.label = Some(
+        if near_haze { "reduced_near_field_haze" } else { "reduced_field_haze" }.into()
+    );
     desc.layout[2] = mesh_pipeline.get_view_layout(key.into()).empty_layout;
     desc.layout.push(material_layout.clone());
     desc.vertex.shader = PARTICLE_SHADER;
@@ -105,22 +109,30 @@ fn queue_pipeline(
     frag.entry_point = Some("fragment".into());
     for defs in [&mut desc.vertex.shader_defs, &mut frag.shader_defs] {
         defs.push("BOTW_FIELD_HAZE_REDUCED".into());
+        if near_haze {
+            defs.push("BOTW_NEAR_FIELD_HAZE".into());
+        }
         defs.push(ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3));
         if evaluate_visibility {
             defs.push("BOTW_FIELD_HAZE_SHADOW_TARGET".into());
         }
     }
+    let attenuation = if near_haze {
+        BlendFactor::OneMinusSrcAlpha
+    } else {
+        BlendFactor::One
+    };
     frag.targets = vec![Some(ColorTargetState {
         format: TextureFormat::Rgba16Float,
         blend: Some(BlendState {
             color: BlendComponent {
                 src_factor: BlendFactor::SrcAlpha,
-                dst_factor: BlendFactor::One,
+                dst_factor: attenuation,
                 operation: BlendOperation::Add,
             },
             alpha: BlendComponent {
                 src_factor: BlendFactor::Zero,
-                dst_factor: BlendFactor::One,
+                dst_factor: attenuation,
                 operation: BlendOperation::Add,
             },
         }),
@@ -140,6 +152,7 @@ impl ReducedFieldHaze<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
+        stage: HazeStage,
         encoder: &mut CommandEncoder,
         device: &RenderDevice,
         queue: &RenderQueue,
@@ -160,9 +173,11 @@ impl ReducedFieldHaze<'_, '_> {
         let Some(planes) = planes.binding() else {
             return;
         };
-        let evaluate_visibility = *self.evaluate_visibility.get_or_insert_with(|| {
-            std::env::var_os("BOTW_FIELD_HAZE_SHADOW_TARGET").is_some_and(|value| value == "1")
-        });
+        let near_haze = stage == HazeStage::NearFieldHaze;
+        let evaluate_visibility = !near_haze
+            && *self.evaluate_visibility.get_or_insert_with(|| {
+                std::env::var_os("BOTW_FIELD_HAZE_SHADOW_TARGET").is_some_and(|value| value == "1")
+            });
         if evaluate_visibility && self.clouds.is_none() {
             warn_once!("FieldHaze_Plus shadow target needs the terrain deferred cloud bindings");
         }
@@ -182,7 +197,7 @@ impl ReducedFieldHaze<'_, '_> {
         }
         let evaluate_visibility = cloud_projector.is_some();
         let mut layout = None;
-        for (_, handle, material) in draws.0.iter().filter(|draw| draw.0 == HazeStage::FieldHaze) {
+        for (_, handle, material) in draws.0.iter().filter(|draw| draw.0 == stage) {
             let id = handle.id();
             let (Some(mesh), Some(vertices), Some(indices)) = (
                 self.meshes.get(id),
@@ -201,7 +216,7 @@ impl ReducedFieldHaze<'_, '_> {
             let layout = layout.get_or_insert_with(|| field_layout(device, evaluate_visibility));
             let mesh_key = view_key | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits());
             let cull = material.key.cull;
-            let key = (mesh_key, mesh.layout.clone(), cull, evaluate_visibility);
+            let key = (mesh_key, mesh.layout.clone(), cull, evaluate_visibility, stage);
             let pipeline = if let Some(&pipeline) = self.pipelines.get(&key) {
                 pipeline
             } else {
@@ -212,6 +227,7 @@ impl ReducedFieldHaze<'_, '_> {
                     layout,
                     cull,
                     evaluate_visibility,
+                    stage,
                     cache,
                 );
                 let Ok(pipeline) = result else {
@@ -273,7 +289,7 @@ impl ReducedFieldHaze<'_, '_> {
                 extended_entries.as_deref().unwrap_or(&entries),
             );
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("reduced_field_haze"),
+                label: Some(if near_haze { "reduced_near_field_haze" } else { "reduced_field_haze" }),
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: color,
                     depth_slice: None,

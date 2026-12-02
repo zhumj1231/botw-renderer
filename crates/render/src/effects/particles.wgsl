@@ -827,6 +827,13 @@ fn effect_texel(dir: vec3<f32>) -> vec3<f32> {
     return (m + (c - m) * f) * FIELD_SCALE / (mean + mix(FIELD_OFFSET_MIN, FIELD_OFFSET_MAX, e));
 }
 
+fn effect_light(height_mix: f32) -> vec3<f32> {
+    let forward = -view.world_from_view[2].xyz;
+    let ahead = vec3<f32>(forward.x, 0.0, forward.z);
+    return mix(effect_texel(ahead + vec3<f32>(0.0, 1.0, 0.0)),
+               effect_texel(ahead - vec3<f32>(0.0, 1.0, 0.0)), height_mix);
+}
+
 // The custom shader 3 ambient from the analyzer's table: the clouds'
 // programs between sky up and down (texels 2 and 3) by screen height.
 // Rain and localized haze use effect texels 8 and 9. Rain interpolates
@@ -839,13 +846,11 @@ fn custom_light(in: Varyings) -> vec3<f32> {
 #endif
     let height_mix = 1.0 - saturate((1.0 - screen_v) * 0.7 + 0.15);
     if draw.swizzles.w != 0u {
-        let forward = -view.world_from_view[2].xyz;
-        let ahead = vec3<f32>(forward.x, 0.0, forward.z);
         var t = height_mix;
         if draw.swizzles.w == 1u {
             t = 1.0 - saturate(in.factors.y * dyn.reserved[3].x * 0.25 + 0.5);
         }
-        return mix(effect_texel(ahead + vec3<f32>(0.0, 1.0, 0.0)), effect_texel(ahead - vec3<f32>(0.0, 1.0, 0.0)), t);
+        return effect_light(t);
     }
     let amb = field_ambient(cube_means);
     return mix(amb.up, amb.down, height_mix);
@@ -887,6 +892,30 @@ fn cloud_program(in: Varyings) -> vec4<f32> {
     color = apply_haze(look, color, in.world, view_dir);
     return vec4<f32>(color, alpha);
 }
+
+#ifdef BOTW_NEAR_FIELD_HAZE
+fn near_field_haze(in: Varyings) -> vec4<f32> {
+    let noise = sample_raw(0u, in.uv01.xy).ra;
+    let warp = (2.0 * noise - 1.0) * sv2(0x100u) * in.factors.y;
+    let detail = sample_raw(1u, in.uv01.zw + warp);
+    let mask = sample_raw(2u, in.uv2).a;
+    let coverage = saturate(4.0 * (in.vertex_color.a * detail.a * mask - in.color0.a));
+    let depth = textureLoad(field_haze_depth, vec2<i32>(in.clip.xy), 0).r;
+    let scene_z = mix(field_haze_planes.x, field_haze_planes.y, depth);
+    let soft = saturate((scene_z - in.factors.z) / sf(0x5f4u));
+    let alpha = in.factors.x * saturate(in.color1.a * coverage) * soft;
+    if !(alpha > bitcast<f32>(draw.combiner[4].w)) {
+        discard;
+    }
+    let color = in.vertex_color.rgb * mix(in.color1.rgb, in.color0.rgb, detail.rgb * detail.rgb);
+    let screen_v = in.clip.y / f32(textureDimensions(field_haze_depth).y);
+    let height_mix = 1.0 - saturate((1.0 - screen_v) * 0.7 + 0.15);
+    let light = effect_light(height_mix) + dyn.reserved[0].y * cube_at(normalize(in.normal), 0.0);
+    let look = read_look_at(look_texture, in.world);
+    let haze = apply_haze(look, color * light, in.world, normalize(in.world - view.world_position));
+    return vec4<f32>(haze, alpha);
+}
+#endif
 
 fn input_color(kind: u32, t: vec3<f32>) -> vec3<f32> {
     if kind == 1u {
@@ -952,6 +981,9 @@ fn distorted_alpha_program(in: Varyings) -> vec4<f32> {
 
 @fragment
 fn fragment(in: Varyings) -> @location(0) vec4<f32> {
+#ifdef BOTW_NEAR_FIELD_HAZE
+    return near_field_haze(in);
+#else
 #ifdef DEPTH_PREPASS
     if draw.shape.w == 4u {
         let out = distorted_alpha_program(in);
@@ -1075,5 +1107,6 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
         color = apply_haze(look, color, in.world, view_dir);
     }
     return vec4<f32>(color, alpha);
+#endif
 }
 #endif

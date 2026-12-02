@@ -7548,7 +7548,7 @@ byte for byte. Each warmup reproduces all the active ages and
 random states. Additional clock/seed pairs fit the same records
 91 ticks apart. Stream-out E6201 and E5136 provide the sampled
 wind. A static warmup control holds the observed current wind
-for all ticks. It does not establish its past values.
+for all ticks. The previous wind history remains unknown.
 
 | Displayed RGB8 MAE | 4188 | 12902 |
 | --- | ---: | ---: |
@@ -7578,6 +7578,58 @@ Cemu transferable-cache entries
 `GameResident::FieldHaze_Lv01/Haze_30` emitter. The native draw
 contains six instances by day and seven at night. The fragment
 program also reads reduced depth and a cube-array view.
+
+###### Live near FieldHaze draw
+
+Remove the native E11636 fragment output and repeat the view.
+On 12902, the presented target recovers its original
+bytes after the shader is restored. Removing the draw changes
+23,708 presented pixels. Its absolute contribution is 13.19
+RGB8 codes across the shared cohort, with on-minus-off means
+of `(5.21, 11.81, 20.25)`. Daylight restoration failed the
+byte comparison. Use the direct readbacks for day attribution.
+
+[Native selective dropout](../../captures/research-figures/tarrey-night-near-field-haze-native-ab.png).
+
+The native layer blends RGB with SrcAlpha, InvSrcAlpha
+and alpha with Zero, InvSrcAlpha. It tests depth and leaves
+the stored depth intact. Add the runtime layer to the half-size
+RGBA16F effect target ahead of live Fog01. Generate the 24-index
+meshes from the baked primitive and particle simulation, then
+use the reduced depth and ordinary depth-guided composition.
+
+The pixel program warps slot 1 UV by slot 0 red and alpha.
+The offset is `(2·t0.ra−1)·warpScale·Sem4.y` with the
+authored `warpScale=(0.1,0.1)`. The RGB interpolation weight
+is the squared warped slot 1 RGB. Opacity multiplies slot 1
+and slot 2 alpha with vertex alpha, subtracts the first color
+alpha and applies a saturated slope of four. The result is
+weighted by the second color alpha, emitter alpha and
+`saturate((sceneZ−particleZ)/3 m)`. Scene depth is the
+half-resolution normalized linear depth.
+
+The native vertex program outputs the sampled LightAnalyzer
+ambient, sky LUT fog and the other fog weights. Both captures
+have zero height fog in the close emitter's saved vertices.
+The runtime uses its existing cube-derived effect lighting
+and atmospheric lookup while those vertex terms are being
+matched. For this diagnostic enable `BOTW_FIELD_HAZE=1`,
+`BOTW_NEAR_FIELD_HAZE=1` and `--warm-precipitation` on
+the frozen registered views. The Camera ELink tree selects
+the authored near asset. The explicit unset nearby material
+now compares as distinct from each named enum entry. The old
+numeric fallback collided with the unresolved Stone and Sand
+labels and prevented the clear near branch from playing.
+
+The warmup produces three live instances for 4188 and four
+for 12902. The independent night renders change 122,744
+pixels and move full-frame RGB8 MAE from 11.319 to 11.272.
+The main road cohort remains at 40.98 versus 40.93 with the
+layer off. Daylight full-frame MAE moves from 12.250 to
+12.257 with no change in that cohort. Keep the route opt-in
+while measuring the population, positioning, and lighting.
+
+###### Native local light contribution
 
 Read the primary packed light attachment across individual native
 volume draws. At the chosen half-texels, the two leading variant-102

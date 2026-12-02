@@ -57,6 +57,11 @@ mostly `FieldHaze_Lv01/Haze_30` in the reduced-effect target.
 The three texture payloads and both GX2 shader hashes match.
 The Camera Fog01 control raises the full day error even as the
 night image improves, so keep it as a paired comparison.
+The [live near layer](docs/research/wiiu-fixed-camera-baselines.md#live-near-fieldhaze-draw)
+uses `BOTW_FIELD_HAZE=1`, `BOTW_NEAR_FIELD_HAZE=1` and
+`--warm-precipitation`. The registered night run produces
+four particles versus seven captured instances. Match the
+emission history and the missing locational lamps next.
 The [snow-day conifer controls](docs/research/wiiu-fixed-camera-baselines.md#snow-day-conifer-depth-and-radiance-attribution)
 trace a broader lighting residual at matched leaf depth. Authored
 transmission now drives the PS 120 receiver offset bit. The optional
