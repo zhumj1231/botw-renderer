@@ -52,6 +52,9 @@ impl Plugin for TerrainLightingPlugin {
     fn build(&self, app: &mut App) {
         load_internal_asset!(app, SHADER, "lighting.wgsl", Shader::from_wgsl);
         app.add_plugins(LightAnalyzerPlugin);
+        if super::late_ao::enabled() {
+            app.add_plugins(super::late_ao::LateAoPlugin);
+        }
         app.add_plugins((
             ExtractResourcePlugin::<CloudShadows>::default(),
             ExtractResourcePlugin::<SsaoNoise>::default(),
@@ -204,6 +207,7 @@ pub(super) struct LightingTargets {
     expand: CachedTexture,
     reduction: Vec<CachedTexture>,
     fog: CachedTexture,
+    late_ao: Option<super::late_ao::Targets>,
 }
 
 pub(super) fn allocate_targets(
@@ -214,6 +218,7 @@ pub(super) fn allocate_targets(
         expand: get("field_half_expand", EXPAND, size),
         reduction: allocate_reduction(size, &mut get),
         fog: get("field_half_fog", INDIRECT, size),
+        late_ao: super::late_ao::enabled().then(|| super::late_ao::allocate(size, &mut get)),
     }
 }
 
@@ -421,6 +426,7 @@ pub(super) struct LightingPasses {
     expand_inputs: BindGroup,
     expand_target: TextureView,
     analysis: LightAnalysis,
+    late_ao: Option<super::late_ao::Passes>,
     pre_inputs: BindGroup,
     compose_inputs: BindGroup,
     diffuse: TextureView,
@@ -443,6 +449,7 @@ fn prepare_lighting(
     keys: Res<ViewKeyCache>,
     layouts: Res<LightingLayouts>,
     analyzer: Res<LightAnalyzerPipelines>,
+    late_ao: Option<Res<super::late_ao::Pipelines>>,
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
@@ -651,6 +658,9 @@ fn prepare_lighting(
         expand_inputs,
         expand_target: expand_target.clone(),
         analysis,
+        late_ao: late_ao.zip(out_lit.late_ao.as_ref()).and_then(|(pipeline, targets)| {
+            pipeline.prepare(&cache, &device, expand_target, targets)
+        }),
         pre_inputs,
         compose_inputs,
         diffuse: diffuse.texture_view.clone(),
@@ -701,6 +711,7 @@ fn draw_lighting(
         expand_inputs,
         expand_target,
         analysis,
+        late_ao,
         pre_inputs,
         compose_inputs,
         diffuse,
@@ -720,6 +731,9 @@ fn draw_lighting(
         &[color(expand_target)],
     );
     analysis.draw(&mut render, &out_lit.reduction);
+    if let (Some(passes), Some(targets)) = (late_ao, &out_lit.late_ao) {
+        passes.draw(&mut render, targets, expand_target);
+    }
     draw(
         &mut render,
         "field half pre-shading",

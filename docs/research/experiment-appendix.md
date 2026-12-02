@@ -347,6 +347,27 @@ remain open.
 [LightPrePass evidence](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188) ·
 [`validate_terrain_collision_rays.py`](../../tools/research/validate_terrain_collision_rays.py)
 
+### Albedo substitution in a matched surface cohort
+
+Choose pixels that retain the same material class and similar
+camera-axis depth in both states of the pair. A nearby low-error
+patch gives a check on the locality of the edit. Replace only the
+linear RGB decoded from the native sRGB attachment in the viewer
+composition shader. Save the untouched capture, the replacement
+and the restored state. A stock round-trip checks the shader
+translation. Use the renderer's offscreen screenshot texture for
+display measurements and the preceding HDR attachment for
+lighting measurements. The host's present surface may show a
+different image.
+
+The [Tarrey example](wiiu-fixed-camera-baselines.md#tarrey-paired-class-4-albedo-substitution)
+keeps 612 common pixels. The yellow box in the
+[local figure](../../captures/research-figures/tarrey-paired-albedo-substitution.png)
+marks the possible intervention area. The right-hand panels show
+the absolute display difference from stock at 4× gain, revealing
+the sparse common-pixel mask. This experiment identifies a
+specific input difference for the next writer trace.
+
 ### Emission masking in linear light
 
 Trace the sRGB sampler formats and each source coordinate at the
@@ -1208,6 +1229,19 @@ condition's broader terrain and foreground mismatch.
   and reconstructed Diffuse. Pixels outside the shared class and
   material-flag selection are masked.
   [Stage, crop and numeric results](wiiu-fixed-camera-baselines.md#snow-pre-shading-inputs-and-lightanalyzer-reduction).
+- [Native late AO presentation ablation](../../captures/research-figures/snow-native-final-ao-impact.png)
+  traces one target write through to the final image. Use a
+  stock round-trip to verify the replay shader and restore the
+  original after the test. This sheet shows both the full frame
+  and the lower-left crop. The absolute RGB8 difference panels
+  use the same 8× gain for snow night and day.
+- [Live late AO in the independent renderer](../../captures/research-figures/snow-pair-live-late-ao-ab.png)
+  compares the same viewer replay before and after the final AO
+  write. The six-pass filter matches every GPU intermediate
+  within one UNORM8 code on its actual inputs. The final images
+  record the remaining input gap and the decision to keep the
+  filter opt-in.
+  [Runtime controls and scores](wiiu-fixed-camera-baselines.md#live-late-ao-filter-in-the-independent-renderer).
 - [Snow-day probe origin A/B](../../captures/research-figures/snow-day-probe-origin-cubes.png)
   records an unsuccessful correction. Matching the measured
   reflection center increases the 14-direction luminance in the

@@ -3547,6 +3547,53 @@ remain byte-identical. The subsequent copy preserves all four
 channels in the active 360 rows, and the previous same-resource
 writers E11895/E11268 update G, B and A with the three-tap filter.
 
+The quarter texture is generated from the early half-resolution
+Expand.B in the same frame. Follow the actual consumer resources
+through each padded-to-active copy. The horizontal filter first
+writes all four channels. E11881/E11254 bind the same target next,
+with its bytes unchanged. The next vertical pass writes G/B/A
+while keeping the original red channel. Both half-resolution
+filters use normalized weights `(6, 5, 6) / 17` at offsets
+`(-1.3636, 0, +1.3636)` active source texels, with linear clamp.
+
+| Operation on AO | 133790 night | 142924 day | Output |
+| --- | ---: | ---: | --- |
+| Horizontal three-tap | E11878 | E11251 | 640×360 RGBA8 active region |
+| Vertical three-tap | E11895 | E11268 | Expand.B in 640×360 active region |
+| Bilinear downsample | E11906 | E11279 | 320×180 R8 active region |
+| Horizontal two-tap | E11915 | E11288 | 320×180 R8 active region |
+| Vertical two-tap | E11925 | E11298 | 320×180 R8 active region |
+| Bilinear upsample and square | E11936 | E11309 | Expand.B in 640×360 active region |
+
+The quarter horizontal and vertical passes take two equal-weight
+linear samples at ±0.5 quarter texels, with offsets derived from
+the reciprocal half-resolution dimensions. Independently apply
+each pass to its real sampled input and quantize the result.
+Across all active blue or R8 pixels, each reconstruction is within
+one 8-bit code on both frames. Mean error across the individual
+passes ranges from approximately 0.005 to 0.0575 codes. These
+are per-stage controls using the sampled inputs at each draw.
+
+Replay each original with only its final blue-channel writer
+disabled. Stock shader round-trip and restore match both
+Pre-Shading Diffuse and the presented buffer byte for byte.
+The saved stock screenshots also match the registered native
+references. The values below measure the change caused by
+skipping that one draw in native replay.
+
+| Display region | Night change (RGB8 MAE) | Day change (RGB8 MAE) |
+| --- | ---: | ---: |
+| Full frame | 0.724 | 0.157 |
+| Near ground `[320,480) × [450,630)` | 3.007 | 0.470 |
+| Lower left `[120,760) × [460,700)` | 1.974 | 0.362 |
+| Right slope `[1120,1280) × [90,270)` | 0.022 | 0.013 |
+
+The night crop shows the strongest broad response. These values
+measure native sensitivity to one late AO draw. Viewer improvement
+depends on its independently generated depth and the full AO
+filtering chain.
+[Local native presentation ablation](../../captures/research-figures/snow-native-final-ao-impact.png).
+
 Instrument PS112 to export the sampled cubemap radiance, AO and
 shadow openness, retaining the same fragment inputs and the original
 render target format. Stock shader round-trip and restore reproduce
@@ -3601,6 +3648,47 @@ additional contribution from native mean quantization. The close
 daytime exposure inputs direct the next comparison toward raw face
 content and history. The absolute values here apply to this Wii U
 JP v208 capture pair and current registered viewer build.
+
+##### Live late AO filter in the independent renderer
+
+`BOTW_FIELD_LATE_AO=1` runs the six-pass filter from the live
+half-resolution Expand.B. Two half-resolution R8 intermediates
+and two quarter-resolution R8 intermediates store the individual
+8-bit results. LightAnalyzer reads the early red channel as before.
+The final draw loads the existing Expand attachment and changes
+only blue before Pre-Shading. The source sampler and destination
+refer to separate textures. The disabled path allocates none of
+these intermediates. At 1280×720, their unpadded footprint is
+576,000 bytes. The six passes issue about 1.90 million bilinear
+samples per frame at that resolution.
+
+On Vulkan, captures of both snow states show all six passes with
+the option enabled and zero when disabled. CPU reconstruction of
+the actual inputs agrees with every stored value within one
+UNORM8 code. Across passes, mean error ranges from 0.0040 to
+0.0483 codes. The early and final red, green and alpha planes
+are byte-identical in both captures.
+
+Compare the same live capture with its final blue overwrite
+enabled and skipped. The color shader round-trip and restore pass
+byte for byte. Compare the saved display to the registered native
+frame, minimizing the effect of unrelated simulation differences
+between two runs.
+
+| Display RGB8 MAE | 133790 early → filtered | 142924 early → filtered |
+| --- | ---: | ---: |
+| Full frame | 5.706 → 5.781 | 7.843 → 7.850 |
+| Near ground `[320,480) × [450,630)` | 5.871 → 5.724 | 9.599 → 9.665 |
+| Lower left `[120,760) × [460,700)` | 4.672 → 4.894 | 8.381 → 8.423 |
+| Right slope `[1120,1280) × [90,270)` | 4.114 → 4.090 | 2.439 → 2.429 |
+
+The snow-night patch improves slightly and both full-frame scores
+increase. Keep the experiment opt-in. The filter now reproduces
+the native transform on its own inputs. Remaining source differences
+include the live G-buffer depth and early AO. Independent Vulkan
+screenshot runs also produce mixed results. The same-capture
+ablation makes their temporal drift visible in the snow slope colors.
+[Local exact A/B sheet](../../captures/research-figures/snow-pair-live-late-ao-ab.png).
 
 ##### Snow-day probe origin and radiance
 
@@ -8088,6 +8176,40 @@ day and 91.79–119.39 at night. Warmup uses the active
 ELink rate and LifeScale at initialization. Reproduce the
 birth and wind history before aligning the remaining
 coverage. Keep the reduced control opt-in.
+
+###### Tarrey paired class-4 albedo substitution
+
+The same camera's near-left crop has a static color difference
+in both 4188 and 12902. Use the current independent renderer
+with 42 authored local lights and 42 baked occlusion matches
+in both frames. At 612 common pixels in
+`[310,350) × [610,680)`, both captures on both sides have class 4
+and the native-to-viewer camera-axis depth difference is at most
+5 mm. Class 4 identifies the deferred material class. The owning
+draw and the source of its albedo still need a resource trace.
+
+Substitute only the native RT1 RGB at those pixels in the
+viewer composition fragment shader. Decode the stored
+`R8G8B8A8_SRGB` codes to linear color and preserve viewer
+alpha and the other lighting inputs. The native albedo code MAE
+on the patch is 34.03 by day and 34.11 by night. The affected
+composition targets are viewer E22822 and E22733. The corresponding
+native target readbacks are E12911 and E11245. The full attachment
+and offscreen display round-trip and restoration match byte for byte.
+
+| Error on the matched patch | 4188 stock → substitution | 12902 stock → substitution |
+| --- | ---: | ---: |
+| Linear composition HDR MAE | 0.12320 → 0.03878 | 0.03333 → 0.01137 |
+| Display RGB8 MAE | 21.723 → 7.705 | 18.365 → 6.499 |
+| Adjacent 625-pixel holdout display RGB8 MAE | 8.139 → 8.139 | 4.501 → 4.501 |
+
+Of the 612 patch pixels, 610 and 612 change in the composition
+attachment, with zero changes outside. The measured color
+improvement isolates the albedo contribution under both
+lighting conditions. This replay replaces a sparse set of
+inputs for attribution. Follow the actual RT1 writer to an
+independent material fix.
+[Local paired patch comparison](../../captures/research-figures/tarrey-paired-albedo-substitution.png).
 
 ###### Native local light contribution
 
