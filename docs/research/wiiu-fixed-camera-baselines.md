@@ -1932,6 +1932,17 @@ are `0x2F`. Bit 0x20 selects the Y response
 `p.y += 0.01 * n_local.y`, `v.y += 0.0005 * n_local.y`.
 [Vulkan footprint and gather rules](https://docs.vulkan.org/spec/latest/chapters/textures.html#textures-gather)
 
+The five fetch footprints change the depth values. All five
+triangles use the original center UV and point offsets
+`(0, 2/720)`, `(2/1280, 0)` and `(0, 0)` in x/z/w
+lane order. For each point use
+`linear_z * (−uv * U38.xy − U39.xy, 1)`. Compute
+`normalize(cross(Px − Pw, Pz − Pw))`, sum the five unit
+normals and set the view normal's axis signs to `(−,+,−)`
+before world conversion. This form matches the translated
+shader's register reduction on 100 synthetic depth vectors
+within 1.9e−8 in double precision.
+
 The GX2-to-Cemu constant mapping identifies bank 13 vec4
 2.w as `cus1[0x02C]` (open) and vec4 1.z as `cus1[0x018]`
 (sheltered). Bit 0x8 selects the sheltered value, which is
@@ -1948,6 +1959,16 @@ and produces XYZ MAE of 0.137, 0.110 and 0.142 µm.
 The maximum component error is 0.821 µm. The velocity-Y
 MAE is 2.0e−9 m per tick. The two particles at ages 132
 and 137 match their captured Y step within 1 µm.
+
+Run [the E12526 exporter](../../tools/research/export_field_haze_collision_tick.py)
+with `BOTW_FCSF_CAPTURE` set to the original 85916 RDC and
+`BOTW_FCSF_OUT` set to a new working directory. Use an existing
+temporary directory for RenderDoc logs. Then run
+[the CPU check](../../tools/research/validate_field_haze_collision_tick.py)
+with the exported `native-e12526-verified-copy.json` path.
+The exporter verifies the shader digest, emitter clock and
+copy ranges. The CPU check reports the slot counts and errors
+in meters and exits nonzero if the registered tolerance fails.
 
 ###### Collision history from frozen reference and viewer depth
 
