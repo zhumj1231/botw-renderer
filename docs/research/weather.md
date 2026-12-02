@@ -102,9 +102,19 @@ update. At `0x0383b77c/0x0383b784`, r28 forms the address
 pointer. The instructions at `0x0383c2dc/0x0383c2e0` form
 `0x13508`, and `0x0383c2e8` uses `lfsx` to read its float.
 `0x0383c2ec` supplies slot 14 to the setter at `0x0383c2f0`.
-This confirms the reader and leaves the state producer unresolved.
+This confirms the slot's reader. JP v208 also has a verified
+writer at `0x037860a4` within `0x03785eb4`. Its direct caller
+at `0x031fd310` reloads r3 from the same EffectMgr global.
+The writer adds `0x13508` to that object and stores the float
+1.0 loaded from `0x10318ed8` on one branch. Nearby instructions
+read the rain state and access the adjacent `+0x1350c` field.
+The branch condition and remaining producer paths still need
+verification before reconstructing the runtime VFog state.
 The Camera ELink Fog01 alpha of 0.125 is the curve output, which
 only bounds the property to its first plateau in the measured frames.
+Run [`verify_vfog_rpx.py`](../../tools/research/verify_vfog_rpx.py)
+against the local JP v208 update RPX to verify the instruction
+addresses and branch value.
 
 (The other indices: 0 pause, 1 slow, 5 time band, 11/12 ecosystem area /
 sound, 13 scene type `WorldMgr+0x530`, 23–25 fog/sensor, 28 player air
