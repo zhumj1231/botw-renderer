@@ -1236,6 +1236,15 @@ condition's broader terrain and foreground mismatch.
     The [experiment notes](wiiu-fixed-camera-baselines.md#factorial-test-for-emission-and-locational-lighting)
     include a rejected A/B whose no-light arm lost buildings when an
     incomplete model directory overlaid a full one.
+- [Tarrey road and Camera Fog01](../../captures/research-figures/tarrey-road-deferred-and-camera-fog.png)
+  starts with the same receiver cohort in both frames. A final-color
+  difference can come from the light accumulated before Scene Compose
+  or from a later alpha-weighted composite. Read the same HDR attachment
+  before and after each write. Then follow the reduced input back to
+  its individual producer draws. This isolates the near FieldHaze
+  layer that the Camera Fog01 control leaves out. The
+  [paired stage table](wiiu-fixed-camera-baselines.md#tarrey-paired-road-hdr-and-reduced-fog)
+  retains the daytime regression and the adjacent holdout.
 - [Snow-day conifer depth and appearance](../../captures/research-figures/snow-day-conifer-depth-and-appearance.png)
   puts the native material mask under the screenshot. Teal marks
   class-7 pixels whose camera-axis depths agree within 5 mm. Red

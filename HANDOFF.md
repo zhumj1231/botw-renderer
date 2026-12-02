@@ -50,6 +50,13 @@ route and 22 live ticks, day/night body RGB8 MAE improves from
 25.53/30.58 to 16.73/18.19. The 12-tick branch overexposes
 daylight. Derive the actor's activation lifecycle before
 enabling the variant by default.
+The [paired road HDR trace](docs/research/wiiu-fixed-camera-baselines.md#tarrey-paired-road-hdr-and-reduced-fog)
+locates two separate night-road deficits. The dominant local
+sphere lights are E11040/E11050 in 12902. The late blue haze is
+mostly `FieldHaze_Lv01/Haze_30` in the reduced-effect target.
+The three texture payloads and both GX2 shader hashes match.
+The Camera Fog01 control raises the full day error even as the
+night image improves, so keep it as a paired comparison.
 The [snow-day conifer controls](docs/research/wiiu-fixed-camera-baselines.md#snow-day-conifer-depth-and-radiance-attribution)
 trace a broader lighting residual at matched leaf depth. Authored
 transmission now drives the PS 120 receiver offset bit. The optional

@@ -227,6 +227,13 @@ case and measurements with the corresponding row and move on to the next
 largest visible difference. Pair acceptance is measured on both complete
 environment images.
 
+The [Tarrey paired road trace](wiiu-fixed-camera-baselines.md#tarrey-paired-road-hdr-and-reduced-fog)
+updates items 4, 6 and 7. It follows 624 shared terrain pixels
+through PreShading, LightPrePass, Scene Compose and the late
+depth-guided composite. Match the missing `FieldHaze_Lv01/Haze_30`
+contribution and the two dominant variant-102 lights. The phase
+control for Camera Fog01 still leaves the near-night road dark.
+
 The current [cube-terrain analyzer A/B](wiiu-fixed-camera-baselines.md#independent-cubemap-terrain-analyzer-across-the-three-pairs)
 changes item 3. The opt-in, live CubeMean path brings the
 133790 foreground MAE from 17.744 to 5.222 RGB8 codes and

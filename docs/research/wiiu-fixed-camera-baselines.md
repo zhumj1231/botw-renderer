@@ -7494,6 +7494,111 @@ differences. The selected 12902 probe at `(838,472)` is unchanged,
 even as the surrounding right-path rectangle improves.
 [Comparison and Pixel History method](experiment-appendix.md#drawcross-forward-overwrite).
 
+##### Tarrey paired road HDR and reduced fog
+
+Use the same 624 class-4 terrain pixels in the daylight and night
+captures and in the four independent-renderer arms. Match the native
+and viewer G-buffers within 5 mm of camera-axis depth, 4 RGB8 albedo
+codes per channel and 4° of normal angle. Intersect both capture times
+so a changing surface cannot masquerade as a lighting response.
+The primary rectangle is `[720,960) × [420,480)`. The adjacent
+`[745,950) × [480,565)` holdout retains 137 pixels. The two viewer
+light configurations share the camera and scene state within each
+frame. The off arm has no authored local lights. The on arm uses
+`--authored-local-lights --local-light-occlusion-bake`.
+
+| Native stage | 4188 | 12902 | Extent |
+| --- | ---: | ---: | --- |
+| PreShading | E11389 | E9763 | 640×360 in a 640×368 allocation |
+| Main Scene Compose | E12911 | E11236 | 1280×720 |
+| Reduced-effect upsample and blend | E13390 | E11757 | 1280×720 |
+| Display HDR consumer | E13867 | E12258 | 1280×720 |
+
+At main Scene Compose, PS10 reads the two-layer R11G11B10F
+light buffer. PS6 and PS7 supply reduced depth and normal guides.
+The viewer with authored lights enabled is already dark in the
+night cohort. The median viewer-minus-native linear HDR at Scene
+Compose is `(-0.0400, -0.0238, -0.0052)`. It reaches
+`(-0.0611, -0.0800, -0.0757)` at the display input. The only
+measured native HDR write in that interval that changes these
+624 pixels is the reduced-effect composite. Its mean RGB addition
+is `(0.02333, 0.02608, 0.00906)` by day and
+`(0.00631, 0.03450, 0.04994)` at night. The neighboring
+night holdout changes by less than 0.0007 in each mean channel.
+
+Both composite draws use PS0 RGBA16F effect, PS1 full R16F
+depth and PS2 half R32F depth. On the matching half-resolution
+samples, native 12902 E11636 (24 indices) raises the effect RGB
+by `(0.02941, 0.05238, 0.05963)` and lowers alpha by 0.11349.
+The subsequent E11744 Fog01 changes the same values by
+`(-0.00001, 0.00347, 0.00276, -0.01341)`. The two writers
+also occur in the day frame as E13330 and E13377. In daylight
+the 24-index draw has much less influence. These are before and
+after attachment values at nearest half texels. Final HDR uses the
+depth-guided sample and the effect alpha transmittance.
+
+The two standard camera masks both contain 38 native draws.
+| Frame | Update draw range | Copy to Fog01 input | Mask mean before → after | Earliest matching warmup |
+| --- | --- | --- | --- | --- |
+| 4188 | E11123–E11197 | E13363 | 1.45578 → 0.93854 | `240,6a69a5b8` |
+| 12902 | E9473–E9547 | E11640 | 1.43632 → 1.04696 | `218,59bbc398` |
+
+The published active masks match the 160×90 writer rectangles
+byte for byte. Each warmup reproduces all the active ages and
+random states. Additional clock/seed pairs fit the same records
+91 ticks apart. Stream-out E6201 and E5136 provide the sampled
+wind. A static warmup control holds the observed current wind
+for all ticks. It does not establish its past values.
+
+| Displayed RGB8 MAE | 4188 | 12902 |
+| --- | ---: | ---: |
+| Shared right-path cohort, authored lights on / camera fog off | 14.03 | 40.93 |
+| Same configuration with live Fog01, VFog 0.35 | 13.43 | 38.72 |
+| Live Fog01 plus matching phase and constant measured wind | 13.30 | 39.93 |
+| Adjacent holdout, fog off → live Fog01 | 8.45 → 9.37 | 3.61 → 3.98 |
+| Full frame, fog off → live Fog01 | 12.25 → 14.76 | 11.32 → 10.14 |
+
+The matching phase uses `BOTW_CAMERA_MASK_WARMUP`,
+`BOTW_CAMERA_MASK_WIND_HISTORY` and `--warm-precipitation`.
+The light-on control reduces the cross-time RGB8 response
+error from 32.45 to 31.05 codes in the main cohort. The live
+Fog01 control leaves the renderer defaults in place. The 24-index
+effect and the earlier Scene Compose residual require separate
+attribution.
+
+For the 24-index effect, the mip 0 payloads in PS0, PS1 and PS2
+match GameResident textures `98373450`, `6419935c` and
+`eba3e940` respectively. The exact two GX2 programs distinguish
+the close layer from the distant emitters that share these textures.
+Cemu transferable-cache entries
+`5c0a3a203ac0be14_0000000000000000` and
+`9d6a5c4960d67aa2_000000000001c24b` decode to SHA-1
+`01516f62f96a0794cdb78069a22145de4d8043d1` and
+`020916ca4d1175e8281259c4d9b69c2cdeb89`. Both match the baked
+`GameResident::FieldHaze_Lv01/Haze_30` emitter. The native draw
+contains six instances by day and seven at night. The fragment
+program also reads reduced depth and a cube-array view.
+
+Read the primary packed light attachment across individual native
+volume draws. At the chosen half-texels, the two leading variant-102
+lights are 4188 E12706/E12716 and 12902 E11040/E11050. The day
+draws contribute 0.464 and 0.761 mean linear red. The night draws
+contribute 0.581 and 0.699. The current light-on viewer keeps its
+median primary increment at zero in this cohort. In daylight a
+separate fullscreen pre-shading class draw (E11397) writes after
+E11389. Exclude that write when summing local-light increments.
+
+[Reference and live Fog01 crop comparison](../../captures/research-figures/tarrey-road-deferred-and-camera-fog.png).
+[Replay export](../../tools/research/export_tarrey_lighting_stages.py) reads
+linear HDR, the reduced inputs and each fullscreen draw in the
+late interval with `BOTW_TARREY_LATE_STAGES=1`.
+[The cohort scorer](../../tools/research/score_tarrey_lighting_stages.py)
+uses the original G-buffer exports from the local
+`tarrey-ground-stage-readback` directory. The complete stage sets,
+cohort scores and reduced-target ancestry are under local
+`tarrey-paired-hdr`. Keep the reference images and raw buffers
+with those local captures.
+
 #### Tarrey static-model emission units
 
 Baked object emission is expressed in frame units. `cpu_material`
