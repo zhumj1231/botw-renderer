@@ -287,6 +287,21 @@ remain open.
 [LightPrePass evidence](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188) ·
 [`validate_terrain_collision_rays.py`](../../tools/research/validate_terrain_collision_rays.py)
 
+### Emission masking in linear light
+
+Trace the sRGB sampler formats and each source coordinate at the
+writing draw before adjusting the emitted intensity. At Tarrey
+12902 E1906 the two emissive sources are independently sampled in
+linear light. A single-UV bake merged their encoded RGB values and
+then read the result as linear, raising the output. Decoding both
+inputs before multiplication improves the targeted window crop
+from 11.717 to 8.531 RGB8 codes. The native DebugPixel table and
+PS7 sampling-only A/B preserve the remaining secondary-UV and
+parallax differences.
+
+[Window crop before and after](../../captures/research-figures/tarrey-night-linear-emission.png) ·
+[Shader and replay measurements](wiiu-fixed-camera-baselines.md#linear-light-emission-masks)
+
 ## A7. Precipitation warmup and low haze
 
 The camera and world-clock freeze left `Time<Virtual>` stopped before
@@ -1063,3 +1078,31 @@ condition's broader terrain and foreground mismatch.
 [Rain haze, birth projection A/B](../../captures/research-figures/hillside-haze-ground-projection.png) ·
 [Effect and draw analysis](eft-shaders.md) ·
 [`trace_precipitation_draws.py`](../../tools/research/trace_precipitation_draws.py)
+
+## Latest composed environment comparisons
+
+- [Six registered frames](../../captures/research-figures/six-frame-current-controls.png)
+  compare native, independent and absolute displayed RGB8 difference.
+  Locate high-error areas in the third column, then compare the first
+  two columns to identify the visible cause. The reference retains the
+  player and HUD, so use scene-class and depth masks for causal analysis.
+- [Rain foliage weather A/B](../../captures/research-figures/hillside-live-foliage-weather.png)
+  keeps wind and atmosphere fixed. The clear row is a dry holdout.
+- [Composed snow night/day and near turf](../../captures/research-figures/snow-composed-foliage-haze-turf.png)
+  compares the live atmosphere and an independent close grass path.
+  The added blades improve visible coverage but increase the daylight
+  foreground pixel error because individual blades are displaced.
+- [Snow daylight cascade projection A/B](../../captures/research-figures/snow-day-cascade-projection-ab.png)
+  uses the same fixed camera on JP v208 frame 142924 and the same
+  environment in three viewer arms. Read across measured splits, live
+  near crop and all measured matrices to see why matching the distance
+  thresholds and the near projection leaves the main slope edge in place.
+  The original player remains shown for orientation and is omitted from
+  the six measured scanlines. See [the experiment table and score method](wiiu-fixed-camera-baselines.md#snow-day-cascade-projection-control).
+- [Snow-day clock precision and live cascades](../../captures/research-figures/snow-day-clock-and-live-cascades.png)
+  holds the live matrix builder, camera and split values fixed while
+  choosing three timestamps. Keep this follow-up with the earlier
+  matrix crossover figure. It resolves the competing light-direction
+  explanation for the same visible edge. The [clock study](wiiu-fixed-camera-baselines.md#snow-day-clock-precision-and-the-live-shadow-projection)
+  records the native and viewer event IDs, six edge samples, and
+  exact clock needed to rebuild the viewer variant.

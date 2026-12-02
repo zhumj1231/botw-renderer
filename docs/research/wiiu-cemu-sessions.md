@@ -177,7 +177,7 @@ $env:BOTW_TC_REPORT = Join-Path $env:TEMP 'botw-target-control.json'
 $env:BOTW_TC_REQUIRE_BACKGROUND = '1'
 $script = (Resolve-Path .\tools\research\renderdoc_target_control.py).Path
 $qrenderdoc = 'C:\Program Files\RenderDoc\qrenderdoc.exe'
-Start-Process -FilePath $qrenderdoc -ArgumentList ('--python="' + $script + '"') -WindowStyle Hidden -Wait
+& .\tools\research\run_renderdoc_replay.ps1 -RenderDoc $qrenderdoc -ReplayScript $script -Report $env:BOTW_TC_REPORT
 Get-Content -LiteralPath $env:BOTW_TC_REPORT
 ```
 
@@ -193,3 +193,16 @@ The second test kept another window in the foreground throughout the
 capture checks. It produced 4,126 draw calls and one Present at
 1280×720. Raw capture and report files are kept locally.
 [RenderDoc Target Control example](https://github.com/baldurk/renderdoc/blob/v1.x/docs/python_api/examples/renderdoc/remote_capture.rst)
+
+### Windows launcher stops before Python
+
+Check the fresh RenderDoc log for the `running …script.py` line.
+On the tested 1.38 installation, startup stopped on
+`Read invalid empty JSON data` while
+`%APPDATA%\qrenderdoc\UI.config` was zero bytes. After all
+QRenderDoc instances exited, moving just that empty file to a
+dated backup restored both a trivial script and the 133790
+capture replay through the repository runner. Retain the
+backup and protect any nonempty user configuration. The
+[startup source](https://github.com/baldurk/renderdoc/blob/v1.38/qrenderdoc/Code/qrenderdoc.cpp)
+shows the config load before script execution.

@@ -30,6 +30,60 @@ reduces HDR window clipping. Combining it with the measured 12902
 reduces whole presented error from 17.57 to 11.82 RGB codes. The
 daylight moisture control worsens the sky and the runtime baseline
 keeps its existing moisture selection.
+The [paired Tarrey DrawCross A/B](docs/research/wiiu-fixed-camera-baselines.md#paired-tarrey-drawcross-coverage)
+validates the night 12902 draw sequence as well as daytime. Each
+camera selects the same 22 terrain tiles. DrawCross reduces the
+near-path error on both frames when given these tile parameters.
+The [RPX tile-record audit](docs/research/wiiu-deferred-shading.md#jp-v208-cpu-cross-card-templates)
+now verifies the `0x02` corner flag. The raw baked height codes
+recover at most three of 22 tiles with the tested standalone gate.
+Trace the grid writer before connecting a live selector.
+
+The [hillside Camera VolumeMask A/B](docs/research/wiiu-fixed-camera-baselines.md#late-camera-volumemask-on-the-hillside-cliff)
+explains most of the light missing from the 78333 upper cliff.
+The [reduced-cloud comparison](docs/research/wiiu-fixed-camera-baselines.md#reduced-cloud-transmittance-before-volumemask)
+explains the dominant 85916 sky transmittance difference. The renderer
+uses its own pass with `-CloudCaptureState` and the measured scalar
+inputs exported by [the RenderDoc replay script](tools/research/export_wiiu_cloud_state.py).
+Keep the JSON fixtures under the ignored `captures/research-fixtures/` directory.
+Keep the registered phase control available while tracing live SkyMgr
+init and progression. Continue to compare terrain, vegetation and
+shadow after accounting for the atmosphere.
+
+The [hillside crown comparison](docs/research/wiiu-fixed-camera-baselines.md#maple-crown-coverage-across-the-hillside-pair)
+re-bakes the seven `Obj_TreeMaple_A` model units and registers
+two vectors of native wind state using `-RegisteredHillsideWind`.
+It matches the selected near-crown instance's projection in
+both weather frames within 0.002 px, with lower visual error.
+The [live foliage weather term](docs/research/wiiu-fixed-camera-baselines.md#live-weather-visibility-in-foliage)
+reproduces the attenuation measured in `Expand.A`. The rain crown
+crop improves from 18.9045 to 4.9833 RGB8 MAE. The snow-night full
+image improves from 14.4223 to 9.2167 under the registered controls.
+Four dry frames are bitwise unchanged. Continue tracing spatial
+Expand filtering and distinguish the snow-night main-view and cube
+contributions before adopting the full resolve.
+
+The [composed snow environment](docs/research/wiiu-fixed-camera-baselines.md#composed-snow-environment-and-turf-holdout)
+is the closest current pair. HUD-region-excluded RGB8 MAE is
+5.156 and 6.543. Added turf recovers visible near blades but
+worsens the foreground pixel score. The [142924 projection A/B](docs/research/wiiu-fixed-camera-baselines.md#snow-day-cascade-projection-control)
+reduces the selected boundary displacement from 9.333 to 2.167 px.
+The [live cascade builder](docs/research/wiiu-deferred-shading.md#live-perspective-middle-and-far-cascades)
+reprojects all 18 measured cascades within 2.68e−5 UV/depth in the CPU control.
+Use `--native-shadow-projection` with the matched split inputs.
+The [snow-day clock A/B](docs/research/wiiu-fixed-camera-baselines.md#snow-day-clock-precision-and-the-live-shadow-projection)
+shows that 09:05 misaligns the light direction. The precise
+09:06:03.814 live arm matches the six integer edge offsets of
+the matrix control and gives 6.3978 RGB8 MAE with HUD regions excluded.
+Continue the foreground coverage and replay-based shadow filtering
+checks separately.
+
+The Tarrey [linear-light emission bake](docs/research/wiiu-fixed-camera-baselines.md#linear-light-emission-masks)
+requires re-baking model masks. A targeted two-texture replacement
+improves the night window region and preserves the daytime image
+byte-for-byte. Secondary UV/parallax and separate texture filtering
+remain visible differences.
+
 The [terrain-summary control](docs/research/wiiu-fixed-camera-baselines.md#independent-terrain-summary-depth-control)
 rebuilds the E6069 depth blocker within 6.53 mm using the viewer's bake.
 Both 6,400-triangle templates, in their unsorted and Morton orders,
@@ -58,14 +112,53 @@ debugging can inspect the FCSF sampler operands and temporal recurrence
 without a global shader replacement. Follow the capture-side recurrence
 before adding the live per-particle visibility history.
 
+The opt-in `BOTW_FIELD_HAZE_SHADOW_TARGET=1` uses the existing
+cloud projector at LOD 0 and Bevy main-light cascades in ReducedFieldHaze.
+Its current-frame target reduces the snow-day mountain MAE from 19.409
+to 9.493 RGB8 codes, while matched snow-night and rain images are
+essentially unchanged. Keep the per-tick native history as a separate
+task. Run each weather A/B in a separate process so warmup environment
+variables cannot carry over.
+
+The [haze UV phase A/B](docs/research/wiiu-fixed-camera-baselines.md#current-snow-night-haze-alpha-and-radiance)
+identifies the common UV0 uniform chain in snow-night E13818
+and snow-day E13207. Use each capture's `VS[53].zw` inputs for
+the opt-in fixed-frame registrations. Phase matching improves
+the snow-night hotspot from 9.675 to 8.760 RGB8 MAE, the snow-day
+mountain crop from 9.493 to 8.553 with the current FCSF target,
+and the rain haze crop from 10.081 to 10.000. Keep runtime
+wind history and residual effect RGB as separate comparisons.
+
+The [cube-terrain analyzer A/B](docs/research/wiiu-fixed-camera-baselines.md#independent-cubemap-terrain-analyzer-across-the-three-pairs)
+matches the raw snow-night −Y depth before attributing its
+radiance gap. The opt-in `--cube-terrain-analyzer` reconstructs
+the achromatic cube-terrain ambient term from the live cube mean.
+The 133790 full frame improves from 12.568 to 8.355 RGB8 codes
+MAE. The 85916 rain control regresses from 8.992 to 9.153.
+With registered live haze, 133790 full-frame MAE is 6.658
+and the hotspot is 6.002. Keep the experiment opt-in and
+compare the rain holdout before changing the default.
+
 Prioritize the snow day/night pair. On the same renderer build, the
 turf probe improves the night foreground (17.745 to 15.790 RGB8 MAE
 in codes) but increases the daylight foreground error (7.433 to 7.566).
-Keep it opt-in and compare spatial eligibility and material input on
-both frames. Fixed-height centroid and bounds tests fail to reproduce all
+Keep it opt-in. The paired DrawTurf readback finds the same
+75 draw ranges and root/tip values at 142924 and 133790.
+`BOTW_SNOW_TURF_FACING=1` is an optional camera-facing/slope
+control. A brighter trial tip regressed both frames and was removed.
+Use the paired native-dropout masks and the viewer render controls
+to locate geometry and light disagreements, then trace the runtime
+submission before enabling the probe. Fixed-height tests fail to reproduce all
 65 submitted Morton sub-bins. The rain cutout retest already has a fresh
 local viewer capture. Use its preshade normal input, not the output RT0,
 to check material flags before modifying receiver classification.
+
+Use the [hillside daylight Expand red crossover](docs/research/wiiu-fixed-camera-baselines.md#hillside-daylight-expand-red-crossover)
+to separate static shadow error from missing actor coverage. At 78333,
+98.9% of the severe near terrain samples fall near two visible actors.
+The native shadow-map Pixel History and projected PostVS bounds identify
+skinned caster draws at both locations. Keep those differences in the
+whole-image ledger while actor rendering stays paused.
 
 The hillside rain [wetness readback](docs/research/wiiu-fixed-camera-baselines.md#rain-terrain-cover-and-the-wetness-residual)
 separates the depth-of-sky quarter map, cover gate and noise pulse.

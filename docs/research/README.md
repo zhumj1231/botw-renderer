@@ -111,7 +111,7 @@ rejected hypotheses and reproduction notes to the seven research items.
 Start with the [pixel-difference heatmap method](experiment-appendix.md#a0-pixel-difference-heatmaps-for-registered-images)
 to compare registered screenshots or pass readbacks.
 
-**Checkpoint: 2026-11-29.** None of the three fixed-camera pairs below has
+**Checkpoint: 2026-12-02.** None of the three fixed-camera pairs below has
 met end-to-end visual acceptance. This table covers representative outdoor
 paths. Long-displacement and moving-camera tests apply to streaming and
 view-dependent modules. Native hardware performance needs separate measurements.
@@ -219,14 +219,36 @@ player. The visual priorities below refer to the environment pass.
 
 | Pair | Next high-impact comparison | Deferred differences and evidence |
 | --- | --- | --- |
-| Snowy slope night / day | Use the registered cloud offset in 142924 as a control for the live phase. The foreground snow's 8-bit RGB MAE drops from 65.73 to 7.14 with this single override. | Ground-cover density and short-grass tint remain distinct in daylight. Night screenshots now warm only the selected snow emitter. Snowflake appearance and low haze remain open. In the live Effect_Flat build, enabling the shared turf probe improves the night foreground MAE from 17.745 to 15.790 RGB8 codes and moves the daylight foreground from 7.433 to 7.566. Keep the probe opt-in and trace native spatial selection. Cloud phase drift is verified for the measured earlier frame, with the initial phase still open. [Snowy daylight control](wiiu-fixed-camera-baselines.md#snowy-daylight-cloud-phase-priority) |
-| Hillside clear / rain | Compare coverage and lighting of the foreground ground cover, then check whether the hill and tree contrast changes with the atmosphere inputs held fixed. | The matched rain Effect_Flat A/B changes the Link-excluded ROI from 7.873 to 7.812 RGB8 MAE. Rain haze and near-rain HDR coverage remain open. The dual-UV rock now has P90 normal error of 0.281° in clear and rain. Keep the roughly 5% unmatched native rock writes, other variants and final lighting differences in the follow-up. [Rock sampler comparison](wiiu-fixed-camera-baselines.md#authored-fmat-sampler) |
-| Village clear day / clear night | The [static-model emission correction](wiiu-fixed-camera-baselines.md#tarrey-static-model-emission-units) reduces window clipping. The [night fog input control](wiiu-fixed-camera-baselines.md#tarrey-night-ad-hoc-fog-input) reduces the ridge error from 24.54 to 8.83 RGB codes. The [E11040 night light control](wiiu-fixed-camera-baselines.md#night-local-light-replay-at-e11040) reaches HDR through both attachments and improves the lamp crop. Trace the remaining window emission and recover multi-light runtime state. | The [daytime DrawCross tile control](wiiu-fixed-camera-baselines.md#tarrey-daytime-ground-cover-comparison) recovers visible ground cover. An independently calculated distance code matches 18/19 partial tiles at 256 endpoint scale. Tile eligibility and live submission remain open. Some window and prop-light contrast is independent of the projected shadow comparison. [Two-layer local lighting](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188) |
+| Snowy slope night / day | Register the cloud phase and enable the FCSF current-target diagnostic in 142924. The mountain ROI improves from 19.409 to 9.493 RGB8 codes MAE; the next largest measured environment residual is foreground snow and turf. | Ground-cover density and short-grass tint remain distinct in daylight. Night screenshots now warm only the selected snow emitter. Snowflake appearance and low haze remain open. In the live Effect_Flat build, enabling the shared turf probe improves the night foreground MAE from 17.745 to 15.790 RGB8 codes and moves the daylight foreground from 7.433 to 7.566. Keep the probe opt-in and trace native spatial selection. Cloud phase drift is verified for the measured earlier frame, with the initial phase still open. [Snowy daylight control](wiiu-fixed-camera-baselines.md#snowy-daylight-cloud-phase-priority) |
+| Hillside clear / rain | Compare static ground cover and hill/tree contrast with atmosphere fixed. The [78333 near-shadow audit](wiiu-fixed-camera-baselines.md#hillside-daylight-expand-red-crossover) locates the severe misses near the two on-screen actors and verifies sampled skinned casters. | The matched rain Effect_Flat A/B changes the Link-excluded ROI from 7.873 to 7.812 RGB8 MAE. Rain haze and near-rain HDR coverage remain open. The dual-UV rock now has P90 normal error of 0.281° in clear and rain. Keep the roughly 5% unmatched native rock writes, other variants and final lighting differences in the follow-up. [Rock sampler comparison](wiiu-fixed-camera-baselines.md#authored-fmat-sampler) |
+| Village clear day / clear night | The [linear-light emission bake](wiiu-fixed-camera-baselines.md#linear-light-emission-masks) reduces the night window MAE from 11.717 to 8.531 RGB8 codes and preserves the day image. The [night fog input control](wiiu-fixed-camera-baselines.md#tarrey-night-ad-hoc-fog-input) reduces the ridge error from 24.54 to 8.83 RGB codes. The [E11040 night light control](wiiu-fixed-camera-baselines.md#night-local-light-replay-at-e11040) reaches HDR through both attachments and improves the lamp crop. Trace the remaining window emission and recover multi-light runtime state. | The [daytime DrawCross tile control](wiiu-fixed-camera-baselines.md#tarrey-daytime-ground-cover-comparison) recovers visible ground cover. An independently calculated distance code matches 18/19 partial tiles at 256 endpoint scale. Tile eligibility and live submission remain open. Some window and prop-light contrast is independent of the projected shadow comparison. [Two-layer local lighting](wiiu-fixed-camera-baselines.md#lightprepass-two-layer-draw-in-frame-4188) |
 
 Once a difference has little remaining visible impact, keep its failing
 case and measurements with the corresponding row and move on to the next
 largest visible difference. Pair acceptance is measured on both complete
 environment images.
+
+The current [cube-terrain analyzer A/B](wiiu-fixed-camera-baselines.md#independent-cubemap-terrain-analyzer-across-the-three-pairs)
+changes item 3. The opt-in, live CubeMean path brings the
+133790 foreground MAE from 17.744 to 5.222 RGB8 codes and
+the full frame from 12.568 to 8.355. The rain holdout regresses
+0.161 RGB8 codes. Keep the path opt-in and compare matched
+emitter states before revisiting the default. Overall
+fixed-camera acceptance remains 0/3.
+
+The hillside atmosphere work advances items 4 and 5. The
+[Camera VolumeMask dropout](wiiu-fixed-camera-baselines.md#late-camera-volumemask-on-the-hillside-cliff)
+isolates the late component of the clear cliff difference. A
+[separate reduced-cloud control](wiiu-fixed-camera-baselines.md#reduced-cloud-transmittance-before-volumemask)
+reduces rain sky transmittance MAE from 0.81957 to 0.01167 on the
+half-resolution crop. Standalone clear and rain screenshots both
+improve with the corresponding measured inputs. Item 6's
+[live foliage weather term](wiiu-fixed-camera-baselines.md#live-weather-visibility-in-foliage)
+brings the rain crown from 18.9045 to 4.9833 RGB8 MAE, and the
+full snow-night frame from 14.4223 to 9.2167 under the same
+registered controls. Four dry frames are pixel-identical. The
+clear crown's 14.4539 RGB8 MAE and the spatial Expand filter
+remain open. Compare the remaining SkyMgr and VolumeMask inputs.
 
 ## Baseline for repeated comparison
 

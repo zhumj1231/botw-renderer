@@ -525,14 +525,38 @@ at tile `+0x0f` is at least 8. The initialization at
 `0x03924ef0` clears the distance and the nested selector.
 The JP v208 writer initializes a scratch flag byte to `0x18`
 at `0x0391dc2c–0x0391dc38`. In the audited four-corner branch,
-`0x0391deb8–0x0391def0` takes the cross case only when all four
-addressed corner words are nonzero. At `0x0391e0e8`, `0x12`
+`0x0391deb8–0x0391def0` calls the case with argument 2 only when
+the `0x02` bit of the first halfword is set at all four corners.
+Each `rlwinm.` rotates the bit to the least significant position
+and masks out the others. The corner addresses index a 4-byte
+grid relative to owner `+0x49098`; the first load is `lhz`.
+The earlier interpretation treated the full halfword as the
+predicate. At `0x0391e0e8`, `0x12`
 is a mask on that scratch byte. `0x03923880` requires every
 bit in the mask, using AND, XOR and count-leading-zero. The
 previous check excludes the `0x20` bit. If both pass,
 `0x0391e0f8–0x0391e100` increments the tile's eligibility byte.
 The complete corner-data producer, alternate branches and
 the counter's lifetime remain open.
+
+The grid is explicitly passed to the tile reset routine at
+`0x0391cb34–0x0391cb6c`. At `0x0392502c–0x03925044` that
+routine zeroes each record's halfword and third byte, with a
+0xec-byte row step (59 records of four bytes). Two later
+writes clear bit `0x02` with AND `0xfffd`, at
+`0x0391d894–0x0391d8ac` and `0x0391dbac–0x0391dbb4`.
+These are reset and invalidation paths. The setter of bit
+`0x02` and the source data are still being traced.
+
+Testing raw baked terrain words as a standalone replacement gate
+selects only 1–3 of 22 drawn Tarrey tile origins. The test uses the
+four 10 m tile corners, nearest baked samples with LOD caps 6–8
+and three lattice phases, plus a rounded bilinear height candidate.
+Non-submitted neighbors also frequently pass the same four-bit test.
+This rules out the attempted standalone height-code predicate.
+The native caller has additional paths, and the test does not
+identify the grid's original writer. Local distributions and
+per-origin values are in `drawcross-audit/raw-eligibility-4188.json`.
 
 The distance helper `0x03923868` branches to `0x03c6fd44`.
 Paired-single loads and subtraction produce the XYZ deltas.
@@ -892,6 +916,59 @@ It writes all eight pairs in the matrix field with
 The pre-write projection calculation and the final matrix
 operation still need to be decoded before testing a live builder.
 
+##### CPU composition, crop and perspective parameters
+
+In JP v208, the last two paired-single blocks write
+
+```text
+cascade_from_world = G × B × A
+A = record[+0x0f4], an affine 3×4 matrix with implicit row (0,0,0,1)
+B = record[+0x0244], a 4×4 crop/projection matrix
+G = ( 0.5   0.0  0.0  0.5 )
+    ( 0.0  -0.5  0.0  0.5 )
+    ( 0.0   0.0  0.5  0.5 )
+    ( 0.0   0.0  0.0  1.0 )
+```
+
+At `0x03b0fe6c..0x03b0ff40` the paired instructions form
+`B × A` and store the row-major result at `+0x284`. The
+implicit row is supplied by the loaded pair `(0,1)` at
+`0x10370718`. The call at `0x03b0ff44` replaces that result
+in place with `G × (B × A)`. The constructor at `0x03b10fd4`
+initializes the BSS matrix `G` at `0x10597a3c`; its stores start
+at `0x03b1103c`. It maps forward clip space to homogeneous UV
+and forward depth, including the texture Y flip. The renderer
+converts that sampling convention back to reverse-Z raster clip
+when applying a fixture. Run
+[`verify_cascade_matrix_products.py`](../../tools/research/verify_cascade_matrix_products.py)
+with the local JP v208 RPX. The two instruction blocks match
+noncommuting synthetic matrix products in the order shown above.
+
+The upstream `0x03b0de80` copies an initial projection from the
+record's `+0x124` and calls `0x03b14534` for six bounds. If any
+axis has a minimum greater than its maximum, the method leaves
+`B` untouched. Otherwise it forms a row-major crop `C` and writes
+`B = C × projection`. The usual crop maps each interval
+`[lo,hi]` to `[-1,1]` using `2/(hi−lo)` and
+`−(hi+lo)/(hi−lo)` at `0x03b0e0ec..0x03b0e1dc`. Mode 2 with
+the `+0x560` flag adjusts the XY bounds and quantizes their offsets.
+The helper at `0x03b0ddf8` returns `floor(t × s)/s` for positive
+grid scale `s`. The actual modes, flags and bounds passed by the
+six capture conditions still need to be matched.
+
+In mode 0 a successful `0x03b0cd60` call first prefixes a
+perspective transform to the initial projection. The near
+parameter at `0x03b0db6c..0x03b0dbd4` is
+`d / (f − n) × (n + sqrt(P))`. Here `d` is the prior
+`f27` interval and `n` and `f` are the sorted values from
+negated transformed Z. The product `P` uses two nonnegative
+depth values after the `+0xe0` and `+0xf0` record limits and
+the absolute per-side margins. Paired with the far argument
+`near + d`, the expression is consistent with a LiSPSM-style
+warp after clipping. The receiver/caster volume construction
+and live input margins are the remaining evidence needed to
+predict the native matrices from the scene.
+
 Pass a candidate report with the same matrix schema as the final
 argument to `compare_cascade_crop.cjs` to compare values instead
 of containment alone. The comparison uses each native split's eight
@@ -901,6 +978,92 @@ uniform scale of 2.5 on all four rows reproduces the reference
 to within 1e-12 on all six frames. Raising only the perspective
 divider's constant term by 10% raises the maximum U error for
 each outer cascade to between 0.047 and 0.095 on the same frames.
+
+#### Live orthographic near cascade
+
+Let `F=(0,0,-1)` be the view-forward axis and `L` the main-light ray
+direction in camera view space. The near projection axes are
+`X=normalize(L×F)`, `Z=-normalize(L)` and `Y=Z×X`.
+Transform the eight corners of the perspective frustum with
+depth interval `[cameraNear, split0 + 0.5 m]` into those axes.
+Use their componentwise minima and maxima for an orthographic
+crop. Positive X and Y map to increasing raster clip X and Y,
+and positive Z maps to increasing reverse depth. The game-space
+conversion uses flipped V and forward depth as above.
+
+Using the observed light direction and split as input, the crop
+matches all six Wii U frames within 2.68e−5 in projected UV/depth,
+over eight unexpanded split corners and two asymmetric interior
+points each. The four weather-frame crop endpoints differ by at
+most 0.37 mm from the values recovered from the native matrices.
+The near row does not establish the outer frustum margins.
+
+```text
+node tools/research/compare_cascade_crop.cjs STAGES_JSON 50 1.7777777777777777 1 --native-projection
+```
+
+Pass either `runtime-cascade-inputs-4188-12902.json` or
+`runtime-cascade-weather-inputs.json` as the stage report.
+The opt-in `--native-near-shadow` installs this crop after the
+Bevy update and before caster frustum culling. It uses the actual
+camera frustum and current directional light. Pass the observed
+splits separately with `--shadow-cascades` for a fixed-frame control.
+The two outer projections, the shadow-map allocation and Bevy
+bias metadata follow their existing paths.
+
+#### Live perspective middle and far cascades
+
+The perspective model shares the near light basis. Its crop
+ranges are `[split0 − 1, split1 + 1]` and
+`[split1 − 2, split2]` metres for the middle and far cascades.
+The lower end cannot precede the camera near plane in
+the viewer. Their orthographic Y bounds from these corners
+agree with the native support planes, measured by solving
+the captured warp at raster clip Y = ±1. Reusing the near
+cascade's 0.5 m margin produces inconsistent bounds.
+
+For a crop range `[a,b]`, compute the light-space Y extrema
+`yLo,yHi` and set `Fy=dot(F,Y)`, `Fz=dot(F,Z)`.
+The intersection of the near eye plane and the low Y
+support plane at X = 0 supplies `z0`. Walk along +Y to the
+upper support plane to establish its camera depth.
+
+```text
+z0 = (a − Fy*yLo) / Fz
+effectiveFar = min(b, a + Fy*(yHi − yLo))
+warpNear = (a + sqrt(a*effectiveFar)) / Fy
+w = y + warpNear − yLo
+warpedPoint = (x/w, 1/w, (z−z0)/w)
+```
+
+Project the eight light-space frustum corners with that function.
+Their componentwise extremes supply the crop. Warped X maps
+from +1 to −1, the reciprocal-W axis maps from −1 to +1, and
+the centered light-depth axis maps from 0 to 1 in the viewer's
+reverse-Z clip convention. This is a Light Space Perspective
+Shadow Maps parameterization. In these captures the near
+anchor, upper clamp and expanded frustum enforce the observed
+rather than the general paper defaults. [Wimmer et al., revised LiSPSM paper](https://www.cg.tuwien.ac.at/research/publications/2004/Wimmer-2004-LSPM/Wimmer-2004-LSPM-Revised%20version.pdf)
+
+The independent double-precision checker above recomputes
+all three projections for 4188, 12902, 78333, 85916, 133790
+and 142924. Across all 18 cascades it differs by at most
+2.68e−5 in UV/forward depth over eight disjoint split corners
+and two asymmetric interior points each. The maximum for
+the 12 perspective projections alone is 2.12e−5. The nominal
+outer split distances with no expansion, or the perpendicular
+paper near formula applied directly to those splits, both
+miss the measured denominator.
+
+The standalone `--native-shadow-projection` builds all three
+from the current camera and directional light. It uses the
+configured split distances, including `--shadow-cascades` in
+fixed-frame experiments. In nearly aligned and nearly
+perpendicular cases where the support-plane solve becomes
+ill-conditioned, the outer cascades keep the host's existing
+orthographic projections. The six measured cameras do not
+exercise those limits. Shadow allocation, caster content,
+filtering and bias remain independent comparisons.
 
 #### Fixed-camera projection and caster check
 

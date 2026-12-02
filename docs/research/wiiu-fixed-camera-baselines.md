@@ -113,6 +113,542 @@ largest full-frame error, with mean signed RGB error
 a major part of that visible error. Recover the upstream live input
 before treating its camera-specific setting as a general fix.
 
+#### Current six-frame reproduction
+
+The 2026-12-02 Windows Vulkan rerun uses observed moisture,
+warmed precipitation, terrain clipmap height, registered snow
+wind and cube face 0 for all six captures. The snow-day frame
+registers cloud offset. Specialized fixture and weather
+diagnostics are disabled.
+
+| Pair | Frame | Full MAE (RGB8 codes) | HUD-excluded MAE (RGB8 codes) |
+| --- | --- | ---: | ---: |
+| Tarrey | 4188 | 13.424 | 12.228 |
+| Tarrey | 12902 | 11.915 | 10.529 |
+| Hillside | 78333 | 15.244 | 13.836 |
+| Hillside | 85916 | 8.992 | 8.142 |
+| Snow | 133790 | 12.568 | 11.146 |
+| Snow | 142924 | 9.936 | 7.803 |
+
+The observer flags are `-WarmPrecipitation -ObservedMoisture
+-RegisteredSnowWind -TerrainClipmapHeight -CaptureCubeFace 0`.
+The primary report and image sheet are under `current-six-reference`.
+The ground-cover and local-haze mismatches remain visible. Actor
+and shadow differences also remain in the full-frame metric.
+Overall fixed-camera acceptance is 0/3.
+
+##### Hillside right-slope short-grass color control
+
+Run the hillside pair with the cubemap terrain analyzer
+option held on and switch only `BOTW_GRASS_COLOR=data`.
+This makes the short-grass shader fall back to its baked
+species/map color instead of the live material color grid.
+
+| Region | 78333 stock → baked RGB8 MAE | 85916 stock → baked RGB8 MAE |
+| --- | ---: | ---: |
+| Full frame | 15.023 → 15.002 | 9.153 → 9.124 |
+| Right slope, [1120,1280) × [360,450) | 28.004 → 28.004 | 5.473 → 5.473 |
+| Right slope, [1120,1280) × [450,540) | 27.360 → 27.436 | 8.798 → 8.696 |
+| Upper sky check, [240,880) × [10,100) | 11.614 → 11.614 | 5.824 → 5.824 |
+
+The clear upper slope still has a +38.09 RGB8 green-channel
+bias and changes by at most two codes per pixel in the
+test. Changing the short-grass color source does affect other
+areas, including 34,181 pixels over two codes on the clear
+frame. It does not explain that slope's visible green.
+Keep the live material color path and inspect receiver class,
+material albedo and large-scale lighting on the right slope.
+Local report: `hillside-grass-baked-color-ab/paired-results.json`.
+
+The archived full-resolution RT0 comparison explains most of
+the right-slope signal. In the upper crop 9,006 of 14,400
+pixels are native class 8 and viewer class 4. Their presented
+green-channel bias is +55.89 RGB8 codes. The 3,583 shared
+class-4 pixels have signed green bias −0.19. The lower crop
+contains 7,685 class-8/class-4 pixels and 6,495 shared class-4
+pixels, with green biases +58.44 and −0.78 respectively.
+Defer the native character surface cohort with actor drawing.
+Reranking the remaining scene points to the left cliff and
+the background foliage. The upper left-cliff region
+[0,160) × [210,270) includes 8,100 native-class-4 pixels
+whose viewer RT0 is zero. Its presented MAE is 33.48 RGB8
+codes on those samples. Identify the actual viewer writer
+before attributing that residual.
+
+All 8,100 samples carry the field-object tag in the archived
+viewer normal prepass. Of these, 7,727 match native depth
+within 2 cm. Native Pixel History identifies E3385 and E3481
+over the upper cliff. They use the same repeated texture pair
+as the previously audited E3414 dual-UV material. Viewer
+opaque Pixel History identifies the field-object forward
+shader `ResourceId::34725`. On 7,725 matched pixels reached
+by the existing viewer shader probe, mean linear albedo is
+(0.09435, 0.04627, 0.03361) native and
+(0.10310, 0.05024, 0.03597) viewer. Bypassing shared
+pre-shading in that archived viewer run moves presented MAE
+from 35.459 to 35.310 RGB8. Much of this difference survives
+the branch switch. Compare the native and current viewer
+visibility and ambient inputs on those receivers.
+
+The dual-UV capture writes the viewer's field-object cohort
+in E23330, instance code 5. E23329 is the preceding
+terrain-only draw, instance code 4. Its zero values at the cliff
+are an intermediate state. After both draws, mean half-resolution
+Shadow red is 0.3224 in the viewer and 0.3356 in the native
+capture on the depth-matched cliff cohort. Pixelwise MAE is
+0.1111. Grouping pixels by Shadow red shows that the large HDR
+gap also exists where both are shadowed. In 3,520 pixels where
+both samples are below 0.05, mean linear HDR RGB is
+(0.11878, 0.10054, 0.08040) native and
+(0.06865, 0.05695, 0.04772) viewer. This limits the share
+attributable to the visibility mismatch alone.
+Local reports: `cliff-depth-and-class.json`,
+`cliff-material-light-inputs.json` and
+`cliff-shadow-group-attribution.json` in
+`hillside-grass-baked-color-ab`.
+
+##### Late Camera VolumeMask on the hillside cliff
+
+At native E15039 the field composition finishes the opaque
+lighting on the cliff. PS10 layer 0, PS11 and PS13 agree with
+the earlier Pre-Shading readback on the matched pixels.
+Removing the second PS10 lookup leaves the 7,727-pixel
+cliff cohort unchanged. In the 3,520 pixels shadowed on both
+sides, suppressing the native reflection term changes mean
+HDR red by 0.00348. Neither explains the main illuminated haze.
+
+Native E15817 writes a 480-index mesh to the 640×368
+RGBA16F reduced effect target. PS9 reads a 160×90 R16F
+mask. This is the Camera VolumeMask fog route also observed in
+[3830](wiiu-paired-tarrey-3830.md#camera-relative-mask-emitter).
+E15821 copies the valid 640×360 area, and E15830 composites it
+with the full and half depth guides using `One, SrcAlpha`.
+The other reduced-effect producers leave the cliff cohort's
+half-resolution inputs at RGB zero and alpha one before E15817.
+That draw adds mean RGBA (0.07820, 0.06514, 0.04400, −0.05097).
+The E15830 composite adds mean HDR RGB (0.07447, 0.06241, 0.04093)
+to the matching full-resolution cliff samples.
+
+Disable only E15817's fragment shader. Compare the original
+8-bit presented target at E17434 and require exact round-trip
+and restoration. The stock output matches the original
+baseline image pixel for pixel. Removing the volume draw
+changes 684,574 of 921,600 pixels by more than two codes,
+with 7.862 RGB8 codes mean absolute image change. The upper
+cliff changes by 23.753 and the upper sky by 10.390 codes.
+
+Use the existing live renderer with
+`BOTW_HAZE_LIVE=0.35`, `-WarmPrecipitation`, observed
+moisture, terrain clipmap height, and the cube analyzer option.
+The test runs the authored Camera ELink emitters, mask
+and depth-guided composite with its own resources.
+
+| Viewer condition | Upper cliff 78333 RGB8 MAE | 78333 full | 85916 full |
+| --- | ---: | ---: | ---: |
+| Volume disabled | 31.145 | 15.023 | 9.153 |
+| VFog 0.35 | 14.952 | 12.364 | 10.534 |
+| VFog 0.70 | 22.396 | 17.971 | — |
+| VFog 1.00 | 34.801 | 24.611 | — |
+
+The shader's vertex row 6.x supplies Sem4.x and reads as
+0.125 in 78333 E15817, 85916 E13565, 142924 E13225, 4188
+E13377 and 12902 E11744. Those frames agree with the first
+plateau of the ELink curve. Measure how the R16F mask
+changes across those scenes and recover the activation
+history before choosing a runtime default. The clear-frame
+diagnostic also increases the background foliage error.
+[Native dropout and viewer comparison](../../captures/research-figures/hillside-omitted-volume-mask-ab.png).
+Local reports include `cliff-native-volume-dropout-scored.json`,
+`native-volume-sem4-writer.json` and `hillside-volume-live-scores.json`.
+
+##### Reduced-cloud transmittance before VolumeMask
+
+In 85916, use the half-resolution sky crop x=[120,440), y=[5,50).
+Mean transmittance before VolumeMask is 0.05024 in the original and
+0.86981 in the independent renderer. Recover the Fog source alpha
+per pixel as `1 - A_after/A_before` on valid nonzero samples.
+Its mean is 0.05434 at original E13565 and 0.05257 at viewer E21184.
+The large sky transmittance difference is already present upstream.
+
+Original E13005 and E13009 each draw 1,656 cloud-dome indices,
+after the reduced target was cleared to alpha 1. At (320,22)
+they leave alpha 0.21631 and 0.03180 respectively. The intervening
+particle draws preserve that sample before VolumeMask. Viewer E21151
+composites the two layers and leaves alpha 0.91064. All three
+512×512 BC4 base, alternate-base and noise textures have identical
+level-0 SHA-256 digests on both sides. The paused viewer initializes
+the texture blend rates to (0,0), while the original uses
+(0.42324,1). Scroll, noise phase and the effective cloud shape
+vary independently. Both original rain layers use density 0.57551
+and alpha threshold 0.79342.
+
+Use viewer E21151 to change the reduced-cloud inputs in isolation.
+Keep the camera, geometry, textures, depth, Fog and downstream
+composition. The unchanged Vulkan GLSL round-trip and restoration
+are byte-exact. E22427 is the offscreen screenshot color attachment
+and agrees with the saved viewer PNG. The visible swapchain is black
+in this screenshot run.
+
+| Viewer input control, 85916 | Reduced sky alpha MAE | Sky crop RGB8 MAE | Full image RGB8 MAE |
+| --- | ---: | ---: | ---: |
+| Stock clouds, VFog 0.35 | 0.81957 | 8.470 | 10.534 |
+| Density, alpha coefficient and threshold | 0.26539 | — | — |
+| Shape, including height, texture scale and distortion | 0.17086 | 3.321 | 9.441 |
+| Base and noise scroll only | 0.63192 | — | — |
+| Texture blend only | 0.19150 | — | — |
+| Scroll and texture blend | 0.04866 | 3.795 | 9.531 |
+| Shape, scroll, blend and density spot | 0.01167 | 3.730 | 9.316 |
+
+The presented sky crop excludes the HUD at x=[400,880), y=[10,100).
+The remaining RGB error includes cloud radiance and composite
+differences. Shape alone gives a lower presented sky RGB error
+despite a larger transmittance error. Keep both measurements
+when evaluating the path.
+
+The independent renderer accepts `--cloud-capture-state <json>` for
+the main view's reduced buffer. Run
+`render_fixed_baselines.ps1 -Frame <id> -CloudCaptureState <json>`
+with the fixture for frame 78333 or 85916. Run
+[`export_wiiu_cloud_state.py`](../../tools/research/export_wiiu_cloud_state.py)
+with the standard RenderDoc replay launcher. Set `BOTW_CLOUD_CAPTURE` to the
+original RDC, `BOTW_CLOUD_FRAME` to its frame ID and `BOTW_CLOUD_STATE_OUT`
+to `captures/research-fixtures/wiiu-cloud-state-<id>.json`. The local fixture
+stores two layers of scalar inputs and UV offsets. The renderer evaluates
+its own dome, textures, light, depth and later passes. The fixture
+leaves the cube-capture material and the cloud-shadow projector
+on their regular inputs. Recovering the corresponding live SkyMgr
+phase and weather state remains open. Local replay reports are
+`85916-viewer-cloud-uniform-ab-scored.json` and
+`85916-viewer-cloud-presented-ab-scored.json`.
+
+For 78333, the corresponding native producers are E15291 and E15295.
+Recycle the capture uniforms by reading the remapped VS and PS
+blocks at the four draws. VS row 0.xy supplies base scroll, row 1
+the density spot, row 13.y the dome height, row 17.w the base texel
+scale and row 18.x the texture blend endpoint or fraction.
+PS row 8.yz is distortion and density. Combine PS row 7.xyz with
+row 8.w for noise offsets. Rows 12.yz (four textures) and 10.yz
+(two textures) supply the normalized alpha multiplier and threshold.
+Multiply the former by 1 minus threshold for the fixture's unnormalized
+`alpha_mul`.
+
+[Rain cloud alignment and transmittance](../../captures/research-figures/hillside-rain-cloud-state-ab.png).
+
+Fresh standalone Vulkan screenshots with VFog 0.35 compare the same
+executable and camera with and without the cloud state input.
+
+| Frame | Full image RGB8 MAE, control → registered | HUD-free sky RGB8 MAE, control → registered |
+| --- | ---: | ---: |
+| 78333 clear | 12.043 → 11.673 | 3.174 → 1.837 |
+| 85916 rain | 10.534 → 9.316 | 8.470 → 3.730 |
+
+The rain screenshot reproduces the GPU replay within 0.001 RGB8
+MAE. With the VolumeMask path disabled, the registered results
+are 15.393 for clear and 9.052 for rain. Keep both arms so local
+improvements in the sky can be compared with changes elsewhere.
+After excluding the HUD and the skinned class cohort, the
+remaining right background x=[1120,1280), y=[180,270) has
+19.60 and 19.99 RGB8 MAE in the registered screenshots. This
+region is about 87% class-7 foliage in each original.
+
+##### Maple crown coverage across the hillside pair
+
+The right crown crop x=[1120,1280), y=[180,270) is bitwise
+identical with the viewer's billboards on or off. Native Pixel
+History at (1180,212) and (1205,238) points to E4329 in 78333
+and E2946 in 85916. Each draw uses 2,772 indices, the same
+class-7 fragment shader and three 256² textures. The
+normalized u32 index payload matches the viewer mesh on
+all 2,772 indices. Similar broadleaf meshes reuse this
+connectivity. The native model translation
+`(3139.2114, 306.7827, -1665.8274)` selects the placed
+`Obj_TreeMaple_A_LL_01` from the region's I-3 placement
+table. The matched instance is viewer E23354 instance 0 in
+78333. Without wind, the mean projected error is 2.966 px
+and the mean absolute camera-axis error is 0.151 m.
+
+Re-bake only the seven `Obj_TreeMaple_A` model units used by
+the regional bake. Install those GLBs in an alternate asset
+root and reuse the original textures and map. The current bake
+retains the authored intensity 0.15 and `_WIND_WEIGHT` in the
+`Mt_Treeleaf_00` crown. Run the same baseline with the wind
+flag off and with `-RegisteredHillsideWind`, which uses the
+native VS rows 0 and 2 for each frame. Hold `-CloudCaptureState`,
+`-WarmPrecipitation` and VFog 0.35 in both arms.
+
+| Frame | Whole image RGB8 MAE | Crown crop RGB8 MAE | Native class-7 pixels in crop RGB8 MAE |
+| --- | ---: | ---: | ---: |
+| 78333 | 11.672 → 11.205 | 19.595 → 14.454 | 20.017 → 14.705 |
+| 85916 | 9.316 → 9.225 | 19.993 → 18.904 | 20.443 → 19.510 |
+
+The two overlay runs with the wind flag off are bitwise
+identical to the original regional bake. The registered
+state changes 10,793 clear and 10,285 rain pixels in the crop
+by more than two RGB8 codes. It uses renderer-owned geometry,
+swell data and the shared wind vertex function. The remaining
+rain crown color difference is large. In native E4329, all of
+`attrDataSem12.rgb` is 255, and `Sem6.x` passes its red channel
+to the albedo multiplier. The same attribute's alpha has
+seven values and controls the verified wind weight. This draw
+allows the viewer's crown-core shading to be tested separately
+from wind, vertex tint and billboard selection.
+
+The registered 78333 color draw is E23607, instance 3. The
+85916 color draw is E21086, instance 0. Compare the raw
+post-VS vertices in normalized index order, including repeats,
+and match every candidate instance. Mean screen error is
+0.00162 px in clear and 0.00174 px in rain. Mean camera-axis
+error is 0.055 mm and 0.082 mm. The corresponding prepass
+draws reproduce the same projection. Instance order can change
+after a re-bake or runtime specialization.
+
+`Sem2` is the view-space radial direction from the modeled
+crown center to the wind-deformed vertex, scaled by
+`const_vector0.w`. In 78333 the scale is 10. Independently
+reconstructing that unit vector from the captured view-space
+vertex position gives a maximum vector error of 8.4e-5.
+`Sem4` and `Sem5.xyz` match the baked vertex normal and
+tangent transformed to view space. The original fragment
+forms `N = normalize(Sem2 + Sem4)`, `B = cross(N,T)`,
+`T' = cross(B,N)` and
+`normalize(N*q.z + T'*q.x + B*(Sem5.w*q.y))`.
+The cross-derived axes retain their lengths. The
+independent path bends the already-mapped normal, after
+its tangent frame has been applied.
+
+With wind fixed, replace only the viewer crown shading in the
+replay, verify an exact GLSL round-trip and restore. The
+core-reach multiplier has negligible effect in this crop.
+Removing the viewer's bend reduces the rain crop MAE from
+19.947 to 11.407 RGB8 codes, but clear increases from
+16.751 to 19.244. A per-fragment approximation of the
+native tangent basis changes those errors to 16.129 and
+20.818. Keep these as controls. The precise per-vertex
+interpolation and the same-surface native normal, albedo
+and lighting comparison are still needed. Local evidence is
+in `paired-hillside-crown-clip-scored.json`,
+`paired-hillside-crown-shading-scored.json` and
+`paired-hillside-crown-basis-scored.json`.
+
+Use `DebugPixel` with primitive IDs 193 and 271 in original
+E4329 and E2946, and `PixelHistory` of instrumented shader
+outputs at the matched viewer draws. Read native RT3 from the
+binding of the actual draw. The native formula reproduces
+the four decoded normals within 0.151°. The viewer stock
+normals differ by 7.30–15.94° at those samples. Applying the
+native tangent-basis approximation reduces this to 0.99–4.33°.
+The stock material albedo differs by less than 0.002 linear RGB
+MAE across all four samples. The angle improvement alone
+does not improve the rain image.
+
+In 85916, hold the exact viewer replay and test the remaining
+light inputs individually. Zeroing wetness strength changes
+the crop MAE to 19.527 RGB8 codes. Neutralizing the
+projected cloud shadow is bitwise identical. Zeroing the
+leaf diffuse ambient term changes the crop from 19.947 to
+15.056 and the signed red bias from +36.023 to +23.467 codes.
+At the matched samples the viewer diffuse ambient red is
+0.474 and 0.497 while the native values are 0.602 and 0.594.
+This ablation darkens the crop without aligning its ambient
+input.
+
+Native PS108 E10347 reads 0.2 in both red and alpha from
+`Expand` at the two matched half-resolution samples. In
+78333 E12659 the alpha samples are 1 and 0.9647. The rain
+draw selects `Expand.A` because the crown's packed albedo
+has bit 1 set. The two scenes have `proj_shadow_off = 1`;
+the viewer has cloud projector strength zero. All 11 mips
+of the projector mask match in each pair. With the viewer
+leaf direct visibility set to the observed 0.2, the rain
+crop falls to 7.490 and the whole captured screenshot to
+8.618 RGB8 MAE (stock 19.947 and 9.574). The crop's signed red
+bias falls to +5.101. This is a constant-input diagnostic.
+See
+`same-writer-crown-normal-scored.json`,
+`85916-crown-lighting-ab-scored.json` and
+`85916-crown-visibility-ab-scored.json`.
+
+#### Live weather visibility in foliage
+
+In 85916 E10164 writes the weather-scaled solar visibility to
+`Expand.R` and leaves alpha at 1. At E10278 a half-resolution
+filter reads an intermediate RGBA8 texture and writes a weighted
+sum of its red samples to `Expand.A`. Three taps along Y have
+weights 6/17, 5/17 and 6/17. E10323 updates SSAO without changing
+alpha. The clear draw chain is E12476, E12590 and E12635.
+The direct visibility survives those passes at the measured leaf
+pixels. See [the weather shadow scale](#weather-shadow-scale-and-controlled-snow-readback)
+for the source of that scale.
+
+Near foliage and far trees now use the live `Look.light[0].z`
+weather factor for direct irradiance, and class-7 foliage retains
+the scale in the standalone half-resolution Expand stage. The
+forward foliage programs still use their existing per-pixel cloud
+projector in place of the resolved Expand taps. Ambient and
+non-foliage materials use their existing terms.
+
+The table compares fresh Vulkan screenshots from both release builds.
+Both builds use observed moisture, terrain clipmap height, capture
+cube face 0, the cube terrain analyzer, registered vegetation wind
+and warmed precipitation. The hillside shots additionally register
+the native reduced-cloud inputs and use the Camera VolumeMask
+diagnostic at 0.35. Positive gains refer to this registered input set.
+
+| Frame | Full RGB8 MAE before | Full RGB8 MAE after | Pixels that change |
+| --- | ---: | ---: | ---: |
+| 4188, Tarrey day | 13.4085 | 13.4085 | 0 |
+| 12902, Tarrey night | 11.8777 | 11.8777 | 0 |
+| 78333, hillside clear | 11.2048 | 11.2048 | 0 |
+| 85916, hillside rain | 9.2254 | 8.0571 | 366,525 |
+| 133790, snowy slope night | 14.4223 | 9.2167 | 921,600 |
+| 142924, snowy slope day | 11.0766 | 11.0766 | 0 |
+
+On 85916, the right crown crop x=[1120,1280), y=[180,270)
+improves from 18.9045 to 4.9833 RGB8 MAE, with signed red error
+from +35.6414 to −0.4487 codes. The same clear crop remains at
+14.4539. Snow-night error after removing the HUD regions
+drops from 13.3800 to 7.8599. Snow-night changes extend beyond
+visible foliage. The A/B combines main-view foliage with
+cubemap foliage and doesn't isolate how much each contributed.
+Full images retain the HUD and player in the native reference.
+Local evidence is `leaf-weather-after/scored.json` and
+`captures/research-figures/hillside-live-foliage-weather.png`.
+
+#### Composed snow environment and turf holdout
+
+In the same release build, combine the registered steady-state field
+emitter controls, live foliage weather visibility, cube terrain
+analyzer, live FCSF target, reduced FieldHaze UV phase and warmed
+precipitation. The day shot also registers the cloud projector
+phase and warms the Camera VolumeMask diagnostic at 0.35. Use the
+same object-wind overlay for both composed arms. The baseline row
+uses the regular snow asset bake with registered wind, and has no
+FieldHaze or Camera VolumeMask diagnostic.
+
+| Frame and measurement, RGB8 MAE | Registered baseline | Composed environment | Composed environment + native turf state |
+| --- | ---: | ---: | ---: |
+| 133790, full frame | 9.217 | 6.650 | 6.636 |
+| 133790, HUD regions excluded | 7.860 | 5.156 | 5.150 |
+| 133790, low haze at x=[710,960), y=[340,510) | 21.574 | 5.868 | 5.880 |
+| 142924, full frame | 11.077 | 8.684 | 8.788 |
+| 142924, HUD regions excluded | 8.575 | 6.543 | 6.547 |
+| 142924, mountain at x=[320,480), y=[180,270) | 31.372 | 8.523 | 8.523 |
+
+The additional turf arm reconstructs near coverage from the
+native tile submission state and the independent baked terrain.
+It is a same-build geometry A/B. Grass is visible again in the
+foreground but blade positions differ. In x=[140,545),
+y=[470,685), adding it increases the night RGB8 MAE from 5.222
+to 5.378 and daytime from 7.477 to 8.145. The reference player
+and HUD remain visible in the comparison. The daytime shadow
+boundary and near-ground detail in both images still stand out.
+The local runner is `render-snow-composed-current.ps1` and the
+scores are in `composed-current-scored.json`.
+
+[Snow day/night comparison](../../captures/research-figures/snow-composed-foliage-haze-turf.png).
+
+#### Snow-day cascade projection control
+
+The largest contiguous sharp boundary in the composed snow-day
+image is the shadow cast onto the foreground slope. Use the
+142924 `native_shadow_projection` object from the existing
+`runtime-cascade-weather-inputs.json` report as a local fixture.
+The associated native Expand is E10404. The fixture sets the
+three split distances to 8.97452, 25.62834 and 120 m and applies
+the native camera-space transforms to the independent scene's
+casters and receivers. Compare this with Bevy's default cascade
+configuration and with the measured split distances alone.
+
+| 142924 current composed image | Mean absolute horizontal edge offset (px) | Edge-strip RGB8 MAE | Full-frame RGB8 MAE |
+| --- | ---: | ---: | ---: |
+| Bevy default | 9.333 | 16.511 | 8.684 |
+| Measured split distances | 8.500 | 15.948 | 8.711 |
+| Measured splits and live near cascade | 8.667 | 15.998 | 8.711 |
+| Measured splits and cascade matrices | 2.167 | 8.478 | 8.514 |
+
+The edge score uses six rows away from the player, y=350, 380,
+490, 510, 530 and 552. For each row choose the maximum green
+channel downward step within a 49-pixel strip centered on the
+reference transition, after a seven-row mean and a nine-pixel
+horizontal box filter. The measured native edge x values are
+516, 577, 781, 819, 863 and 911. The computed offsets under the
+matrix fixture are +3, 0, −2, +2, −2 and −4 px. The edge-strip MAE
+uses a 51×9 rectangle at each row. This diagnostic controls the
+projection and leaves the renderer's caster geometry and shadow
+texture extent in use. The input resolves most of the visible
+edge shift in those lanes. The live middle/far warp builder, the filtered
+shadow widths and the remaining daytime foreground material still
+need verification.
+
+Compare `--shadow-cascades 8.97451973,25.62834358,120` with
+`--shadow-fixture <142924.json>` in the same composed command.
+The local score report is `snow-shadow-current/scored.json`. The
+snow-night projection holdout changes full-frame RGB8 MAE
+from 6.6496 to 6.6510. With projection fixed on both sides,
+the separate YFog `rgba-range` control changes snow-night
+full-frame MAE to 6.5393 and snow-day to 8.4758. It slightly
+worsens the snow-night low-haze and mountain regions, and
+the snow-day low-haze region. Keep it opt-in. The independent
+metrics are in `snow-yfog-current/scored.json`. The
+live near-cascade arm uses the same composed scene and measured
+splits with `--native-near-shadow`. It changes 2,533 output
+pixels relative to splits alone while retaining essentially the
+same measured edge displacement. The full projection control
+changes 297,555 pixels relative to splits alone. The reproduced
+orthographic near crop is insufficient for this edge. Reading
+linear camera depth from the native E11337 PS6 input gives
+24.291, 20.252, 11.662, 10.721, 9.942 and 9.230 m at the
+six boundary samples. Each is in the middle cascade under
+the measured 8.975 m and 25.628 m split distances. See
+`snow-live-near-current/scored.json`.
+
+[Snow daylight cascade projection comparison](../../captures/research-figures/snow-day-cascade-projection-ab.png).
+
+#### Snow-day clock precision and the live shadow projection
+
+The six scanlines above use frame 142924 with the renderer at 09:05.
+The new live three-cascade path initially gives 8.833 px mean
+edge displacement at that time. Its uploaded split distances
+match all three native values and its outer rows contain the
+perspective denominator. The snow-night holdout renders
+pixel-for-pixel equivalent to the captured-matrix diagnostic.
+
+For the day frame, RenderDoc E11796 reads the independent
+main-light ray in view space as
+`(−0.3179082,−0.2791599,−0.9060928)`. Native E10404 uses
+`(−0.3199784,−0.2805031,−0.9049485)`, an angular difference
+of 0.15585°. Rotate the latter into world space and invert
+the existing sun arc. Away from azimuth ambiguity, the world
+X/Z ratio gives `t=atan2(lightZ / SunSlope, lightX) / π` for
+the toward-light vector. The field's `SunSlope = −1.1` and
+04:00–21:00 arc place the native vector at approximately
+09:06:03.814. This estimate uses the light direction rather
+than the HUD clock.
+
+| 142924 shadow arm | Viewer clock | Edge offset (px) | Full RGB8 MAE |
+| --- | --- | ---: | ---: |
+| Measured splits, Bevy matrices | 09:05 | 8.500 | 8.7112 |
+| Measured splits, live recovered matrices | 09:05 | 8.833 | 8.7086 |
+| Measured splits, Bevy matrices | 09:06 | 2.167 | 8.5138 |
+| Captured matrices | 09:06 | 2.167 | 8.5136 |
+| Measured splits, live recovered matrices | 09:06 | 2.167 | 8.5117 |
+| Measured splits, live recovered matrices | 09:06:03.814 | 2.167 | 8.4877 |
+
+At 09:06 the variants agree on all six measured integer offsets.
+The earlier captured-matrix control also installed the original
+light orientation embodied in those matrices. The clock
+adjustment explains the largest observed slope-edge shift here.
+For other frames use matched light direction or sub-minute
+clock before comparing the matrix shape. Minute estimates
+affect the runtime sun path even when the camera pose is exact.
+Use `--time 09:06:03.814` to reproduce the later arm;
+its HUD-region-excluded RGB8 MAE is 6.3978. The local
+upload and score reports are `snow-live-all-gpu-readback/uploaded-matrices.json`,
+`snow-live-clock-0906/scored.json` and
+`snow-live-exact-clock/scored.json`.
+
+[Snow-day clock comparison](../../captures/research-figures/snow-day-clock-and-live-cascades.png).
+
 #### Six-frame post-haze check
 
 Use the same release build for all six frames in registered
@@ -971,6 +1507,30 @@ MAE changes from 27.73 to 30.34 codes and Expand AO MAE changes
 from 21.07 to 27.32 codes. A closer wet count alone therefore
 does not establish pixel-level parity. Preserve the opt-in
 switch while matching grass depth and placement.
+
+A new cutout capture verifies the receiver flag after live grass
+submission. In viewer E19059, SPIR-V set 2 binding 1 maps to
+`res108` (1280×720 RGBA8_UNORM). The shader decodes bit 0 of
+the normal alpha. Compare this stock texture at (2x+1, 2y+1)
+with the native flag on the same half-resolution pixel. Sampling
+viewer depth at the same offset gives 57,362 matched class-4
+pixels and 11,579 flag disagreements (20.19%). The native/viewer
+0→1 count is 6,389 and 1→0 is 5,190. For the tight 2 cm cohort,
+952 of 6,298 disagree (15.12%). The older (2x, 2y) depth offset
+with the actual normal offset gives 20.72%. These cohorts do not
+apply the packed receiver and cover bounds of the older gate MAE
+test. See local `rain-gbuffer-85916-fresh/cpu-stock-rt3-status.md`
+for the comparisons and extraction commands.
+
+A 3×3 dilation of the opposite flag-clear coverage accounts for
+only 1,249 of 6,389 native 0→viewer 1 samples and 3,227 of 5,190
+native 1→viewer 0 samples. Across both directions, 61.34% remain
+more than one half-resolution pixel from opposite flag-clear
+coverage. The same counts hold with depth-matched neighbor
+sources. See local `spatial-flag-audit` for the fixed 32×32
+cell ranking. Bit 0 alone cannot identify a grass draw, so
+this rejects a mostly one-pixel alignment error without
+assigning the regional residual to a specific emitter or mesh.
 
 #### Sky-cover impact on the rain final image
 
@@ -4086,6 +4646,296 @@ negative ROI result with the snow improvement. This rain
 control tests the visual effect of the same code change with
 fixed inputs. Its advection and screen coverage remain open.
 
+##### Current snow-night haze alpha and radiance
+
+Reprocess native 133790 E13818 and viewer E17015 using
+`validate_field_haze_display.py` with HDR, ALPHA, MESH_CLIP and
+PARTICLES enabled. The viewer uses the retained live-ELink
+capture with 40 particles, radial and zero-fade geometry fixes
+and the optional current FCSF target. Both shader round trips and
+restorations reproduce their stock display bytes. Save each arm in
+its own directory; the native target has eight padding rows.
+
+Subtract the dropout buffer from the white-RGB alpha A/B, then
+average RGB to estimate the additive alpha sum. The current viewer
+mean is 0.081796 across the 10,625-pixel core, versus 0.077961 native
+(+4.9%), with 0.030636 alpha MAE. In the more visible half-resolution
+hotspot `[400,480) × [180,225)` it is 0.107780 versus 0.124821
+(−13.7%), with 0.041770 MAE and 99.03% support IoU at alpha > 0.005.
+These opposite signs make a uniform opacity adjustment unsuitable.
+The older pre-geometry 27%-high aggregate precedes this comparison.
+
+On the 3,565 jointly covered hotspot pixels, divide the isolated HDR
+effect by summed alpha to estimate effective RGB radiance. Reusing
+viewer radiance with native alpha reduces mean linear HDR RGB error
+from (0.03927, 0.03216, 0.02796) to (0.02735, 0.00880, 0.00502).
+Keeping viewer alpha and using native radiance gives
+(0.03218, 0.03225, 0.02845). This offline control isolates the larger
+joint alpha error and leaves a red radiance residual. It does not
+apply native values to live rendering. The next comparison should
+check particle UV and alpha inputs at corresponding ages. Local
+reports and the scoring script are in `snow-night-current-alpha`
+and `compare-snow-night-current-alpha.py`.
+
+On the 28 visible age-matched particles, PostVS UV1 agrees
+within 4.77e−7. Every corresponding vertex has the same
+UV0 offset (native minus viewer) within 1.1e−6 on each axis,
+approximately (−9.74465562, +7.73785783). The native
+`uf_remappedVS[53].zw` values are (1392.09362793, −1105.40820313).
+Their product with `VS[24].w × VS[42].y`, and with
+`VS[54].w` additionally for Y, reconstructs that offset.
+The independent draw binds the same authored scales in
+`static[0x2c4]` and CSDP but its frozen initial accumulators
+are zero. This isolates a state input separately from the
+particle UV formula.
+
+Set `BOTW_FIELD_HAZE_UV_WIND=1392.0936279296875,-1105.408203125`
+for a same-build 133790 screenshot A/B with the matched live
+emitter and identical turf state. Moving only this wind phase
+changes the displayed core MAE (x=710–959, y=340–509) from
+9.624 to 8.946 RGB8 codes, the central hotspot from
+9.675 to 8.760, and the full frame from 11.849 to 11.757.
+No foreground or sky holdout pixel moves by more than two
+codes in any channel. The measured state is for this frame.
+The live wind history needed to generate it remains open.
+The local varying exports, constants and presented scores are
+in `snow-night-current-alpha` and `snow-night-viewer-turf-readback`.
+
+The same state check in 142924 native E13207 reads
+(3464.569580078125, −2849.905029296875) from `VS[53].zw`,
+with the same authored multipliers. Keep the cloud phase,
+volume haze at 0.35 and current FCSF target fixed. Re-registering
+just this day's UV state improves the mountain crop from 9.493
+to 8.553 RGB8 MAE and the full frame from 8.741 to 8.711.
+Together, the current FCSF target and UV phase move the
+mountain crop from 19.409 to 8.553 in the two measured
+same-build comparisons. The local result is
+`snow-day-uv-phase-scores-142924.json`.
+
+Rain 85916 is a third state test. Reuse the previously verified
+native cus2 pair (−207.39111328125, −399.78192138671875). Keep
+the matched historical wind intervals, ELink, collision-off
+control, near-rain warmup and current FCSF target fixed. Setting
+only UV phase moves the haze crop from 10.081 to 10.000 RGB8
+MAE and full-frame MAE from 8.603 to 8.578. Use each scene's
+own measured input. The phase mapping is common across all
+three tests, with a larger displayed effect in the two snow
+captures. Local results are in `rain-uv-phase-scores-85916.json`.
+
+##### Shadowed snow-night haze lighting lobes
+
+Disable each RGB lighting term separately in the retained
+133790 captures, preserving the texture samples and alpha.
+The original uses E13818 Sem14 and the normal-directed cubemap.
+The viewer E17015 reconstructs the ambient term in
+`custom_light/effect_texel` and adds the separate cube contribution.
+The GLSL round trip and restoration match each stock image.
+
+| Mean effective linear RGB, 3,565 shared hotspot pixels | Native | Viewer |
+| --- | --- | --- |
+| Analyzer-derived ambient | (0.7633, 0.7613, 0.6684) | (0.5464, 0.6908, 0.6271) |
+| Normal-directed cube | (0.0046, 0.0080, 0.0105) | (0.0058, 0.0102, 0.0134) |
+| Combined | (0.7679, 0.7694, 0.6788) | (0.5522, 0.7010, 0.6404) |
+
+Divide each isolated effect by its own summed alpha. The two
+isolated HDR sums reconstruct the stock effect to within
+0.000040 mean absolute error per channel on either side.
+For this snow-night emitter state, most remaining red lighting
+difference is already in the ambient lobe. For the earlier
+snow-day hotspot, the visibility-weighted cube was the larger
+difference. The ambient split determines the output family.
+Its inputs and the per-vertex interpolation require a separate
+comparison. The original binds a 12×1 R11G11B10 table at VS13.
+Local report: `snow-night-current-alpha/isolated-light-scores.json`.
+
+The native producer is E11867. Copy E11956 publishes its result
+to the VS13 resource bound at E13818. E11867 reads the 64² HDR
+environment cube, a 1×1 cube summary and a 2×2 exposure image.
+For the 448 visible vertex records in 28 particles, reconstruct
+Sem14 with `mix(T[8], T[9], sat(0.15 + 0.7*screen_v))`,
+where `screen_v = Sem3.y / Sem3.w`. The maximum absolute
+difference is below 0.00090 in each channel. The viewer uses
+the same nominal ramp. Its measured cube-mean and exposure
+inputs give a field normalization gain of 5.227, versus the
+native table's packed 3.6875. The viewer's red term is lower
+despite its higher gain. Check the directional cube color and
+the analyzer inputs before tuning exposure globally.
+
+A viewer replay inserts only the native two endpoint colors
+into its ambient interpolation. The hotspot MAE improves
+9.675 → 8.055 RGB8 codes and its signed red bias improves
+−14.218 → −5.223. Whole-frame MAE increases 11.849 → 11.939.
+The foreground holdout has zero pixels changing by more than
+two codes. This control uses the zero-UV-phase viewer capture
+and is separate from the registered UV-phase A/B above.
+It isolates the contribution and stays outside the runtime.
+
+A second guarded replay applies the measured UV0 offset first.
+The phase-only replay scores 8.760 RGB8 codes in the hotspot
+and 11.757 overall, matching the independent phase screenshot
+to the quoted precision. With the same phase and the native
+ambient endpoints, the hotspot improves to 6.666 and the
+full-frame score moves to 11.774. The improvement is local.
+This keeps the native endpoint substitution as an analysis
+control rather than applying it to the viewer's live inputs.
+`analyzer-phase-crossover-presented.json` records the comparison.
+
+###### Snow-night environment cubemap source
+
+RenderDoc pixel stepping at E11867 and E17015 confirms that both
+analyzer lookups select the 8×8 face mip, LOD 3 on the native
+64² cube and 5 on the viewer 256² cube. Both select faces +Y
+and −Y. After dividing by the absolute Y component, the sampled
+coordinates have lateral components of (+0.776298, +0.501932)
+for the Cemu-translated lookup and (−0.776298, −0.501932) for the
+viewer. Keep the physical orientation question open and compare
+both UV conventions on both images. CPU bilinear sampling of
+the bound faces reproduces the shader traces within 0.00005
+linear RGB per channel.
+
+| Bound 8×8 face, red channel | Native UV | Viewer UV |
+| --- | ---: | ---: |
+| Native +Y | 0.11618 | 0.09293 |
+| Viewer +Y | 0.06026 | 0.07930 |
+| Native −Y | 0.22067 | 0.19644 |
+| Viewer −Y | 0.04220 | 0.05255 |
+
+With equal-size 2×2 box downsample chains from mip 0, the −Y
+red samples remain 0.247–0.249 in the original and 0.040–0.044
+in the viewer. This isolates a source-content gap that survives
+both direction and filtering controls. The native −Y face mip 0
+mean is (0.24942, 0.25975, 0.26213) in linear RGB. The viewer
+mean is (0.04180, 0.08891, 0.09162).
+
+Replaying 133790 from E439 to E11867 changes only published
+faces 0 and 1, at all four mip levels. E996 and E1002 write
+mip 0. E11748–E11768 copy the three lower-resolution levels
+for the same faces. The sampled +Y and −Y faces carry history.
+The separate current-frame raw capture renders face 3, the
+downward face, into `tex_3ce3d800_fmt0816`. Its final mip 0 at
+E988 still has mean RGB (0.25888, 0.27420, 0.27146), close to
+the historical published face. The difference between the
+raw and published face is 0.00946/0.01444/0.00933 linear RGB
+MAE. This favors a comparison of the raw capture writers over
+warming the viewer's history or adjusting analyzer exposure.
+Between E460 and E500, the raw face mean rises from
+(0.11444, 0.17943, 0.17987) to (0.24989, 0.26577, 0.26319).
+The draws in this range use the same terrain fragment SHA-256
+prefix `3799dbff` as hillside E1297. At snow E500, PS6[5].rgb
+is (0.33732, 0.60683, 0.89200), and PS6[23].xyz is
+(−0.88539, −0.46483, 0.00459). The neutral PS7 LUT texels
+6 and 7 and this directional input are independently observable
+before lighting. The raw capture view at E500 points down from
+(−3677.6591, 252.1030, −2803.4028) m. Its screen up is world −Z.
+Use the same origin and downward projection for the viewer
+comparison, then compare depth-matched terrain samples.
+Local coordinate, resource and pixel reports are in
+`snow-night-current-alpha/bound-snow-cube-crossover.json`,
+`snow-cube-raw-producer.json`, `snow-cube-terrain-uniforms.json`
+and `light-cube-coordinates-*.json`.
+
+For the raw-face comparison, capture the viewer with
+`--cube-origin "-3677.65913,252.10297,-2803.40285"` and
+`--capture-cube-face 3`.
+Read native E649 and viewer E5181 for D32 and color. At each
+native pixel, compare forward-Z depth with the mean reverse-Z
+depth of the central 2×2 texels in the matching viewer 4×4
+block. With the near-depth tolerance of the hillside test,
+all 4,096 texels match without a face rotation. Median depth
+error is 0.0211 m and all native samples are within 30 m.
+The solid-angle-weighted means are (0.25923, 0.27439, 0.27160)
+and (0.04261, 0.09033, 0.09304), respectively.
+
+The visible viewer terrain writer is the shader from E5097.
+The later E5103–E5155 shader leaves this captured HDR target
+unchanged. Replace just the E5097 shader and hold the same
+face, material, geometry, exposure and camera. The unchanged
+GLSL round trip and restored HDR buffers are byte-identical.
+The test also preserves all depth bytes.
+
+| Viewer cube-face terrain lighting control | Linear R MAE | Linear G MAE | Linear B MAE |
+| --- | ---: | ---: | ---: |
+| Stock | 0.21662 | 0.18406 | 0.17856 |
+| Neutral stock ambient at equal luminance | 0.19722 | 0.18914 | 0.18476 |
+| Live achromatic analyzer term | 0.01667 | 0.01039 | 0.00892 |
+| Original T[6,7] value, other viewer terms unchanged | 0.00937 | 0.00464 | 0.00637 |
+| Live analyzer term and directional diffuse only | 0.01939 | 0.01445 | 0.01200 |
+| Original analyzer and directional inputs, diffuse only | 0.01154 | 0.00672 | 0.00663 |
+
+The third control obtains ambient entirely from the viewer:
+`cube_mean / (cube_mean + 0.01)`, following the
+[LightAnalyzer texels 6 and 7 formula](wiiu-field-shading.md#lightanalyzer-field-texes-gsys_user4-13).
+The captured 0.9375 endpoints are only a comparison control.
+The improvement isolates the luminance difference in the
+cube-terrain ambient model. Raw-face and final-view effects
+require separate acceptance. The local results are
+`down-cube-depth-matched.json` and `down-cube-lighting-scores.json`.
+
+###### Independent cubemap terrain analyzer across the three pairs
+
+`--cube-terrain-analyzer` specializes the terrain meshes used
+by the cubemap cameras. It reconstructs the gray ambient term
+from the renderer's own CubeMean and keeps the remaining stock
+terrain lighting terms. The source and filtering remain live.
+The stock main-view terrain material is shared by both arms.
+Run `render_fixed_baselines.ps1` twice with the options of the
+current six-frame reproduction. Add `-CubeTerrainAnalyzer`
+only to the second run. Keep the default probe origin, face
+feedback, and cubemap publication in both arms.
+
+| Pair | Frame | Stock full RGB8 MAE | Analyzer full RGB8 MAE |
+| --- | ---: | ---: | ---: |
+| Tarrey | 4188 | 13.424 | 13.408 |
+| Tarrey | 12902 | 11.915 | 11.878 |
+| Hillside | 78333 | 15.244 | 15.023 |
+| Hillside | 85916 | 8.992 | 9.153 |
+| Snow | 133790 | 12.568 | 8.355 |
+| Snow | 142924 | 9.936 | 9.784 |
+
+On snow night the foreground rectangle [140,545) × [470,685)
+improves from 17.744 to 5.222 RGB8 codes MAE. The hillside
+rain crop regresses from 13.106 to 13.365. The snow-night
+haze hotspot in this standard run has room for a separate
+emitter-state comparison. Five stock frames are pixel-identical
+to the preceding six-frame run. The snow-day control has a
+small run-to-run difference. Compare both variants from the
+same new build and configuration as reported in the table.
+See the [six-frame comparison sheet](../../captures/research-figures/cube-terrain-analyzer-six-frames.png)
+and the local `cube-analyzer-six.json`.
+
+Repeat the snow pair with independently rendered live ELink
+particles, the registered UV phase and the current FCSF target
+in both arms. Keep both the native turf fixture and captured
+custom-shader endpoints out of these renders. Only the
+cubemap terrain analyzer option differs.
+
+| Snow pair | Measure | Stock RGB8 MAE | Analyzer RGB8 MAE |
+| --- | --- | ---: | ---: |
+| 133790 night | Full frame | 11.685 | 6.658 |
+| 133790 night | Haze hotspot | 8.760 | 6.002 |
+| 133790 night | Foreground | 17.746 | 5.222 |
+| 142924 day | Full frame | 8.711 | 8.684 |
+| 142924 day | Mountain haze | 8.553 | 8.523 |
+| 142924 day | Foreground | 7.430 | 7.477 |
+
+The integrated night win survives the live particle test.
+The remainder includes foreground grass coverage and snow and
+cloud effects. The phase registration remains a measured
+fixed-frame state. Keep the analyzer opt-in with the rain
+regression still open. Overall acceptance remains 0/3.
+Local paired results are in `snow-combined-cube-analyzer-ab.json`.
+[Snow day and night comparison](../../captures/research-figures/snow-live-cube-terrain-analyzer.png).
+
+The 85916 analyzer regression is spatially broader than the
+native low-haze alpha mask. Use E13504's accumulated alpha
+with a 0.005 cutoff and replicate the valid 640×360 pixels to
+full resolution. In the Link-excluded crop, 38,084 pixels
+outside the mask account for 65.0% of the increase in absolute
+RGB error. The corresponding MAE is 6.735 to 7.137 outside
+and 13.082 to 13.340 inside. This prioritizes the rain scene's
+shared cubemap input over a new particle multiplier.
+Local report: `cube-analyzer-rain-support.json`.
+
 ##### Snow-night low haze with dynamic bloom
 
 With the updated sky bake and observed moisture 80,
@@ -4910,6 +5760,216 @@ leave the full 3D bounds and baked eligibility unresolved.
 Local scripts and reports are `turf-bin-spatial-audit` and
 `turf-bin-aabb-audit`.
 
+The baked Grass chunk and merged hidden-grass bitmap do not
+predict submission on those same 128 sub-bins. Every sampled
+template root has zero baked grass height and an unhidden bit.
+A positive height test rejects all 65 submitted bins, while the
+hidden test retains all 63 omitted bins. This test covers eight
+snowy Morton tiles. The local `turf-baked-gates` script and report
+record the finest-tile sampling and parent fallback.
+
+A same-build 2×2 experiment holds all 11,964 blade roots and
+197 tile candidates fixed for each frame. It varies blade
+orientation/shape (camera-facing width and normal-Y slope
+fade) and tip albedo (0.8 from daylight U[8] as a diagnostic,
+with the baked root color held). All arms use the same weather
+and wind per frame and enable the FCSF current-frame target.
+
+| Frame | Default turf | Facing and slope fade | Tip albedo | Both |
+| --- | ---: | ---: | ---: | ---: |
+| 142924 day | 7.564 / 8.839 | 7.602 / 8.883 | 7.976 / 9.110 | 8.215 / 9.294 |
+| 133790 night | 15.790 / 11.017 | 15.159 / 10.685 | 16.898 / 11.699 | 16.679 / 11.689 |
+
+Values are foreground / full-image MAE in RGB8 codes. Retain
+`BOTW_SNOW_TURF_FACING=1` as an opt-in geometry control for
+`--snow-turf-probe`. The brighter tip control worsens both
+images and is excluded from the renderer. The local factorial
+patch and screenshots preserve it as evidence. Under the
+existing default turf day A/B, at a >5-code effect threshold,
+the 1,407 viewer-only pixels contribute +0.038 MAE to the
+fixed foreground ROI. The 352 common pixels contribute +0.007,
+and subthreshold pixels contribute +0.056. These display-space
+masks measure effects, with separately incomplete depth and
+draw identity. The results favor tracing tile and sub-bin
+selection before testing another global color or density change.
+
+The stock snow-night export identifies 133790 E5682–E5904
+(anchor E5793) by exact hashes of all four packed template
+blocks. Day and night each submit 75 draws and 2,860 triangles.
+All 75 match by tile origin, first vertex and triangle count.
+U[8] tip and U[11] root colors match bit-for-bit on every draw;
+the compared U[6] size/focus and U[7] wind-basis rows also
+agree. This controls submission and the blade colors for this
+pair. The per-frame wind phase still belongs to each fixture.
+Use `read_turf_draw_ranges.py` with the night anchor and
+interval, then `make_turf_range_fixture.py` with each frame's
+own report. The experimental player/device baseline still
+requires a renderer-owned submitter.
+
+Render each of those regenerated fixtures in the same
+independent build with the measured effects state, and compare
+to a no-turf arm. Each fixture submits 2,860 blades. Day's
+lower foreground x=[800,960), y=[630,720) improves from
+13.083 to 7.572 codes MAE, while the separate fixed foreground
+ROI goes from 7.431 to 8.148 and whole-image MAE from 8.741
+to 8.874. Night's fixed foreground improves from 17.745 to
+17.238 and its whole-image result goes from 11.775 to
+11.849. The day mountain and night haze controls stay within
+0.004 codes of their no-turf arms. Correct submission can
+improve the lower foreground while leaving geometry,
+material or lighting mismatches elsewhere. The comparison
+uses native ranges and uniforms and is excluded from
+independent pair acceptance.
+
+The night stock replay matches the captured presented PNG at
+every RGB8 pixel. In the same fixed foreground rectangle, the
+night native DrawTurf discard changes 14,931 depth pixels and
+4,770 albedo pixels. With a >5-code maximum-channel display
+effect threshold, the native night mask has 36,965 pixels,
+the regenerated fixture has 17,886, and 12,555 overlap
+(IoU 29.68%). On the overlap the mean absolute RGB effect is
+10.03 native and 10.83 viewer, and both darken. The day masks
+have 15,771 and 16,257 pixels with 8,001 in common
+(IoU 33.30%). Day overlap brightens in both paths, with mean
+absolute RGB effect 17.58 native and 21.06 viewer. Prioritize
+the spatial disagreement, and compare the night depth and
+normal attachments before attributing the broader effect to
+additional blades. The display masks include downstream
+shading and post-processing.
+
+The matching viewer night capture renders the same PNG as
+the ordinary fixture run. Its 75 G-buffer draws span
+E15636–E15710. The foreground depth effect covers 13,864
+pixels, of which 6,603 coincide with native (IoU 29.75%).
+The mean camera-axis depth discrepancy on that overlap is
+0.1069 m. A 2 cm depth filter retains 3,251 samples and
+lowers albedo MAE from 15.07 to 6.72 sRGB8 codes. Native and
+viewer overlap median albedo are 176 and 179 codes respectively.
+This supports an upstream placement/deformation comparison.
+It does not match each overlapping pixel to the same blade.
+Local report: `snow-night-viewer-turf-readback/snow-turf-ab.json`.
+
+An independent Post-VS control unprojects both captures to the
+same camera-relative world axes and uniquely pairs all 2,860
+blade roots by XZ proximity. The median separation is 0.10 mm
+and P90 is 0.23 mm. The viewer roots are 15.49 mm lower on
+average, with P90 absolute Y error of 24.71 mm. Tip-minus-root
+offset disagreement has median 0.078 mm in Y and 0.282 mm in
+XZ. This separates a height-source discrepancy from the much
+smaller tip error on the measured fixture. The match is a
+geometric nearest-root assignment, not a captured particle or
+draw identity. See local `postvs-root-pair.json` and the
+`compare-turf-postvs.py` replay script.
+
+The fixture accepts an optional `native.summary_baked_layout`
+and `native.summary_sample_shift_m` for a B-only comparison.
+These fields use the existing baked HeightSampler path. The
+original normal reconstruction, positions in XZ and captured
+draw ranges remain fixed. Every arm submits 2,860 blades.
+
+| Frame | Existing summary | Baked L7/M1 | Baked L7/M1 + 0.245098 m X |
+| --- | ---: | ---: | ---: |
+| 142924 day | 8.148 / 8.874 | 8.672 / 9.077 | 8.748 / 9.145 |
+| 133790 night | 17.238 / 11.849 | 18.476 / 12.099 | 15.739 / 11.526 |
+
+Values are fixed foreground / full-image MAE in RGB8 codes.
+Day's lower foreground is 7.572 with the existing summary,
+12.475 with the baked layout and 10.156 with the shift.
+The DrawCross shift is comparable to one suspected source mip
+texel, but DrawTurf's 0.375 m consumer lattice is distinct.
+These image results reject enabling either height variant for
+both frames. They say nothing about the shifted root height
+until its Post-VS positions are measured.
+
+Stock VS bindings at E5158 and E5733 settle the summary
+input for this pair. The 128² `R16G16B16A16_UNORM` VS2
+subresource is byte-identical (131,072 bytes). VS1 and VS3
+also agree. VS0 (the 256² two-channel small mow input)
+differs. Treat the VS2 readback as an offline oracle when
+comparing the baked terrain's address, reduction and
+quantization. No time-of-day variant is needed for the
+summary on these two frames.
+
+The captured DrawTurf vertex shader at snow E5158 and E5733
+has the same SPIR-V digest as hillside E6069. Its VS2 sampler
+wraps X and Z, filters linearly and uses explicit LOD 0. From
+packed root `q = Sem0.xy / 255` the shader forms
+`uv = U2.zw + (2q − 0.5) * U2.xy`, reads summary B and multiplies
+by 800 m. Across the 29 corresponding root midpoints in each
+snow draw, raw floating-point bilinear B predicts Y to 3.27 mm
+MAE, bilinear B rounded to UNORM16 predicts 0.53 mm, and nearest
+predicts 47.59 mm. The SPIR-V has no explicit rounding here.
+The integer-code model describes the captured Vulkan readback
+and keeps the viewer's existing reconstruction step.
+
+An independent source test maps the common native VS2 ring to
+3 m held-out patches at 0.375 m texel centers. On 1,376 held-out
+texels around the paired turf tiles, the direct LOD7, M0 baked
+height path is 7.86 codes low on average. Its best restricted
+phase fit has 1.34 codes MAE (about 16.3 mm). One median bias
+from the separate training blocks yields 0.46 codes MAE
+(about 5.6 mm). This path bypasses the viewer's near clipmap,
+so the bias does not predict the current renderer root error.
+The uneven atlas upload and material effects remain candidates.
+The local `baked-summary-grid-compare.json` records all tested
+LODs, mips, phases and the bias-only control.
+
+The live writer trace exports each B code touched by DrawTurf before
+bilinear filtering. Run the matched night fixture with
+`BOTW_TURF_SUMMARY_TRACE=<json>` and compare its 955 grid coordinates
+against the native 128² ring with modulo addressing. The current near
+clipmap gives mean signed error −0.869 codes, MAE 0.953 codes
+(11.6 mm), and 90th-percentile absolute error 2 codes. Disabling the
+near clipmap raises MAE to 7.832 codes. The direct LOD7/M1 source with
+no phase shift gives 7.642 codes; increasing the X phase by
+0.245098 m gives 2.387 codes and reverses the sign of the mean
+error. The corresponding phase trial also regresses the daytime
+foreground image. Keep the active near clipmap for this baseline.
+The four histograms are in the local `active-summary-texel-errors.json`
+report. The captured codes are used only to compare the live writer.
+
+The local RPX passes the JP v208 static checks for this routine.
+The draw writer `0x0390934c` has an unbinned selector -1 and a branch for
+selectors 4–19. That branch uses the selector minus 4 and
+the object's 16-slot stride, then multiplies a table count by
+the supplied prefix ratio and truncates before drawing. The
+routine is referenced at the DrawTurf vtable's +0xf4 slot.
+A compatible caller at 0x0390ab9c loops through all 20
+selectors for each object. The virtual call and loop execute
+for each selector. Its dynamic object type and the conditions
+that suppress GPU draws still need verification.
+
+Two other uses of the same slot separate adjacent selection
+paths. The caller near 0x03909a9c passes selectors 0–3 from
+a four-bit mask, while 0x0390aa24 passes -1. Neither is
+evidence of a 16-bit Morton mask. The full loop can still
+produce a sparse draw sequence if its callee suppresses
+entries. The draw writer compares its ratio against 0.0 at
+0x03909498. At 0x039299d4 the common draw helper tests
+the final index count and skips GX2DrawIndexedEx2 when it
+is zero. In the compatible full loop, the same saved float
+and outer index are forwarded to all 20 calls. To test this
+path against the observed sparse draw list, recover the actual
+table at object +0x54 and confirm which object and index
+drive the captured submissions.
+
+A CPU-only interval test uses the generated template bin counts
+as the provisional +0x54 table. All eight Morton tiles admit
+one prefix ratio when considering only their submitted bins.
+Adding the constraint `floor(binCount × ratio) = 0` for
+each omitted bin leaves just one feasible tile. Of 63 omitted
+bins, 50 must emit a nonzero prefix under the submitted counts.
+The day and night captures contain the same 75 tile, start and
+count tuples, so both yield this result. Either the runtime
+table differs from these template counts or the true caller
+further filters bins. The local audit is `day-prefix-audit.json`.
+
+The allocation at `0x0390931c` stores the allocated pointer at
+`+0x54`, the outer stride at `+0x4c` and 16 at `+0x50`.
+At `0x03909620..0x039096b8` the draw loads the entry indexed
+by bin and outer instance. Follow the table's writer before
+treating any CPU culling substitute as the native submission rule.
+
 ##### Snow-day mountain depth split
 
 The largest remaining snowy-day cell covers the snow edge and
@@ -5292,6 +6352,16 @@ The border color and explicit comparison taps remain to be verified.
 U[28].y is 1 in this snapshot. The local `e12563-state.json`
 contains the bound sampler state.
 
+VS7 is the same cloud projection mask used by Pre-Shading in
+142924. Its 524,288-byte BC4 mip 0 matches the baked KTX2 payload
+of `shadow_p_shadow_clouds.ktx2` and the E11337 texture hash
+(`f8720f23054066fe4205bf850e433733549ae5c9ca190978d719b6226540a5b1`).
+The E12563 uniform vectors U[55], U[56] and U[54] equal the
+E11337 U, V and W projection rows in all 12 float lanes. Reuse
+the live cloud projector for the particle source, sampling LOD 0
+as the writer does. The Pre-Shading receiver helper instead uses
+a depth-dependent mip and applies the cloud strength separately.
+
 Two stock runs gave matching per-subresource hashes at E12562
 and E12563 across forced replay, cached reads and rewind.
 The Vulkan SPIR-V round trip and its removal each reproduced
@@ -5321,6 +6391,99 @@ leave mixed-tap weights and border color unverified. See local
 `fcsf-writer/stock-textures/cpu-samples.json`. Coverage of the full
 102-instance draw and the mapping to the 40 visible particles
 remain open.
+
+`BOTW_FIELD_HAZE_SHADOW_TARGET=1` is a current-frame comparison
+for the ReducedFieldHaze route with `--terrain-deferred`. It
+evaluates the cloud projection at LOD 0 and the main-light
+shadow comparison at the pre-eye-pull particle center. A flat
+varying carries the center to the fragment, where Bevy's
+directional shadow bindings are visible. A first vertex
+sampling attempt failed pipeline validation on that visibility.
+The working shader samples the Bevy cascades and uses current
+projector scroll plus U[28].y=1 as the tested uniform value.
+It evaluates the clamped target directly, before the existing
+0.8 multiplier. The simulation still stores its previous
+approximation. The native history and native cascade inputs
+remain separate implementation tasks.
+
+On the 142924 same-build test, both arms use the registered
+cloud phase, field warmup and volume haze at 0.35. Switching
+only this diagnostic changes mountain RGB8 MAE from 19.409
+to 9.493 codes and full MAE from 9.047 to 8.741 codes. Signed
+mountain bias falls in each channel to (−7.025, −5.239, −2.823)
+codes. This isolates the value of the two live inputs on that
+image with a current-frame target. See local
+`compare-fcsf-shadow-target.ps1` and `fcsf-target-scores-142924.json`.
+
+Independent shell processes isolate each holdout arm from
+the other scene's warmup environment. In 133790 both images
+are pixel-identical (full 11.775 and haze crop 9.675 codes
+MAE). At 85916 full MAE stays 8.578 and haze crop stays
+10.000 codes, with zero pixels moving more than two codes
+per channel. An earlier interleaved run inherited the rain
+wind history in the snow-night arm and is excluded. These
+snapshots establish the daytime benefit and two no-regression
+controls within their tested inputs. They leave the option
+off by default until the live state and broader cases are verified.
+
+### Hillside daylight Expand red crossover
+
+On 78333, match half-resolution pixels classified as terrain
+(D16 code 1028 in both renders) in (x=20–619, y=20–339).
+Reject depth pairs whose difference exceeds 0.5 m or 2% of native
+depth, whichever is larger. The saved stage exports use the measured
+moisture and the viewer's existing projection. On the 50,741 matched
+samples under 20 m, Expand red differs by 13.064 R8 codes MAE.
+Pre-Shading red differs by 13.496 codes. Recover the effective viewer
+cloud multiplier from the saved Pre-Shading red divided by viewer
+Expand red. Keep that multiplier, substitute native Expand red, and
+quantize to R8. The Pre-Shading error then falls to 0.434 codes.
+Repeating with the other tested full-resolution depth tap gives
+13.357 to 0.424 codes across 51,130 samples with nonzero viewer
+Expand red. The local script and metrics are
+`hillside-moisture-78333/crossover-expand-shadow-78333.cjs` and
+`crossover-expand-shadow-78333.json`.
+
+The substitution is an offline A/B. It locates the main near-field
+disagreement at or before Expand red on this geometry cohort.
+Identify the native shadow-map writers before adjusting cascade math
+or bias. A downstream final HDR or display gain has not been measured
+in this A/B.
+
+Terra’s independent localization uses both depth/class checks and
+a viewer-minus-native threshold of 32 R8 codes. Two hand-drawn
+ground rectangles near the visible characters contain 2,907 of
+the 2,940 affected samples. The rectangles are half-resolution
+`[270,400) × [270,340)` and `[500,620) × [240,340)`.
+The second, independent material snapshot gives 15.245 codes on
+flag-agreeing samples under 20 m and 15.261 on flag-mismatching
+samples. Receiver flag disagreement does not explain the concentrated
+misses.
+
+Original E11585 binds a 720² D16, three-layer shadow array. The
+receiver split distances from the original constants are 6.341,
+23.390 and 120 m. Copies E11565, E11569 and E11573 populate the
+three corresponding layers. For eight separated severe receiver taps
+in each rectangle, use the recorded projection to estimate the
+un-offset center map pixel and run Pixel History on the matching
+source layer before the copy. The first depth writer crosses the approximate visibility cutoff at
+six of eight centers in the Link rectangle and seven of eight in the
+right rectangle. These are center tests, so they do not reproduce the
+receiver's PCF and geometric offset.
+
+E7261 is a near-cascade skinned draw with 2,653 vertices; it
+blocks three tested centers in the Link rectangle and projects
+to full-resolution X=595–697, Y=447–581 on Link at 4.45–4.87 m.
+E7301 and E8044 also use skinning and project onto the same actor.
+In the right rectangle, E8075 blocks four tested centers and
+projects its 1,422 skinned vertices to X=1166–1311, Y=364–473,
+over the right-hand character. E8095 and E8156 also project over
+that character. This confirms skinned caster coverage at the
+sampled centers. Keep the two character regions in the whole-image
+residual ledger and exclude them from static shadow tuning while
+Link rendering is paused. The local replay artifacts are
+`worker-resume-20261201/hillside-native-cascade.json`,
+`hillside-caster-writers.json` and `hillside-caster-bounds.json`.
 
 #### Tarrey daytime ground-cover comparison
 
@@ -5356,6 +6519,40 @@ independent distance approximation matches 17 of the 19 audited
 partial tiles before changing card counts. Match tile eligibility
 and corner inputs before making runtime DrawCross the default.
 
+##### Paired Tarrey DrawCross coverage
+
+`BOTW_CROSS_CARD_SCENE=night` verifies the 12902 draw interval
+E3398–E3962 with E3440 as the full-template anchor. The vertex
+shader digest is identical to daytime E4588. Both original frames
+have 1 full draw, 188 Morton-bin draws and 22 tile origins.
+Every paired tile has equal density, corner heights, template
+selection and Morton mask. The wind phase and power differ.
+The night capture confirms both 576-card templates, both Morton
+orders and all nine authored atlas mips.
+
+With the current renderer, observed moisture, the terrain clipmap
+and fixed cube face 0, replay each frame with and without its own
+`--cross-card-fixture`. The latest linear-emission rebake is held
+out of both arms to isolate ground cover. The crops below avoid
+the on-screen actor and the primary light sources.
+
+| Crop (exclusive end) | 4188 before → after | 12902 before → after |
+| --- | ---: | ---: |
+| Full frame | 13.424 → 13.264 | 11.915 → 11.838 |
+| Left foreground `[0,470) × [525,720)` | 10.840 → 10.353 | 10.522 → 10.414 |
+| Near path `[740,962) × [455,565)` | 11.244 → 9.289 | 14.684 → 13.373 |
+| Far path `[280,581) × [450,525)` | 7.688 → 6.944 | 7.011 → 6.576 |
+
+Values are displayed RGB8 MAE. This comparison establishes a
+visible paired benefit with captured tile records. Runtime tile
+eligibility, color generation and near depth remain open.
+The original 4188 MRT and AO audit used a captured viewer frame.
+The present 12902 A/B compares screenshots and has no viewer
+depth/RT1 readback. Keep the fixture opt-in.
+Local evidence is in `night-native-cross-input.json`,
+`drawcross-audit/cross-fixture-12902.json` and
+`tarrey-cross-pair/presented-score.json`.
+
 #### Tarrey static-model emission units
 
 Baked object emission is expressed in frame units. `cpu_material`
@@ -5389,6 +6586,56 @@ window crop. Window emission remains too high after the conversion.
 Trace the emission combiner and the shaded scene contribution before
 fitting an intensity. Latched cubemap updates and local light pools
 still require separate isolation.
+
+##### Linear-light emission masks
+
+Pixel History in 12902 identifies E1906 as the writer of the three
+lit window samples in G-buffer slot 5. The unmodified replay and
+restoration match the stock R11G11B10F values. Its shader multiplies
+two separate texture samples from PS5 (64² BC1 sRGB) and PS7
+(128² BC1 sRGB) by `6(1 - exposure) * (1, 0.7, 0.4)`.
+At (630,247), the sampled linear red inputs are 0.376953 and
+0.341309 with exposure 0. The product is 0.771944 before packing,
+and the stored red value is 0.765625. The captured UVs are
+(0.18627, 0.23157) and (0.29061, 0.37539). PS7 reads the secondary
+UV with a view-dependent shift from the PS6 height texture.
+
+The runtime UV distinction is visible in a single-operand replay.
+Changing only PS7's UV leaves the sampled prefix unchanged. The
+GLSL round trip and restoration preserve all three sampled stock
+values.
+
+| Window pixel | Original R | PS7 without view-dependent shift | PS7 on primary UV |
+| --- | ---: | ---: | ---: |
+| (630,247) | 0.765625 | 0.664063 | 1.187500 |
+| (744,254) | 0.953125 | 0.773438 | 1.078125 |
+| (740,252) | 0.355469 | 0.386719 | 0.367188 |
+
+The bake was multiplying the encoded RGB components and storing the
+result in a linear RGBA8 texture. It now decodes sRGB components from
+each source format before compounding them and writes the linear
+product. Alpha and non-sRGB inputs remain linear. The packed map
+still resamples the second source on the first map's grid and makes
+its own mip chain. Separate native filtering, secondary UV and
+parallax remain visible sources of error. Re-bake the model
+textures for the change to take effect.
+
+The targeted bake uses JP base, v208 and DLC v80 in that order.
+Only the two `em_Glass_IchikaraHouse_A_Emm*–Emm` masks from the
+re-baked A_03/A_05 model folder replace files in a copy of the
+paired scene assets. GLBs, other material maps, render executable,
+observed moisture, and cubemap face stay fixed. In 12902, the
+window and wall crop `[590,774) × [220,301)` improves from 11.717
+to 8.531 RGB8 MAE; full-frame MAE moves from 11.915 to 11.757.
+The lamp-pool ROI moves 24.685 to 24.692, with no pixel changing
+by more than two codes in a channel. At 4188, the two presented
+PNGs have identical SHA-256. This targeted overlay verifies
+those masks and the two camera views. Broad scene-material
+coverage after a full rebake remains open.
+
+The reproduction commands and per-ROI statistics are preserved
+locally under `tarrey-linear-emission` and `score-linear-emission.py`.
+[Window comparison](../../captures/research-figures/tarrey-night-linear-emission.png)
 
 #### Tarrey cooking-fire material and particle split
 
@@ -5479,6 +6726,33 @@ Local evidence under the `fire` run includes
 `fire-effect-texture-matches.json`, `fire-native-emitter-inputs.json`,
 `fire-day-night-draws.json`, `fire-emitter-uniform-matches.json` and
 `cookset-material-ab.json`.
+
+#### Combined Tarrey moisture and ground-cover controls
+
+Rebuild and score the paired story-flag bake after the emission
+and foliage changes. Compare live moisture and observed moisture
+with the exact same camera, projection and cube path. In 4188 the
+live value gives lower RGB8 MAE on the sky (3.806 versus 7.978)
+and ridge (10.566 versus 16.373). In 12902 the observed value gives
+the lower sky (8.379 versus 19.067) and ridge (8.416 versus 24.343)
+error. Hold day live and night observed for the following ground
+A/B. Out-of-the-box moisture initialization is still a separate
+runtime comparison.
+
+| Frame | Control | Foreground path RGB8 MAE | Full-frame RGB8 MAE |
+| --- | --- | ---: | ---: |
+| 4188 | Ground baseline | 21.239 | 12.640 |
+| 4188 | Registered DrawCross | 19.217 | 12.505 |
+| 4188 | DrawCross and baked grass turf probe | 19.381 | 12.518 |
+| 12902 | Ground baseline | 15.133 | 11.878 |
+| 12902 | Registered DrawCross | 13.970 | 11.808 |
+| 12902 | DrawCross and baked grass turf probe | 14.108 | 11.838 |
+
+The foreground path is x=[470,780), y=[430,540). Extra turf
+hurts both shots under these inputs. Keep the automatic turf probe
+diagnostic and trace native tile selection for the missing coverage.
+Local evidence is `tarrey-moisture-stock-current/scored.json` and
+`composed-current-scored.json`. These comparisons retain the reference HUD and player.
 
 #### Tarrey night ad hoc fog input
 
