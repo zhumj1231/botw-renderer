@@ -96,6 +96,16 @@ Weather-related rows:
 | 32 | カメラ位置が屋内 (camera indoors) | enum False/True | bit 11 of `EffectMgr+0x1353c` |
 | 33 | 室内率 (indoor ratio) | f32 | set in `0x03590964` (not traced) |
 
+The JP v208 RPX confirms the VFog reader within the same property
+update. At `0x0383b77c/0x0383b784`, r28 forms the address
+`0x1047c210`. At `0x0383c2d0` the code reads the EffectMgr
+pointer. The instructions at `0x0383c2dc/0x0383c2e0` form
+`0x13508`, and `0x0383c2e8` uses `lfsx` to read its float.
+`0x0383c2ec` supplies slot 14 to the setter at `0x0383c2f0`.
+This confirms the reader and leaves the state producer unresolved.
+The Camera ELink Fog01 alpha of 0.125 is the curve output, which
+only bounds the property to its first plateau in the measured frames.
+
 (The other indices: 0 pause, 1 slow, 5 time band, 11/12 ecosystem area /
 sound, 13 scene type `WorldMgr+0x530`, 23–25 fog/sensor, 28 player air
 time, 29 nearby material, 30 nearest water type, 31 water distance, 34

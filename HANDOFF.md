@@ -88,6 +88,12 @@ The [reduced-cloud comparison](docs/research/wiiu-fixed-camera-baselines.md#redu
 explains the dominant 85916 sky transmittance difference. The renderer
 uses its own pass with `-CloudCaptureState` and the measured scalar
 inputs exported by [the RenderDoc replay script](tools/research/export_wiiu_cloud_state.py).
+The [rain near-ground display A/B](docs/research/wiiu-fixed-camera-baselines.md#rain-near-ground-wetness-and-camera-fog-display-controls)
+isolates screen-space wetness and two haze paths on the same crop.
+Native Shadow.G replacement and Camera Fog01 dropout each change
+the crop by less than one RGB8 code on average. Native FieldHaze_Plus
+adds about nine codes. Prioritize a live matched emitter comparison
+using the registered rain scene.
 Keep the JSON fixtures under the ignored `captures/research-fixtures/` directory.
 Keep the registered phase control available while tracing live SkyMgr
 init and progression. Continue to compare terrain, vegetation and

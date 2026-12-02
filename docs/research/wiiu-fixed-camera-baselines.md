@@ -1520,6 +1520,62 @@ Locate the writers before changing terrain's constant flag.
 replays the receiver probes and compares the two stage snapshots.
 Take the viewer event ID from its exported stage snapshot.
 
+##### Rain near-ground wetness and Camera fog display controls
+
+In the saved same-camera mip-verified A/B, the
+`[480,800) × [540,630)` crop covers 7,200 half-resolution samples.
+Of these, 4,603 share class 4 and match depth within 0.5 m or 2%.
+Their displayed RGB8 MAE is 15.891 codes. The 2,595 samples
+outside the common class have MAE 23.828. The 487 flag-disagreeing
+matched receivers have 102.721 R8 wetness MAE and 10.749 RGB8
+display MAE. The 4,116 flag-agreeing receivers have 14.202 R8
+wetness MAE and 16.499 RGB8 display MAE. The stratified values
+measure associations. Shader substitution measures the display
+consequence of replacing wetness.
+
+Take a fresh independent Vulkan capture at the registered rain
+camera with Bevy temporal publication. Replay the two
+`preshade` draws E16771 and E16772, changing only Shadow.G.
+Paste the original 85916 E10343 wetness samples into the matching
+half-resolution screen rectangle. The rest of pre-shading,
+geometry, lighting and post-processing remain the captured inputs.
+Native and viewer stock replays reproduce their saved PNGs
+pixel-for-pixel. Unchanged shader round-trips and restoration agree
+byte-for-byte. This substitution is diagnostic and uses the
+existing viewer's coverage at that screen position.
+
+| Display control | Near-ground RGB8 change from its own stock | Near-ground error against original stock |
+| --- | ---: | ---: |
+| Viewer stock | 0.000 | 18.728 |
+| Viewer with native wetness crop | 0.508 | 18.936 |
+| Viewer dry | 1.765 | 20.189 |
+| Viewer saturated | 49.632 | 33.867 |
+| Native dry | 1.223 | — |
+| Native E13565 Camera fog discarded | 0.562 | — |
+| Native E13504 FieldHaze_Plus discarded | 8.618 | — |
+
+On the independent capture, replacement changes 942 of the
+28,800 crop pixels by more than two codes in at least one channel.
+The wetness substitution and Camera Fog01 dropout each change
+the crop by less than one RGB8 code on average. E13565 changes the
+original whole frame by 3.458 RGB8 codes MAE.
+
+Replay [FieldHaze_Plus](../../tools/research/validate_field_haze_display.py)
+separately at E13504. Its stock output equals the native PNG and
+restoration is bitwise. The draw changes 26,809 of 28,800 pixels
+in the crop above by more than two codes and raises mean R/G/B by
+8.51/9.01/8.26 codes. Comparing the viewer against the native image
+with that draw discarded lowers the crop MAE from 18.728 to 12.477.
+The actor-free `[726,800) × [540,630)` crop moves from 14.635 to
+7.788. This identifies a sizable missing lighting term in the
+current rendered baseline. The separate live-emitter A/B measures
+how much of that term the independent renderer recovers.
+Reproduce the wetness and Camera fog A/B with
+[`validate_rain_wetness_display.py`](../../tools/research/validate_rain_wetness_display.py).
+Local replay data are in `rain-stage-density-current` and
+`rain-cover-current`.
+[Local replay and fixed crop comparison](../../captures/research-figures/hillside-rain-near-ground-attribution.png).
+
 With `--terrain-deferred --field-grass-gbuffer`, the viewer
 reuses the live blade and card meshes, placement, deformation
 and material data. The field geometry pass writes class 4,
@@ -2973,6 +3029,21 @@ with a small change in temporal history. The packed arm saves
 1.198 codes on the night slope and 0.459 by day against the original
 angular filter. This control covers the registered snow pair.
 [Local full-frame, crop and fixed-gain heatmaps](../../captures/research-figures/snow-day-night-packed-cube-history.png).
+
+The clear/rain holdout repeats the two live publication modes at the
+registered hillside camera with measured moisture, cloud state,
+native cascade projection and vegetation wind.
+
+| Displayed RGB8 MAE | 78333 Bevy → packed angular | 85916 Bevy → packed angular |
+| --- | ---: | ---: |
+| Full frame | 11.151 → 11.113 | 8.012 → 7.993 |
+| Upper cliff `[0,160) × [210,270)` | 18.695 → 19.345 | 12.727 → 12.311 |
+| Near ground `[480,800) × [540,630)` | 23.177 → 23.030 | 18.735 → 19.869 |
+
+The full-frame changes are small and there are local regressions.
+Keep the packed path opt-in while resolving the source-cube and
+history state.
+[Local hillside holdout comparison](../../captures/research-figures/hillside-clear-rain-packed-cubemap.png).
 
 #### DrawCross root height and terrain lookup
 
@@ -7036,6 +7107,34 @@ residual ledger and exclude them from static shadow tuning while
 Link rendering is paused. The local replay artifacts are
 `worker-resume-20261201/hillside-native-cascade.json`,
 `hillside-caster-writers.json` and `hillside-caster-bounds.json`.
+
+#### Static receiver and measured-matrix control
+
+The independent renderer uses the three live native-shaped
+projections in the 78333 control. A second render uses the original
+measured matrices via `--shadow-fixture`, with the same three split
+distances, camera, clock, wind, cloud and moisture. Full-frame RGB8
+MAE moves from 11.151 to 11.142. The right ground crop, with the
+same HUD and subject exclusions, moves from 30.585 to 30.581
+across 25,600 displayed pixels.
+
+A separate comparison uses the saved near-terrain stage readbacks
+above. Exclude both measured actor shadow rectangles and the screen
+bounds of the two sampled actor casters. Remaining Expand.R error
+is 0.225 R8 codes MAE for the (0,0) depth tap over 35,865 samples,
+and 0.245 for the (1,1) tap over 36,294. Only 37 and 32 samples
+respectively retain an excess greater than 32 codes. On the
+same-class, depth-matched static right crop, near Expand.R error is
+0.694 and 0.157 codes on 634 and 616 samples respectively. This
+matched subset covers a small share of the displayed crop. The
+[full-resolution material IDs](#hillside-right-slope-short-grass-color-control)
+establish the separate actor surface coverage discrepancy.
+
+These controls leave specific static edge and mid-cascade errors
+open. They deprioritize general CSM tuning for the broad ground color
+difference in the registered clear image. The local reports are
+`shadow-fixture-78333-ab/out/fixture/score.json` and
+`shadow-fixture-78333-ab/matched-static-visibility.json`.
 
 #### Tarrey daytime ground-cover comparison
 
