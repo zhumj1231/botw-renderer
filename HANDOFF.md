@@ -49,6 +49,11 @@ transmission now drives the PS 120 receiver offset bit. The optional
 leaves. The registered day crop improves from 12.56 to 10.22 RGB8
 MAE. Match remaining visibility and atmospheric inputs with the
 HUD exclusion preserved.
+The [paired snow YFog control](docs/research/wiiu-fixed-camera-baselines.md#paired-right-slope-yfog-control)
+improves the visible right slope in both frames with the authored
+YFog profile and interval. The remaining blue angular strip first
+appears before late atmosphere. Use HDR attachment readbacks at
+pass boundaries when indirect-draw Pixel History disagrees.
 The [paired Tarrey DrawCross A/B](docs/research/wiiu-fixed-camera-baselines.md#paired-tarrey-drawcross-coverage)
 validates the night 12902 draw sequence as well as daytime. Each
 camera selects the same 22 terrain tiles. DrawCross reduces the

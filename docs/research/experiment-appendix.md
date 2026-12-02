@@ -175,6 +175,15 @@ intermediate. Depth alone cannot distinguish coincident writes.
 [Local day/night A/B figure](../../captures/research-figures/tarrey-alphamask-ownership-ab.png) ·
 [Fixed-camera inputs and results](wiiu-fixed-camera-baselines.md#forward-drawcross-overwrite-after-scene-compose)
 
+For an indirect multi-draw, confirm apparent Pixel History writes
+with direct texture readback at pass boundaries. On snow-night
+133790, the history for `(1215,108)` shows an apparent later sky
+draw that would increase HDR blue from 0.0974 to 0.2448. The direct
+readback on both sides of the sky draw is 0.17737, and the display
+input retains 0.17737. The pre/post atmosphere readback confirms
+that the blue difference is already present with the shaded surface
+and its fog. [Snowy-slope YFog A/B](wiiu-fixed-camera-baselines.md#paired-right-slope-yfog-control)
+
 ## A1. Shadow cascades and the depth interval
 
 The first projection check assumed that the two outer cascades cover all

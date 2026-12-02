@@ -2783,6 +2783,39 @@ Local reproduction: `render-snow-rock-material-blend.ps1`,
 [Normal prepass comparison](../../captures/research-figures/snow-night-slope-normal-check.png) ·
 [Original object variants](wiiu-field-shading.md).
 
+##### Paired right-slope YFog control
+
+Apply `BOTW_EXPERIMENT_HEIGHT_FOG_YFOG=rgba-range` to the current
+dual-albedo and foliage Expand comparison. Keep the measured moisture,
+fixed camera, terrain clipmap and wind/precipitation controls in both
+frames. This uses the authored YFog profile and interval described in
+the [height-fog controls](#snow-night-global-fog-and-height-fog-controls).
+
+| Displayed RGB8 MAE | 133790 before → after | 142924 before → after |
+| --- | ---: | ---: |
+| Right slope `[1120,1280) × [90,270)` | 6.969 → 4.084 | 3.227 → 2.313 |
+| Upper half `[1120,1280) × [90,180)` | 7.408 → 5.490 | 3.357 → 2.939 |
+| Full frame | 6.504 → 6.172 | 8.125 → 8.041 |
+
+At native E13247 and viewer E16973, before late atmosphere,
+the stock renderer's median signed RGB difference in the slope
+is `(+0.00305, +0.00800, +0.01563)` in decoded linear HDR.
+With YFog it is `(−0.00049, +0.00110, +0.00903)`.
+The blue difference grows slightly by the native display input E14172,
+where the late native pass darkens the region. At viewer E16974 the HDR
+changes by only 0.0000065 RGB MAE across the crop, and the tracked
+pixel `(1215,108)` is unchanged. The blue excess is already present
+before that pass.
+
+The bright angular strip at the top is visible in both conditions.
+The dual normal/gloss arm without YFog raises upper-strip MAE on
+both frames, from 7.408 to 8.168 at night and 3.349 to 3.469 by day.
+The residual still needs matched coverage, material and pre-late
+lighting checks. The YFog opt-in stays scoped to this comparison.
+The [six-frame holdout](#snow-night-global-fog-and-height-fog-controls)
+records the existing Tarrey day regression.
+[Local day/night comparison](../../captures/research-figures/snow-day-night-authored-yfog-pair.png).
+
 #### DrawCross root height and terrain lookup
 
 [validate_snow_cross_vertices.py](../../tools/research/validate_snow_cross_vertices.py)
