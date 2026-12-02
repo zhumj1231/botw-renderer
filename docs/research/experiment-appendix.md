@@ -1157,3 +1157,10 @@ condition's broader terrain and foreground mismatch.
   scores for the flame and adjacent ground. The [playback and LightPrePass trace](wiiu-fixed-camera-baselines.md#independent-authored-cooking-fire-playback)
   separates the recovered particle work from the incomplete opaque
   emission and local-light inputs.
+  - [Tarrey Emission and LightPrePass factorial](../../captures/research-figures/tarrey-fire-material-light-factorial.png)
+    adds the two inputs independently. Compare the flame and the ground
+    within each row. Night ground error falls from 12.82 to 8.48 RGB8
+    codes with both switches. The day ground holdout gets worse.
+    The [experiment notes](wiiu-fixed-camera-baselines.md#factorial-test-for-emission-and-locational-lighting)
+    include a rejected A/B whose no-light arm lost buildings when an
+    incomplete model directory overlaid a full one.

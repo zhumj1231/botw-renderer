@@ -36,7 +36,12 @@ start reduces the flame crop RGB8 MAE from 36.53 to 26.26 by day and
 51.44 to 34.14 at night. In frame 12902 a nearby streetlamp contributes
 the measured ground lighting at E10950 in LightPrePass. Opaque emission
 and the particle shader brighten the pot itself. The source BC4 mask
-matches the native texture and its authored static color is black.
+matches the native texture. `FireWood_On_Wait` supplies the observed
+colors at frames 27 and 7 in the day and night controls. The
+[factorial test](docs/research/wiiu-fixed-camera-baselines.md#factorial-test-for-emission-and-locational-lighting)
+records 22 active locators and isolates the improvement in night ground
+lighting from the effect of the FSHU emission. Keep the day regression
+as a holdout for runtime light intensity.
 The [paired Tarrey DrawCross A/B](docs/research/wiiu-fixed-camera-baselines.md#paired-tarrey-drawcross-coverage)
 validates the night 12902 draw sequence as well as daytime. Each
 camera selects the same 22 terrain tiles. DrawCross reduces the

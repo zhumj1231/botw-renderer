@@ -361,6 +361,7 @@ fn bake_villager(
         let edit_recipes = recipes.clone();
         let texture_recipes = recipes.clone();
         let options = LoadOptions {
+            material_frame: None,
             skinned: true,
             face_trig: Some(face_trig.clone()),
             shared_textures: SHARED_TEXTURES.iter().map(|s| s.to_string()).collect(),

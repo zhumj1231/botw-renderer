@@ -235,6 +235,13 @@ the full frame from 12.568 to 8.355. The rain holdout regresses
 emitter states before revisiting the default. Overall
 fixed-camera acceptance remains 0/3.
 
+The [Tarrey fire factorial](wiiu-fixed-camera-baselines.md#factorial-test-for-emission-and-locational-lighting)
+updates items 6 and 7 with independent controls for opaque FSHU
+emission and locational LightPrePass. Adding both to the live
+particle control reduces night ground MAE from 12.82 to 8.48 RGB8
+codes. The day ground holdout regresses. Keep the observed residuals
+in effective light intensity and the forward particle formula.
+
 The hillside atmosphere work advances items 4 and 5. The
 [Camera VolumeMask dropout](wiiu-fixed-camera-baselines.md#late-camera-volumemask-on-the-hillside-cliff)
 isolates the late component of the clear cliff difference. A

@@ -288,6 +288,7 @@ fn bake_parts(
     }
     let folders: Vec<(String, BTreeSet<String>)> = folders.into_iter().collect();
     let options = LoadOptions {
+            material_frame: None,
         skinned: true,
         shared_textures: parts.first().map(|(f, _)| f.clone()).into_iter().collect(),
         edits: None,

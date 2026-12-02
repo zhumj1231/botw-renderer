@@ -39,6 +39,9 @@ usage: bake [options]
   --out <dir>      default assets/ in the workspace
   --map-delete-flag <name>  apply static Delete links for an active save flag;
                             repeatable, affects the objects step
+  --material-frame <folder> <animation> <frame> <new-out>
+                   bake a frozen model overlay into a new directory;
+                   requires --only models and reads the actor selection from --out
   --only <steps>   comma-separated subset of: places, light, sky, terrain,
                    terrain-textures, water, grass, objects, models, trees,
                    effects, elink, characters, npcs (models and effects
@@ -63,6 +66,7 @@ const STEPS: [&str; 14] = [
 ];
 
 struct Args {
+    material_frame: Option<(String, String, f32, PathBuf)>,
     game: Vec<PathBuf>,
     region: String,
     radius: f32,
@@ -74,6 +78,7 @@ struct Args {
 fn parse_args() -> Result<Option<Args>, String> {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut args = Args {
+        material_frame: None,
         game: Vec::new(),
         region: "hateno".into(),
         radius: 1000.0,
@@ -85,6 +90,24 @@ fn parse_args() -> Result<Option<Args>, String> {
     while let Some(arg) = it.next() {
         let mut value = || it.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
+            "--material-frame" => {
+                let folder = value()?;
+                let animation = value()?;
+                let frame: f32 = value()?.parse().map_err(|_| "invalid frame")?;
+                let destination = PathBuf::from(value()?);
+                if !frame.is_finite()
+                    || frame < 0.0
+                    || folder.is_empty()
+                    || folder.contains(['/', '\\', ':'])
+                    || folder == "."
+                    || folder == ".."
+                    || animation.is_empty()
+                    || args.material_frame.is_some()
+                {
+                    return Err("invalid material-frame arguments".into());
+                }
+                args.material_frame = Some((folder, animation, frame, destination));
+            }
             "--game" => args.game.push(value()?.into()),
             "--region" => args.region = value()?,
             "--radius" => args.radius = value()?.parse().map_err(|_| "--radius: not a number")?,
@@ -101,6 +124,9 @@ fn parse_args() -> Result<Option<Args>, String> {
             "-h" | "--help" => return Ok(None),
             _ => return Err(format!("unknown option {arg}")),
         }
+    }
+    if args.material_frame.is_some() && args.only != ["models"] {
+        return Err("--material-frame requires --only models".into());
     }
     if args.game.is_empty() {
         args.game = config_game_dirs(&workspace.join("renderer.toml"))?;
@@ -151,6 +177,11 @@ fn run(args: &Args) -> Result<(), String> {
     }
     if roots.is_empty() {
         return Err("no game content found".into());
+    }
+    if let Some((folder, animation, frame, destination)) = &args.material_frame {
+        return models::bake_material_frame(
+            &roots, &args.out, destination, folder, animation, *frame,
+        );
     }
     let step = |name: &str| args.only.iter().any(|s| s == name);
     let started = std::time::Instant::now();

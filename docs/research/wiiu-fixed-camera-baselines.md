@@ -7022,8 +7022,76 @@ emission and selects combiner 203. Color3 type 9 evaluates
 `_e0.r × const_color0.rgb × const_value0`. The source assigns
 black to `const_color0` and one to `const_value0`. The baker
 currently drops a statically black emission term and its mask.
-The capture's live color is `(24.36501,1.93650,0)`. Its source
-still needs to be traced through actor state or a material animation.
+The original model contains two FSHU clips that animate
+`Mt_Body.const_color0`. `FireWood_On_Wait` gives
+`(30,2.5,0)` at frame 0 and `(20,1.5,0)` at frame 30.
+`FireWood_On_to_Off` goes from `(30,2.5,0)` to zero
+over 120 frames. Decoding the FSHU components resolves the
+otherwise unexplained dynamic color at both times.
+
+| Original draw | Pixel shader `const_color0.rgb` | Matching `FireWood_On_Wait` frames |
+| --- | --- | --- |
+| 4188 E4069 | (15.6350002, 1.0634999, 0) | 13, 27 |
+| 12902 E2921 | (24.3650055, 1.9365000, 0) | 7, 33 |
+
+The rising and falling portions of the loop give the same
+matching color. The day and night controls use frames 27
+and 7, respectively. In `bake`, pass
+`--only models --out <existing-bake>` with
+`--material-frame Obj_CookSet_A FireWood_On_Wait <frame> <new-out>`.
+This samples the authored shader parameters from each relevant
+BFRES part before the usual material bake and writes two GLBs
+and five textures. Replace only `models/Obj_CookSet_A/` in an
+isolated render asset overlay. The ordinary objects and models
+bake stays compatible with existing assets. The fixed sampling
+supplies no ignition state or animated material updates to a
+live playthrough.
+
+##### Factorial test for emission and locational lighting
+
+Freeze the authored particle set at 12 ticks in both registered
+views. Compare the FSHU frame and locational LightPrePass as
+independent switches and combine them in the fourth arm. The
+asset overlay adds point-light metadata to six GLBs and installs
+the locational profile table. All other village models, their
+textures and the cloud inputs remain present. With LightPrePass
+off and static emission, flame and ground scores match the
+original particle-only arm.
+
+| Case | 4188 flame | 4188 ground | 12902 flame | 12902 ground |
+| --- | ---: | ---: | ---: | ---: |
+| Live particles only | 26.261 | 10.422 | 34.142 | 12.816 |
+| Add locational LightPrePass | 26.273 | 11.004 | 33.836 | 8.816 |
+| Add FSHU emission | 25.557 | 10.393 | 30.941 | 12.350 |
+| Add both | 25.569 | 10.977 | 30.654 | 8.480 |
+
+All values are displayed RGB8 MAE. The Vulkan run submits 22
+visible authored locators with 22 collision-bake matches.
+The night frame improves in both regions. The same LightPrePass
+inputs increase the ground error by about 0.58 codes by day.
+The day holdout preserves a question about light activation or
+radiance. The largest remaining flame difference is in the
+forward effect. Its shader key includes the custom-3 switch
+`(0,16)`. The original PS mixes the two interpolated colors
+using `tex1.r + tex1.a²` and applies screen-depth and
+view-dependent factors to alpha. The current generic branch
+also applies its own lighting and haze. Trace the original
+interpolants before changing the fragment lighting.
+
+A first locational run logged zero sources. After adding the
+profiles and replacing two complete model folders with partial
+model bakes, the asset audit found 33 absent GLBs. The no-light
+arm then exceeded the particle-only screenshot by 6.09 RGB8
+MAE on day and 5.83 at night. Merging the six locator GLBs into
+complete copies of the two folders restored the matched control.
+Check the list of loaded sources, asset coverage and the no-light
+control before attributing a difference to the pass.
+
+[Day and night factorial comparison](../../captures/research-figures/tarrey-fire-material-light-factorial.png).
+The reproduction logs and score JSON are in the local
+`tarrey-cooking-fire` run. The final targeted bake regenerated
+both overlay folders byte-for-byte. A missing clip returned an
+error before creating its output directory.
 
 Local run files are `render-tarrey-fire-control.ps1`,
 `score-tarrey-fire-phases.py`, `tarrey-cooking-fire/screenshots/tarrey-fire-ab-scores.json`

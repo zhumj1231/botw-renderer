@@ -122,6 +122,8 @@ pub fn bake(roots: &ContentRoots, out: &Path) -> Result<(), String> {
 /// variants of enemies, is not needed yet).
 #[derive(Clone, Debug, Default)]
 pub struct LoadOptions {
+    /// Sample one authored FSHU clip while baking an isolated model overlay.
+    pub material_frame: Option<(String, f32, PathBuf)>,
     /// Keep vertices bound to bones (see [`build_skinned_mesh`]) and bake
     /// the skeletons, instead of baking the bind pose in; the characters'
     /// material maps (see `asset_format::model::MaterialTextures`).
@@ -201,12 +203,45 @@ pub fn bake_folder(
     let mut models = Vec::new();
     // The files' material animations (texture SRTs that scroll water).
     let mut animations = Vec::new();
+    let mut frame_found = false;
     for file in files {
         let bytes = read_bfres(packs, &format!("Model/{file}"))
             .ok_or_else(|| format!("{file} not found"))?;
         let bfres = Bfres::parse(&bytes).map_err(|e| format!("{file}: {e}"))?;
-        models.extend(bfres.models().map_err(|e| format!("{file}: {e}"))?);
+        let mut part = bfres.models().map_err(|e| format!("{file}: {e}"))?;
+        if let Some((animation, frame, _)) = &options.material_frame
+            && let Some(values) = crate::material_anims::shader_params_at(&bytes, animation, *frame)
+        {
+            let selected_materials = part
+                .iter_mut()
+                .filter(|model| units.contains(&model.name))
+                .flat_map(|model| &mut model.materials);
+            for material in selected_materials {
+                for (name, parameter, components) in &values {
+                    if material.name != *name || components.is_empty() {
+                        continue;
+                    }
+                    let param = material.shader_params.iter_mut()
+                        .find(|param| param.name == *parameter)
+                        .ok_or_else(|| format!("{file}: missing parameter {name}.{parameter}"))?;
+                    for &(index, value) in components {
+                        let slot = param.values.get_mut(index).filter(|_| value.is_finite())
+                            .ok_or_else(|| format!("{file}: invalid {name}.{parameter}[{index}]"))?;
+                        *slot = value;
+                    }
+                    frame_found = true;
+                }
+            }
+        }
+        models.extend(part);
         animations.extend(crate::xlu::srt_animations(&bytes));
+    }
+    if let Some((animation, _, destination)) = &options.material_frame {
+        if !frame_found {
+            return Err(format!("animation {animation} has no parameters for the selected units"));
+        }
+        std::fs::create_dir(destination)
+            .map_err(|e| format!("{}: {e}", destination.display()))?;
     }
     if let Some(edits) = &options.edits {
         for model in &mut models {
@@ -1871,4 +1906,66 @@ mod tests {
             [128.0 / 255.0; 3]
         );
     }
+}
+pub fn bake_material_frame(
+    roots: &ContentRoots,
+    source: &Path,
+    destination: &Path,
+    folder: &str,
+    animation: &str,
+    frame: f32,
+) -> Result<(), String> {
+    if destination.exists() {
+        return Err(format!(
+            "destination already exists: {}",
+            destination.display()
+        ));
+    }
+    let actors: ActorModels =
+        asset_format::read_ron(&source.join(paths::ACTOR_MODELS)).map_err(|e| e.to_string())?;
+    let units: BTreeSet<String> = actors
+        .actors
+        .values()
+        .flatten()
+        .filter(|m| m.folder == folder)
+        .flat_map(|m| m.units.iter().cloned())
+        .collect();
+    if units.is_empty() {
+        return Err(format!("no selected units for {folder}"));
+    }
+    let title = roots
+        .find("Pack/TitleBG.pack")
+        .map(|p| std::fs::read(&p).map_err(|e| e.to_string()))
+        .transpose()?
+        .map(Arc::new);
+    let packs = ActorPacks::new(roots.clone(), title);
+    let files: Vec<String> = roots
+        .list_dir("Model")
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    let stats = bake_folder(
+        &packs,
+        &files,
+        folder,
+        &units,
+        &destination.join(paths::MODELS).join(folder),
+        &LoadOptions {
+            material_frame: Some((animation.to_owned(), frame, destination.to_owned())),
+            ..Default::default()
+        },
+    )?;
+    if stats.units == 0 || !stats.missing_units.is_empty() {
+        return Err(format!(
+            "incomplete bake: {} units; missing {:?}",
+            stats.units, stats.missing_units
+        ));
+    }
+    println!(
+        "material frame: {folder} {animation} {frame}: {} units, {} textures at {}",
+        stats.units,
+        stats.textures,
+        destination.display()
+    );
+    Ok(())
 }
