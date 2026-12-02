@@ -5026,6 +5026,40 @@ selectors execute, but the result still lacks the original's
 visible low billows. Enabling the live VolumeMask path as well
 did not restore that feature on this pose.
 
+##### Same-build YFog holdout with packed cubemap filtering
+
+Hold `--native-cubemap-filter`, the dual terrain material,
+live FieldHaze_Plus, foliage Expand and the registered
+time and weather fixed. The daylight run also holds the
+measured cascade splits and cloud phase. Switch only
+`BOTW_EXPERIMENT_HEIGHT_FOG_YFOG=rgba-range`. This mode
+reads the blended palette's YFog color and start and the
+static YFog end. It uses the viewer's active palette
+selection in both frames.
+
+| Displayed RGB8 MAE | Night 133790 | Day 142924 |
+| --- | ---: | ---: |
+| Full frame | 12.526 → 5.951 | 7.868 → 7.915 |
+| Environment mask | 10.892 → 4.035 | 5.022 → 5.067 |
+| Near foreground `[320,480) × [450,540)` | 10.740 → 6.563 | 9.755 → 9.764 |
+| Right slope `[840,1080) × [290,425)` | 13.259 → 4.379 | 4.460 → 4.753 |
+
+The environment mask excludes the HUD and the player's
+screen rectangles. The night foreground's signed green
+error moves from −12.95 to −5.31 codes. The day foreground
+holds a residual near 9.76 with signed RGB errors within
+1.4 codes. This points to local coverage and lighting
+variation for the daylight foreground follow-up. Keep
+the paired holdout when evaluating a default across
+weather and time. The two environment images still
+require paired acceptance.
+
+[Packed cubemap and YFog same-build holdout](../../captures/research-figures/snow-packed-yfog-paired-holdout.png).
+The local `snow-yfog-packed-same-build` directory contains
+the four screenshots and `score.json`. Its runner wraps the
+packed-cube pair's existing camera, assets and cloud
+controls.
+
 #### Snow-night localized FieldHaze_Plus
 
 Run `validate_snow_field_haze.py` in RenderDoc Python with
@@ -7574,7 +7608,7 @@ Cemu transferable-cache entries
 `5c0a3a203ac0be14_0000000000000000` and
 `9d6a5c4960d67aa2_000000000001c24b` decode to SHA-1
 `01516f62f96a0794cdb78069a22145de4d8043d1` and
-`020916ca4d1175e8281259c4d9b69c2cdeb89`. Both match the baked
+`020916ca4d1175e8281259c4d9b69c2cd2cdeb89`. Both match the baked
 `GameResident::FieldHaze_Lv01/Haze_30` emitter. The native draw
 contains six instances by day and seven at night. The fragment
 program also reads reduced depth and a cube-array view.
@@ -7621,13 +7655,41 @@ now compares as distinct from each named enum entry. The old
 numeric fallback collided with the unresolved Stone and Sand
 labels and prevented the clear near branch from playing.
 
-The warmup produces three live instances for 4188 and four
-for 12902. The independent night renders change 122,744
-pixels and move full-frame RGB8 MAE from 11.319 to 11.272.
-The main road cohort remains at 40.98 versus 40.93 with the
-layer off. Daylight full-frame MAE moves from 12.250 to
-12.257 with no change in that cohort. Keep the route opt-in
-while measuring the population, positioning, and lighting.
+The first live control produced three particles for 4188 and
+four for 12902. Its shortened PS hash sent the emitters through
+the ordinary particle path. The night full-frame change
+11.319 → 11.272 RGB8 codes belongs to that forward control.
+Both locator metadata arms below use that forward control.
+
+With the full digest, the renderer records the near draw in
+the 640×360 RGBA16F target. The night Vulkan replay identifies
+E24625 by its three texture inputs, reduced depth and native
+RGB and alpha blend state. The draw submits 384 indices.
+The mesh reserves 16 primitive slots, of which four are live
+in this run.
+
+| 12902 isolated reduced attachment | Original | Viewer E24625 |
+| --- | ---: | ---: |
+| Texels with transmission decrease above 0.001 | 4,319 | 16,718 |
+| Mean transmission decrease on the shared road samples | 0.11349 | 0.21228 |
+| Mean RGB change on the shared road samples | `(0.02941, 0.05238, 0.05963)` | `(0.06689, 0.08827, 0.07590)` |
+
+The two coverage masks have intersection-over-union 0.222.
+In the same-build screenshot pair with the repaired lamp
+metadata, enabling the reduced layer moves night road cohort
+MAE from 18.584 to 17.364 RGB8 codes and night full-frame
+MAE from 11.253 to 12.333. The measured day cohort stays at
+7.205 while day full-frame MAE moves from 12.237 to 12.343.
+The RenderDoc night run has a different near particle
+appearance from the standalone run. Use its paired
+attachment readback for pass attribution and keep the
+same-build standalone scores for the display comparison.
+
+The original particle lifetimes are 170.79–194.04 ticks by
+day and 91.79–119.39 at night. Warmup uses the active
+ELink rate and LifeScale at initialization. Reproduce the
+birth and wind history before aligning the remaining
+coverage. Keep the reduced control opt-in.
 
 ###### Native local light contribution
 

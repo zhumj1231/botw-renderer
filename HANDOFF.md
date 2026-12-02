@@ -59,9 +59,10 @@ The Camera Fog01 control raises the full day error even as the
 night image improves, so keep it as a paired comparison.
 The [live near layer](docs/research/wiiu-fixed-camera-baselines.md#live-near-fieldhaze-draw)
 uses `BOTW_FIELD_HAZE=1`, `BOTW_NEAR_FIELD_HAZE=1` and
-`--warm-precipitation`. The registered night run produces
-four particles versus seven captured instances. Match the
-emission history next. The
+`--warm-precipitation`. The corrected Vulkan stage is verified.
+The night draw covers about 3.9 times the native texels above
+the same alpha threshold. Match the emission history and
+coverage before changing the default. The
 [model metadata repair](docs/research/wiiu-fixed-camera-baselines.md#recovering-missing-model-light-locators)
 restores 20 visible lights in both views. Use the repaired
 local FSHU overlays for the paired verification. The shared

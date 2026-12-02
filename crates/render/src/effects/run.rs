@@ -543,8 +543,9 @@ pub fn run_sets(
                 .push((dynamic, dynamic_bytes(&draw_dynamic, counts, &extra).into()));
             let haze_stage = if matches!(camera_effect, Some(CameraWeatherEffect::NearFieldHaze))
                 && p.vertex_program == "01516f62f96a0794cdb78069a22145de4d8043d1"
-                && p.pixel_program == "020916ca4d1175e8281259c4d9b69c2cdeb89"
+                && p.pixel_program == "020916ca4d1175e8281259c4d9b69c2cd2cdeb89"
             {
+                debug_once!("Near FieldHaze selected by the baked shader pair ({count} particles)");
                 Some(HazeStage::NearFieldHaze)
             } else if field_haze_probe.is_some_and(|probe| probe.reduced) {
                 Some(HazeStage::FieldHaze)

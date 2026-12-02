@@ -313,6 +313,9 @@ impl ReducedFieldHaze<'_, '_> {
                 vertices.range.start as i32,
                 0..1,
             );
+            if near_haze {
+                debug_once!("Near FieldHaze submitted {count} indices to ReducedBuffer");
+            }
         }
     }
 }
