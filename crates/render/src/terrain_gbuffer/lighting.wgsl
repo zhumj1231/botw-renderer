@@ -386,8 +386,10 @@ fn expand(in: FieldVertexOutput) -> @location(0) vec4<f32> {
         return field_expand_visibility(object_pixel(uv), light, half_size);
     }
 
-    let sun = expand_shadow(light, uv, 1.0 / half_size, in.code == 6u);
-    return vec4(sun, 0.0, 1.0, 1.0);
+    let leaf = in.code == 6u;
+    let sun = expand_shadow(light, uv, 1.0 / half_size, leaf);
+    let visibility = select(sun, weather_scaled_visibility(sun), leaf);
+    return vec4(visibility, 0.0, 1.0, 1.0);
 }
 
 @fragment

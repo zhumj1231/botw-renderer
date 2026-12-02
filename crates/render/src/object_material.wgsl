@@ -494,7 +494,9 @@ fn fragment(
         }
     }
     let rain = vec2<f32>(field_wetness_at(look_t, look, world, cover, surface.N.y, surface.flag), look.weather[0].y);
-    var lit = field_color_with_lighting(pbr_input, surface, frame, 1.0 - shade, ao, cover, means,
+    // PS 108 gets this weather scale through the filtered Expand visibility.
+    let sun_visibility = (1.0 - shade) * select(1.0, look.light[0].z, surface.leaf > 0.5);
+    var lit = field_color_with_lighting(pbr_input, surface, frame, sun_visibility, ao, cover, means,
         rain, look.weather[0].w, shared_lighting);
     // Glowing parts: the game's G-buffer writes them into the scene colour,
     // which its main pass adds under the shaded colour times `src.a`, the
