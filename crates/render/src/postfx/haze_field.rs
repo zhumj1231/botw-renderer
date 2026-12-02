@@ -7,7 +7,7 @@ use bevy::pbr::{MeshPipeline, MeshPipelineKey, MeshViewBindGroup, ViewKeyCache};
 use bevy::prelude::*;
 use bevy::render::mesh::{RenderMesh, RenderMeshBufferInfo, allocator::MeshAllocator};
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_resource::binding_types::{texture_2d, uniform_buffer};
+use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::storage::GpuShaderBuffer;
@@ -16,11 +16,22 @@ use bevy::render::view::ExtractedView;
 use bevy::shader::ShaderDefVal;
 use std::collections::HashMap;
 
+use crate::clouds::CloudShadows;
 use crate::effects::{HazeDraws, HazeStage, PARTICLE_SHADER, ParticleMaterial};
+
+#[derive(Clone, Copy, ShaderType)]
+struct FieldHazeProjector {
+    u: Vec4,
+    v: Vec4,
+    w: Vec4,
+    drift: Vec4,
+}
 
 #[derive(SystemParam)]
 pub(crate) struct ReducedFieldHaze<'w, 's> {
     draws: Option<Res<'w, HazeDraws>>,
+    clouds: Option<Res<'w, CloudShadows>>,
+    evaluate_visibility: Local<'s, Option<bool>>,
     meshes: Res<'w, RenderAssets<RenderMesh>>,
     allocator: Res<'w, MeshAllocator>,
     buffers: Res<'w, RenderAssets<GpuShaderBuffer>>,
@@ -28,11 +39,11 @@ pub(crate) struct ReducedFieldHaze<'w, 's> {
     view_keys: Res<'w, ViewKeyCache>,
     pipelines: Local<
         's,
-        HashMap<(MeshPipelineKey, MeshVertexBufferLayoutRef, u8), CachedRenderPipelineId>,
+        HashMap<(MeshPipelineKey, MeshVertexBufferLayoutRef, u8, bool), CachedRenderPipelineId>,
     >,
 }
 
-fn field_layout(device: &RenderDevice) -> BindGroupLayoutDescriptor {
+fn field_layout(device: &RenderDevice, evaluate_visibility: bool) -> BindGroupLayoutDescriptor {
     let mut layout = ParticleMaterial::bind_group_layout_descriptor(device);
     layout
         .entries
@@ -46,6 +57,21 @@ fn field_layout(device: &RenderDevice) -> BindGroupLayoutDescriptor {
                 (13, uniform_buffer::<Vec4>(false)),
             ),
         ));
+    if evaluate_visibility {
+        layout
+            .entries
+            .extend_from_slice(&BindGroupLayoutEntries::with_indices(
+                ShaderStages::FRAGMENT,
+                (
+                    (
+                        14,
+                        texture_2d(TextureSampleType::Float { filterable: true }),
+                    ),
+                    (15, sampler(SamplerBindingType::Filtering)),
+                    (16, uniform_buffer::<FieldHazeProjector>(false)),
+                ),
+            ));
+    }
     layout
 }
 
@@ -55,6 +81,7 @@ fn queue_pipeline(
     mesh: &RenderMesh,
     material_layout: &BindGroupLayoutDescriptor,
     cull: u8,
+    evaluate_visibility: bool,
     cache: &PipelineCache,
 ) -> Result<CachedRenderPipelineId, SpecializedMeshPipelineError> {
     let mut desc = mesh_pipeline.specialize(key, &mesh.layout)?;
@@ -79,6 +106,9 @@ fn queue_pipeline(
     for defs in [&mut desc.vertex.shader_defs, &mut frag.shader_defs] {
         defs.push("BOTW_FIELD_HAZE_REDUCED".into());
         defs.push(ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3));
+        if evaluate_visibility {
+            defs.push("BOTW_FIELD_HAZE_SHADOW_TARGET".into());
+        }
     }
     frag.targets = vec![Some(ColorTargetState {
         format: TextureFormat::Rgba16Float,
@@ -130,6 +160,27 @@ impl ReducedFieldHaze<'_, '_> {
         let Some(planes) = planes.binding() else {
             return;
         };
+        let evaluate_visibility = *self.evaluate_visibility.get_or_insert_with(|| {
+            std::env::var_os("BOTW_FIELD_HAZE_SHADOW_TARGET").is_some_and(|value| value == "1")
+        });
+        if evaluate_visibility && self.clouds.is_none() {
+            warn_once!("FieldHaze_Plus shadow target needs the terrain deferred cloud bindings");
+        }
+        let mut cloud_projector = None;
+        if evaluate_visibility
+            && let Some(clouds) = &self.clouds
+            && let Some(image) = images.get(&clouds.shadow_map)
+        {
+            let mut rows = UniformBuffer::from(FieldHazeProjector {
+                u: clouds.params.shadow_u,
+                v: clouds.params.shadow_v,
+                w: clouds.params.shadow_w,
+                drift: Vec4::new(clouds.params.shadow.z, clouds.params.shadow.w, 0.0, 0.0),
+            });
+            rows.write_buffer(device, queue);
+            cloud_projector = Some((image, rows));
+        }
+        let evaluate_visibility = cloud_projector.is_some();
         let mut layout = None;
         for (_, handle, material) in draws.0.iter().filter(|draw| draw.0 == HazeStage::FieldHaze) {
             let id = handle.id();
@@ -147,15 +198,22 @@ impl ReducedFieldHaze<'_, '_> {
             else {
                 continue;
             };
-            let layout = layout.get_or_insert_with(|| field_layout(device));
+            let layout = layout.get_or_insert_with(|| field_layout(device, evaluate_visibility));
             let mesh_key = view_key | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits());
             let cull = material.key.cull;
-            let key = (mesh_key, mesh.layout.clone(), cull);
+            let key = (mesh_key, mesh.layout.clone(), cull, evaluate_visibility);
             let pipeline = if let Some(&pipeline) = self.pipelines.get(&key) {
                 pipeline
             } else {
-                let result =
-                    queue_pipeline(&self.mesh_pipeline, mesh_key, mesh, layout, cull, cache);
+                let result = queue_pipeline(
+                    &self.mesh_pipeline,
+                    mesh_key,
+                    mesh,
+                    layout,
+                    cull,
+                    evaluate_visibility,
+                    cache,
+                );
                 let Ok(pipeline) = result else {
                     error_once!("reduced FieldHaze_Plus mesh specialization failed");
                     return;
@@ -184,25 +242,35 @@ impl ReducedFieldHaze<'_, '_> {
             };
             let mut draw = UniformBuffer::from(material.draw);
             draw.write_buffer(device, queue);
+            let entries = BindGroupEntries::sequential((
+                stat.buffer.as_entire_binding(),
+                particles.buffer.as_entire_binding(),
+                dynamic.buffer.as_entire_binding(),
+                draw.binding().unwrap(),
+                &tex0.texture_view,
+                &tex0.sampler,
+                &tex1.texture_view,
+                &tex1.sampler,
+                &tex2.texture_view,
+                &tex2.sampler,
+                &look.texture_view,
+                &means.texture_view,
+                depth,
+                planes.clone(),
+            ));
+            let extended_entries = cloud_projector.as_ref().map(|(image, rows)| {
+                let mut extended = entries.to_vec();
+                extended.extend_from_slice(&BindGroupEntries::with_indices((
+                    (14, &image.texture_view),
+                    (15, &image.sampler),
+                    (16, rows.binding().unwrap()),
+                )));
+                extended
+            });
             let group = device.create_bind_group(
                 "reduced_field_haze",
                 &cache.get_bind_group_layout(layout),
-                &BindGroupEntries::sequential((
-                    stat.buffer.as_entire_binding(),
-                    particles.buffer.as_entire_binding(),
-                    dynamic.buffer.as_entire_binding(),
-                    draw.binding().unwrap(),
-                    &tex0.texture_view,
-                    &tex0.sampler,
-                    &tex1.texture_view,
-                    &tex1.sampler,
-                    &tex2.texture_view,
-                    &tex2.sampler,
-                    &look.texture_view,
-                    &means.texture_view,
-                    depth,
-                    planes.clone(),
-                )),
+                extended_entries.as_deref().unwrap_or(&entries),
             );
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("reduced_field_haze"),

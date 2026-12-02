@@ -342,6 +342,9 @@ struct Varyings {
     // The shape's normal, turned with the particle (custom shader 3's cube
     // light).
     @location(7) normal: vec3<f32>,
+#ifdef BOTW_FIELD_HAZE_SHADOW_TARGET
+    @location(9) @interpolate(flat) particle_center: vec3<f32>,
+#endif
 #ifdef BOTW_LIVE_HAZE
     @location(8) projected: vec3<f32>,
 #endif
@@ -365,6 +368,56 @@ fn rt_columns(m: array<vec4<f32>, 3>) -> mat3x3<f32> {
         vec3<f32>(m[0].z, m[1].z, m[2].z) * k.z,
     );
 }
+
+#ifdef BOTW_FIELD_HAZE_SHADOW_TARGET
+#import bevy_pbr::{mesh_view_bindings as fcsf_view, shadows as fcsf_shadows}
+#import bevy_pbr::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT
+#import bevy_pbr::shadow_sampling::sample_shadow_map_hardware
+#import botw::deferred_light::main_light_source
+
+struct FieldHazeProjector {
+    u: vec4<f32>,
+    v: vec4<f32>,
+    w: vec4<f32>,
+    drift: vec4<f32>,
+}
+
+@group(#{MATERIAL_BIND_GROUP}) @binding(14) var field_haze_cloud_shadow: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(15) var field_haze_cloud_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(16) var<uniform> field_haze_projector: FieldHazeProjector;
+
+// Current-frame target for an isolated A/B. Native FCSF updates the stored
+// fraction per simulation tick and smooths it toward this target.
+fn field_haze_shadow_target(center: vec3<f32>, prior_shadow: f32) -> f32 {
+    if fcsf_view::lights.n_directional_lights == 0u {
+        return prior_shadow;
+    }
+    let index = main_light_source().index;
+    let light = &fcsf_view::lights.directional_lights[index];
+    if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
+        return prior_shadow;
+    }
+    let p = vec4(center, 1.0);
+    let view_z = (view.view_from_world * p).z;
+    let c = fcsf_shadows::get_cascade_index(index, view_z);
+    var visible = 1.0;
+    if c < (*light).num_cascades {
+        let q = fcsf_shadows::world_to_directional_light_local(index, c, p);
+        if q.w > 0.0 {
+            visible = sample_shadow_map_hardware(q.xy, q.z, i32((*light).depth_texture_base_index + c));
+        }
+    }
+    let w = dot(field_haze_projector.w, p);
+    if w == 0.0 {
+        return prior_shadow;
+    }
+    let uv = vec2(dot(field_haze_projector.u, p), dot(field_haze_projector.v, p)) / w
+        + field_haze_projector.drift.xy * fcsf_view::globals.time;
+    let cloud = textureSampleLevel(field_haze_cloud_shadow, field_haze_cloud_sampler, uv, 0.0).r;
+    // U[28].y was 1 for the audited native writer. Keep the original sum order.
+    return 0.8 * clamp(1.0 + (1.0 - visible) * cloud - cloud, 0.0, 0.999);
+}
+#endif
 
 @vertex
 fn vertex(in: Vertex) -> Varyings {
@@ -418,6 +471,9 @@ fn vertex(in: Vertex) -> Varyings {
         }
     }
     var center = mat_point(mat, local);
+#ifdef BOTW_FIELD_HAZE_SHADOW_TARGET
+    let particle_center = center;
+#endif
 
     // The area loop (plugin 4, eft-shaders §5.10, eft-custom-blocks §2):
     // copy k shifted by k·step, wrapped into the box, faded at its edges,
@@ -645,6 +701,9 @@ fn vertex(in: Vertex) -> Varyings {
     // The localized mesh variant exports the stream-out shadow fraction
     // separately from the depth fade. Only its cubemap lobe uses it.
     let cube_shadow = select(0.0, 0.8 * fract(p.local_diff.w), draw.swizzles.w == 2u);
+#ifdef BOTW_FIELD_HAZE_SHADOW_TARGET
+    out.particle_center = particle_center;
+#endif
     out.factors = vec4<f32>(factor, param.x, z, cube_shadow);
     out.color0 = vec4<f32>(c0 * dyn.color0.rgb * color_scale * p.color0.rgb, a0 * dyn.color0.a * p.color0.a);
     out.color1 = vec4<f32>(c1 * dyn.color1.rgb * color_scale * p.color1.rgb, a1 * dyn.color1.a * p.color1.a);
@@ -946,7 +1005,11 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
         // PS302 multiplies the material by the authored vertex color, then
         // uses analyzer light plus a shadow-weighted cubemap lobe.
         let look = read_look(look_texture);
-        let cube_weight = look.light[0].z * dyn.reserved[0].y * (1.0 - in.factors.w);
+        var cube_shadow = in.factors.w;
+#ifdef BOTW_FIELD_HAZE_SHADOW_TARGET
+        cube_shadow = field_haze_shadow_target(in.particle_center, cube_shadow);
+#endif
+        let cube_weight = look.light[0].z * dyn.reserved[0].y * (1.0 - cube_shadow);
         var cube_light: vec3<f32>;
         if look.light[1].w > 0.5 {
             cube_light = look.light[1].rgb;
