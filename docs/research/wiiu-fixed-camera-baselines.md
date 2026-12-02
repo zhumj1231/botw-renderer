@@ -3527,6 +3527,70 @@ comparison. For the remaining direction-specific mismatch,
 compare the actual published input on this short capture
 sequence against the source and history at every mip.
 
+##### Snow Pre-Shading inputs and LightAnalyzer reduction
+
+Snow-night E11964 and snow-day E11337 use the same native PS112.
+Read the resources at those events. The earlier padded Expand image
+records a separate point in the frame. PS14 consumes a 640×360
+`RGBA8_UNORM` copy at E11944/E11317 after additional writes to the
+640×368 attachment. PS15 green is zero throughout both captures,
+so the interior tint factor remains neutral.
+
+Instrument PS112 to export the sampled cubemap radiance, AO and
+shadow openness, retaining the same fragment inputs and the original
+render target format. Stock shader round-trip and restore reproduce
+the saved Diffuse attachment byte for byte. After applying the
+diagnostic target's R11 truncation, the measured AO equals the
+same-index PS14 blue texel at all 7,200 positions in each crop.
+Check ground class 4
+with terrain bit 1 over the full-resolution rectangle
+`[320,480) × [450,630)` at the corresponding half-resolution pixels.
+The cubemap direction codes match those reconstructed from the
+top-left G-buffer normal `(2x, 2y)` at every selected pixel. With the
+native PS112 constants these directions are
+`(dot(N, row8), dot(N, row5), -dot(N, row6))`. The samples use the
++Y face of the published 8×8 mip. CPU bilinear sampling and packed
+truncation give approximately 0.00013 mean absolute RGB error
+against the diagnostic readback.
+
+| Native frame | Ground samples | Earlier to consumed Expand.B MAE (UNORM8 codes) | Diffuse RGB MAE with earlier AO (linear) | Diffuse RGB MAE with sampled AO (linear) |
+| --- | ---: | ---: | --- | --- |
+| 133790 night | 4,893 | 65.81 | 0.05412 / 0.07423 / 0.06546 | 0.00076 / 0.00131 / 0.00322 |
+| 142924 day | 4,790 | 63.22 | 0.05129 / 0.08056 / 0.08445 | 0.00061 / 0.00164 / 0.00261 |
+
+Both Diffuse columns keep the native sampled cube, shadow openness
+and LightAnalyzer coefficients. Only the AO source changes. The
+far hemisphere blend is zero on this cohort. These are native
+shader reconstruction checks. The renderer needs its own equivalent
+inputs before this result can predict a full-frame improvement.
+[Local earlier and consumed AO comparison](../../captures/research-figures/snow-preshade-early-consumed-ao.png).
+
+The 12×1 LightAnalyzer table read at VS0 comes from E11867/E11240.
+The active 48 bytes of its output match VS0. Those draws read the
+64² environment cube at PS0, a 1×1 `R11G11B10_FLOAT` mean at PS1
+and a 2×2 `R16_FLOAT` exposure input at PS2. The PS1 writers
+E11777/E11150 use the same fragment shader and sample the published
+cube at LOD 3 in 14 directions. Six rays point along the axes and
+eight along the cube diagonals. Each ray has weight `1/14`. Bilinear
+face-center samples and three-face averages at the corners reproduce
+all six recorded PS1 channel codes after packed truncation in these
+captures. Apply `dot(rgb, (0.2989, 0.5866, 0.1144))` to the stored RGB.
+
+| Frame | Native / viewer mean luminance (linear) | Native / viewer visibility exposure (0–1) | Native / viewer near-lobe scale |
+| --- | --- | --- | --- |
+| 133790 night | 0.17054 / 0.17494 | 0.002506 / 0.004204 | 3.6875 / 3.6372 |
+| 142924 day | 0.60585 / 0.76870 | 0.643189 / 0.642090 | 1.21875 / 1.0261 |
+
+Use the mean of the four PS2 texels for the native visibility
+column. The viewer already uses the same 14-direction reduction,
+with luminance retained in FP32. The 8² cubes independently
+reproduce the two viewer luminance values within 0.00004. The
+daytime gap is already present in the published cube, with a small
+additional contribution from native mean quantization. The close
+daytime exposure inputs direct the next comparison toward raw face
+content and history. The absolute values here apply to this Wii U
+JP v208 capture pair and current registered viewer build.
+
 ##### Paired snow control for packed cubemap precision
 
 Native consecutive-frame readbacks establish

@@ -1199,6 +1199,15 @@ condition's broader terrain and foreground mismatch.
   shadow crop still contains part of the original HUD. The top
   row isolates a clear polygonal boundary in the independent
   image that remains after the snow-night environment changes.
+- [Earlier and consumed AO in snow](../../captures/research-figures/snow-preshade-early-consumed-ao.png)
+  shows how a valid earlier snapshot can produce the wrong lighting
+  attribution. Resolve the texture bound by the consumer at its draw,
+  follow the copy back to the last writer and compare the actual
+  sampled value. The first two panels use grayscale for AO. The
+  remaining panels use the same 2× linear display gain for native
+  and reconstructed Diffuse. Pixels outside the shared class and
+  material-flag selection are masked.
+  [Stage, crop and numeric results](wiiu-fixed-camera-baselines.md#snow-pre-shading-inputs-and-lightanalyzer-reduction).
 - [Snow-night right slope controls](../../captures/research-figures/snow-night-right-slope-controls.png),
   [stage readbacks](../../captures/research-figures/snow-night-right-slope-stages.png)
   and [normal comparison](../../captures/research-figures/snow-night-slope-normal-check.png)
