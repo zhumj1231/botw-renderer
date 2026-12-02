@@ -83,6 +83,12 @@ verifies a 30% current-frame update and rules out the viewer's final
 quantizer as the source of the 0.953-code height error. The 3 m tile
 and Morton selector remains the larger ground-cover question. Keep the
 texture phase, summary history and shadow filtering errors as follow-ups.
+The [snow-night right slope study](docs/research/wiiu-fixed-camera-baselines.md#snow-night-right-slope-material-attribution)
+finds sub-millimetre depth agreement and a missing `tma`/`tmc` material
+blend. The single-layer `BOTW_TERRAIN_OBJECT_NORMAL_GLOSS=1` A/B
+regresses both images. Native FMAT and a 113-point RT1 control support
+the `UV0`, `UV1` and vertex-alpha blend. Compare the authored
+secondary layers and tangent bases in the opaque object path.
 
 The Tarrey [linear-light emission bake](docs/research/wiiu-fixed-camera-baselines.md#linear-light-emission-masks)
 requires re-baking model masks. A targeted two-texture replacement

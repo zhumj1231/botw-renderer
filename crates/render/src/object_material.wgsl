@@ -78,7 +78,7 @@ struct ObjectParams {
     leaf: vec4<f32>,
     // The crown's centre in model space (xyz) and radius (w, m).
     crown: vec4<f32>,
-    // Gloss: x 1 where the gloss map holds it, y the gloss without one.
+    // x: separate gloss map, y: default gloss, z: MaterialCmb normal and gloss.
     gloss: vec4<f32>,
     // The leaves' sheen: its fade per metre and offset, exponent, strength.
     sheen: vec4<f32>,
@@ -226,28 +226,41 @@ fn second_uv(uv: vec2<f32>, object: ObjectParams) -> vec2<f32> {
 }
 #endif
 
-fn dual_uv_normal_gloss(
-    in: VertexOutput, object: ObjectParams, world_normal: vec3<f32>, fallback: vec3<f32>,
+fn object_normal_gloss(
+    in: VertexOutput, object: ObjectParams, world_normal: vec3<f32>,
+    uv_transform: mat3x3<f32>, fallback: vec3<f32>,
 ) -> vec4<f32> {
 #ifdef VERTEX_UVS_A
 #ifdef VERTEX_TANGENTS
-#ifdef VERTEX_COLORS
 #ifdef STANDARD_MATERIAL_NORMAL_MAP
-    let uv = second_uv(in.uv, object);
+#ifdef BINDLESS
+    let slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
+    let normal_texture = bindless_textures_2d[material_indices[slot].normal_map_texture];
+    let normal_sampler = bindless_samplers_filtering[material_indices[slot].normal_map_sampler];
+#else
+    let normal_texture = pbr_bindings::normal_map_texture;
+    let normal_sampler = pbr_bindings::normal_map_sampler;
+#endif
     let mip = exp2(view.mip_bias);
+    let uv_tmc = (uv_transform * vec3(in.uv, 1.0)).xy;
+    let dx_tmc = dpdx(uv_tmc) * mip;
+    let dy_tmc = dpdy(uv_tmc) * mip;
+#ifdef VERTEX_COLORS
+    let uv = second_uv(in.uv, object);
     let dx = dpdx(in.uv) * mip;
     let dy = dpdy(in.uv) * mip;
     let dx2 = dpdx(uv) * mip;
     let dy2 = dpdy(uv) * mip;
-    if object.dual_uv_x.w > 0.5 {
-#ifdef BINDLESS
-        let slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
-        let normal_texture = bindless_textures_2d[material_indices[slot].normal_map_texture];
-        let normal_sampler = bindless_samplers_filtering[material_indices[slot].normal_map_sampler];
-#else
-        let normal_texture = pbr_bindings::normal_map_texture;
-        let normal_sampler = pbr_bindings::normal_map_sampler;
 #endif
+    if object.gloss.z > 0.5 {
+        let texel = textureSampleGrad(normal_texture, normal_sampler, uv_tmc, dx_tmc, dy_tmc);
+        let slope = 2.0039216 * texel.rg - vec2(1.0039216);
+        let tangent_normal = vec3(slope, sqrt(1.0 - saturate(dot(slope, slope))));
+        let normal = calculate_tbn_mikktspace(world_normal, in.world_tangent) * tangent_normal;
+        return vec4(normalize(normal), texel.b);
+    }
+#ifdef VERTEX_COLORS
+    if object.dual_uv_x.w > 0.5 {
         let a = textureSampleGrad(normal_texture, normal_sampler, in.uv, dx, dy);
         let b = textureSampleGrad(normal_texture, normal_sampler, uv, dx2, dy2);
         let n0 = (255.0 * a.rg - vec2(128.0)) / 127.0;
@@ -284,7 +297,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let object = params;
 #endif
     let pbr = pbr_input_from_standard_material(in, is_front);
-    let normal = normalize(dual_uv_normal_gloss(in, object, pbr.world_normal, mapped_normal(in, is_front, pbr)).xyz);
+    let normal = normalize(object_normal_gloss(in, object, pbr.world_normal,
+        pbr.material.uv_transform, mapped_normal(in, is_front, pbr)).xyz);
     out.normal = vec4(normal * 0.5 + vec3(0.5), 0.0);
     if object.leaf.x > 0.5 {
         // PS 8061 sets albedo bit 1 and clears the normal's low bit.
@@ -408,7 +422,8 @@ fn fragment(
 #endif
 
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    let normal_gloss = dual_uv_normal_gloss(in, params, pbr_input.world_normal, mapped_normal(in, is_front, pbr_input));
+    let normal_gloss = object_normal_gloss(in, params, pbr_input.world_normal,
+        pbr_input.material.uv_transform, mapped_normal(in, is_front, pbr_input));
     pbr_input.N = normal_gloss.xyz;
 #ifdef VERTEX_UVS_A
 #ifdef VERTEX_COLORS

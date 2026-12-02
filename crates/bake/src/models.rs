@@ -829,6 +829,13 @@ fn bake_material(
                 .and_then(|v| v.first())
                 .map_or(0, |&l| l as u32),
         );
+        if material.texture("tmc").is_some() {
+            info.terrain_normal_layer = material
+                .shader_param("texture_array_index1")
+                .and_then(|v| v.first())
+                .filter(|&&layer| layer.is_finite() && layer >= 0.0)
+                .map(|&layer| layer as u32);
+        }
         emission(material, find_texture, textures, &mut info)?;
         return Ok(info);
     }

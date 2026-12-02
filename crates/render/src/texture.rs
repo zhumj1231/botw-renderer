@@ -49,6 +49,16 @@ pub(crate) fn sampler() -> ImageSampler {
 
 /// A GPU image in the texture's own (usually compressed) format.
 pub fn gpu_image(texture: &Texture, _color: bool) -> Option<Image> {
+    let mut image = image_layout(texture)?;
+    image.data = Some(if image.texture_descriptor.mip_level_count == texture.mip_levels {
+        texture.data.clone()
+    } else {
+        texture.data[..texture.level_bytes(0) * texture.layers as usize].to_vec()
+    });
+    Some(image)
+}
+
+fn image_layout(texture: &Texture) -> Option<Image> {
     let format = texture_format(texture.format)?;
     // wgpu needs whole blocks at level 0: round odd sizes up (the stored
     // blocks already cover them; the texture stretches by under 4 pixels).
@@ -65,13 +75,8 @@ pub fn gpu_image(texture: &Texture, _color: bool) -> Option<Image> {
     } else {
         1
     };
-    let data = if mip_levels == texture.mip_levels {
-        texture.data.clone()
-    } else {
-        texture.data[..texture.level_bytes(0) * texture.layers as usize].to_vec()
-    };
     Some(Image {
-        data: Some(data),
+        data: None,
         data_order: TextureDataOrder::MipMajor,
         texture_descriptor: TextureDescriptor {
             label: None,
@@ -96,12 +101,13 @@ pub fn gpu_image(texture: &Texture, _color: bool) -> Option<Image> {
 
 /// One array layer of a texture, with its mips, as a 2D GPU image.
 pub fn texture_layer_image(texture: &Texture, layer: u32) -> Option<Image> {
-    let mut image = gpu_image(texture, true)?;
+    let mut image = image_layout(texture)?;
     let levels = image.texture_descriptor.mip_level_count;
-    let data: Option<Vec<Vec<u8>>> = (0..levels)
-        .map(|level| texture.layer_data(level, layer).map(<[u8]>::to_vec))
-        .collect();
-    image.data = Some(data?.concat());
+    let mut data = Vec::new();
+    for level in 0..levels {
+        data.extend_from_slice(texture.layer_data(level, layer)?);
+    }
+    image.data = Some(data);
     image.texture_descriptor.size.depth_or_array_layers = 1;
     Some(image)
 }

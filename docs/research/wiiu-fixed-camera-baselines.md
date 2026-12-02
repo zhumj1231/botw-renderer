@@ -2650,6 +2650,90 @@ DrawCross tint for this foreground.
 The local reproducible runner is `render-snow-ground-layers.ps1`
 and the score JSON is `snow-ground-layers/layer-scores-142924.json`.
 
+#### Snow-night right slope material attribution
+
+In 133790, compare x=[1120,1280), y=[90,270) at the registered
+camera. The independent renderer shows diagonal brightness bands.
+The latest registered image has 9.826 RGB8 MAE here and 6.636
+over the full frame. The local switch tests retain the same turf
+draw-state fixture and independent geometry.
+
+| Independent renderer arm | Slope RGB8 MAE | Full RGB8 MAE |
+| --- | ---: | ---: |
+| Registered reference | 9.826 | 6.636 |
+| CubeTerrainAnalyzer disabled | 5.685 | 11.751 |
+| Near height clipmap disabled | 9.749 | 6.855 |
+| Reduced FieldHaze disabled | 9.826 | 6.640 |
+| Direction-derived clock 04:01:31.879 | 10.400 | 6.779 |
+| Object shared Pre-Shading disabled | 9.883 | 6.734 |
+
+The analyzer changes the slope's color but leaves the hard bands.
+Switching off shared Pre-Shading changes this crop by 0.098 RGB8
+MAE against the registered reference. The ReducedBuffer haze switch
+leaves all 28,800 pixels unchanged.
+
+The retained viewer RDC crop is within 0.00016 RGB8 MAE of the
+no-analyzer screenshot. Its full prepass depths and the native D32
+decode to the same 30.6–38.5 m interdecile range, with median relative
+depth error 4.62e−6 and P90 1.19e−5. All visible native pixels have
+full class 4. The independent geometry G-buffer is clear in this
+crop, while its tagged normal prepass leads to internal half class 5.
+Read the latter at viewer Expand E15745 and Pre-Shading E15846,
+after the class-5 draws. The class-4 events just before each of these
+leave the object buffers clear in the crop. Its final forward material
+appears after the terrain-only Scene Compose E15871.
+
+Native normal RT3 has substantial high-frequency variation across the
+entire patch. The viewer's prepass normal bound at E15846 has the
+smooth gradients of the model surface. The opaque `tma`/`tmc` family
+in `uking_mat` uses `texture_array_index0` to select its albedo layer
+and `texture_array_index1` to select the `MaterialCmb` normal/gloss
+layer. The previous renderer consumed only the first array for that
+family. This observation motivates the separate normal/gloss binding
+and preserves the shader path and color changes as separate questions.
+
+The normal/gloss-only A/B is available as
+`BOTW_TERRAIN_OBJECT_NORMAL_GLOSS=1`. A targeted bake produced 67
+model units and 204 `tmc` materials. The experimental overlay copies
+only the authored normal-layer index into each original model's
+metadata and preserves the original binary geometry. It uses the
+existing `MaterialCmb` KTX2 mips. The current prepass and forward
+material can read the same texture with its blue gloss channel.
+
+| Frame | Comparison | Prior binding | Single normal/gloss layer |
+| --- | --- | ---: | ---: |
+| 133790 | Right slope RGB8 MAE | 9.826 | 10.577 |
+| 133790 | Full RGB8 MAE | 6.636 | 6.733 |
+| 142924 | Right slope RGB8 MAE | 4.183 | 4.852 |
+| 142924 | Full RGB8 MAE | 8.492 | 8.607 |
+
+The original stripes persist. The runtime switch stays off by default.
+The authored index is retained in new bakes. Older model metadata and
+assets without the normal array continue to use their previous path.
+[`MaterialCmb` single-layer A/B](../../captures/research-figures/snow-rock-materialcmb-ab.png).
+
+Three rays through the visible region locate two opaque shapes of
+`FldObj_CliffSnowWall_D_20`. The baked LOD0 intersections agree with
+the renderer D32 to 0.175–0.383 mm. The Wii U FMAT has two paired albedo
+and normal/gloss lookups. Slots 0/1 use UV0 at layer 46 or 52. Slots
+2/3 use UV1 and layer 52. Its albedo and gloss combiners select type 4
+with channel 41, and the normal blend uses the same channel. Both
+meshes have an authored `_c0.a` range of [0,1] and independent second
+tangent/binormal attributes. The prior bake stripped UV1 and `_c0`
+for this family. In an independent CPU sample of 113 depth-registered
+snow-night pixels, linear `mix(secondary, primary, vertexAlpha)`
+predicts native RT1 to 4.08 RGB8 MAE with fixed mip-0/1 controls.
+The best single-layer and inverse-weight estimates score 15.01 and
+15.73. The fixed mips and approximate CPU BC1 decode leave a
+sampler residual. Trace the normal, tangent and gloss weights before
+treating this as a full material reconstruction. The local point tests
+are `local-rock-ray-points.json` and `rock-dual-layer-albedo-cpu.json`.
+
+[Slope suppression tests](../../captures/research-figures/snow-night-right-slope-controls.png) ·
+[Stage and depth readback](../../captures/research-figures/snow-night-right-slope-stages.png) ·
+[Normal prepass comparison](../../captures/research-figures/snow-night-slope-normal-check.png) ·
+[Original object variants](wiiu-field-shading.md).
+
 #### DrawCross root height and terrain lookup
 
 [validate_snow_cross_vertices.py](../../tools/research/validate_snow_cross_vertices.py)

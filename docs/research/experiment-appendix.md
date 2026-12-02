@@ -1127,3 +1127,18 @@ condition's broader terrain and foreground mismatch.
   shadow crop still contains part of the original HUD. The top
   row isolates a clear polygonal boundary in the independent
   image that remains after the snow-night environment changes.
+- [Snow-night right slope controls](../../captures/research-figures/snow-night-right-slope-controls.png),
+  [stage readbacks](../../captures/research-figures/snow-night-right-slope-stages.png)
+  and [normal comparison](../../captures/research-figures/snow-night-slope-normal-check.png)
+  preserve three steps of the same attribution. The local switches
+  preserve the bands. Matching camera-axis depth rules out a displaced
+  silhouette in this patch. The object prepass normal lacks the original's
+  texture detail. The [measurement notes](wiiu-fixed-camera-baselines.md#snow-night-right-slope-material-attribution)
+  explain why the class-5 readback needs one more draw than a terrain-only
+  investigation and why lowering a single crop MAE can hurt the rest of
+  the frame.
+  - The [single-layer MaterialCmb A/B](../../captures/research-figures/snow-rock-materialcmb-ab.png)
+    preserves the partial reconstruction that still shows the bands.
+    The authored pair of UVs and vertex alpha explain the next missing
+    material input. Compare the source buffer before judging the final
+    HDR color.

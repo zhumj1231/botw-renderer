@@ -66,14 +66,22 @@ impl Plugin for ModelsPlugin {
                         .or_default()
                         .extend(model.units.iter().cloned());
                 }
-                // Rocks and cliffs texture themselves with layers of the
-                // terrain's albedo array.
+                // Rock models use authored layers of both terrain arrays.
                 let albedo = self.assets.join(paths::TERRAIN_ALBEDO);
+                let normal_gloss = (std::env::var_os("BOTW_TERRAIN_OBJECT_NORMAL_GLOSS").as_deref()
+                    == Some("1".as_ref()))
+                    .then(|| self.assets.join(paths::TERRAIN_NORMALS));
                 let terrain = AsyncComputeTaskPool::get().spawn(async move {
-                    Texture::read(&albedo)
-                        .inspect_err(|e| warn!("terrain albedo for rocks: {e}"))
-                        .ok()
-                        .map(Arc::new)
+                    Arc::new(TerrainTextures {
+                        albedo: Texture::read(&albedo)
+                            .inspect_err(|e| warn!("terrain albedo for rocks: {e}"))
+                            .ok(),
+                        normal_gloss: normal_gloss.filter(|path| path.is_file()).and_then(|path| {
+                            Texture::read(&path)
+                                .inspect_err(|e| warn!("terrain normal/gloss for rocks: {e}"))
+                                .ok()
+                        }),
+                    })
                 });
                 Some(Library {
                     assets: self.assets.clone(),
@@ -82,7 +90,7 @@ impl Plugin for ModelsPlugin {
                         .into_iter()
                         .map(|(folder, units)| (folder, Arc::new(units.into_iter().collect())))
                         .collect(),
-                    terrain_albedo: TerrainAlbedo::Loading(terrain),
+                    terrain: TerrainArrays::Loading(terrain),
                     resolved: HashMap::new(),
                     folders: HashMap::new(),
                 })
@@ -214,17 +222,21 @@ struct Library {
     actors: HashMap<String, Vec<ModelRef>>,
     /// Folder → the units baked for it.
     folder_units: HashMap<String, Arc<Vec<String>>>,
-    /// The terrain's albedo array: rocks and cliffs texture themselves with its layers.
-    terrain_albedo: TerrainAlbedo,
+    terrain: TerrainArrays,
     /// Actors whose parts are all loaded, so streaming does not gather
     /// them again.
     resolved: HashMap<String, Arc<Vec<Part>>>,
     folders: HashMap<String, FolderEntry>,
 }
 
-enum TerrainAlbedo {
-    Loading(Task<Option<Arc<Texture>>>),
-    Ready(Option<Arc<Texture>>),
+enum TerrainArrays {
+    Loading(Task<Arc<TerrainTextures>>),
+    Ready(Arc<TerrainTextures>),
+}
+
+struct TerrainTextures {
+    albedo: Option<Texture>,
+    normal_gloss: Option<Texture>,
 }
 
 enum FolderEntry {
@@ -248,7 +260,7 @@ impl ModelLibrary {
         let Some(refs) = library.actors.get(actor) else {
             return ActorModel::None;
         };
-        let TerrainAlbedo::Ready(terrain) = &library.terrain_albedo else {
+        let TerrainArrays::Ready(terrain) = &library.terrain else {
             return ActorModel::Loading;
         };
         let mut parts = Vec::new();
@@ -271,7 +283,7 @@ impl ModelLibrary {
                         .unwrap_or_default();
                     let terrain = terrain.clone();
                     let task = AsyncComputeTaskPool::get()
-                        .spawn(async move { load_folder(&dir, &units, terrain.as_deref()) });
+                        .spawn(async move { load_folder(&dir, &units, Some(&terrain)) });
                     library
                         .folders
                         .insert(model.folder.clone(), FolderEntry::Loading(task));
@@ -321,7 +333,7 @@ impl ModelLibrary {
     /// Some model is still being loaded.
     pub fn is_loading(&self) -> bool {
         self.0.as_ref().is_some_and(|l| {
-            matches!(l.terrain_albedo, TerrainAlbedo::Loading(_))
+            matches!(l.terrain, TerrainArrays::Loading(_))
                 || l.folders
                     .values()
                     .any(|f| matches!(f, FolderEntry::Loading(_)))
@@ -377,10 +389,10 @@ fn finish_loads(
     let Some(library) = &mut library.0 else {
         return;
     };
-    if let TerrainAlbedo::Loading(task) = &mut library.terrain_albedo
-        && let Some(albedo) = block_on(poll_once(task))
+    if let TerrainArrays::Loading(task) = &mut library.terrain
+        && let Some(textures) = block_on(poll_once(task))
     {
-        library.terrain_albedo = TerrainAlbedo::Ready(albedo);
+        library.terrain = TerrainArrays::Ready(textures);
     }
     let mut shading = None;
     for entry in library.folders.values_mut() {
@@ -510,6 +522,7 @@ struct CpuMaterial {
     /// Multiplies the albedo texture; the colour itself without one.
     base_color: LinearRgba,
     normal: Option<usize>,
+    terrain_normal_gloss: bool,
     /// Roughness in green, metal in blue.
     metal_roughness: Option<usize>,
     /// Placed objects' gloss.
@@ -647,6 +660,7 @@ impl CpuFolder {
                 image(m.translucency_map).as_ref(),
             );
             extension.wind_intensity = m.wind_intensity;
+            extension.gloss.z = if m.terrain_normal_gloss { 1.0 } else { 0.0 };
             if let Some([a, b, c, d, x, y]) = m.dual_uv_matrix
                 && m.albedo.is_some()
                 && m.normal.is_some()
@@ -733,7 +747,7 @@ impl CpuFolder {
 /// Reads a folder's baked units and the textures they use (the viewer's
 /// `load_folder`, from `assets/`). Units or textures that cannot be read
 /// are left out, as the viewer leaves out what it cannot decode.
-fn load_folder(dir: &Path, units: &[String], terrain: Option<&Texture>) -> CpuFolder {
+fn load_folder(dir: &Path, units: &[String], terrain: Option<&TerrainTextures>) -> CpuFolder {
     let mut folder = CpuFolder {
         meshes: Vec::new(),
         images: Vec::new(),
@@ -744,6 +758,7 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&Texture>) -> CpuFo
     };
     let mut image_cache = ImageCache::new();
     let mut layer_cache: HashMap<u32, Option<usize>> = HashMap::new();
+    let mut normal_layer_cache: HashMap<u32, Option<usize>> = HashMap::new();
     for unit in units {
         let model = match Model::read(&dir.join(format!("{unit}.glb"))) {
             Ok(model) => model,
@@ -768,7 +783,7 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&Texture>) -> CpuFo
             // Rocks and cliffs sample a layer of the terrain's material array.
             let albedo = match info.terrain_layer {
                 Some(layer) => *layer_cache.entry(layer).or_insert_with(|| {
-                    let image = texture_layer_image(terrain?, layer)?;
+                    let image = texture_layer_image(terrain?.albedo.as_ref()?, layer)?;
                     folder.images.push(image);
                     Some(folder.images.len() - 1)
                 }),
@@ -781,10 +796,18 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&Texture>) -> CpuFo
             };
             let normal = sample(&textures.normal);
             let gloss = sample(&textures.gloss);
+            let terrain_normal_gloss = info.terrain_normal_layer.and_then(|layer| {
+                *normal_layer_cache.entry(layer).or_insert_with(|| {
+                    let image = texture_layer_image(terrain?.normal_gloss.as_ref()?, layer)?;
+                    folder.images.push(image);
+                    Some(folder.images.len() - 1)
+                })
+            });
             let mut map =
                 |name: &Option<String>| texture(dir, name, None, &mut image_cache, &mut folder.images);
             let mut cpu = cpu_material(info, albedo);
-            cpu.normal = normal;
+            cpu.normal = terrain_normal_gloss.or(normal);
+            cpu.terrain_normal_gloss = terrain_normal_gloss.is_some();
             cpu.gloss_map = gloss;
             cpu.translucency_map = map(&textures.translucency);
             cpu.metal_roughness = map(&textures.metal_roughness);
@@ -983,6 +1006,7 @@ fn cpu_material(info: &MaterialInfo, albedo: Option<usize>) -> CpuMaterial {
         albedo,
         base_color,
         normal: None,
+        terrain_normal_gloss: false,
         metal_roughness: None,
         gloss_map: None,
         translucency_map: None,

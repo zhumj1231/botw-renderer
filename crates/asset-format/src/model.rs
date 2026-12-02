@@ -183,6 +183,10 @@ pub struct MaterialInfo {
     /// albedo array (`terrain/albedo.ktx2`) they take as albedo
     /// (`texture_array_index0`, 0 without it).
     pub terrain_layer: Option<u32>,
+    /// The independently selected `tmc` layer in `terrain/normals.ktx2`
+    /// (`texture_array_index1`). Older bakes retain the albedo-only path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terrain_normal_layer: Option<u32>,
     pub textures: MaterialTextures,
     /// What the material emits (`Material::emission`), in the game's units
     /// (zero for none, or when its mask could not be read).
@@ -720,6 +724,7 @@ mod tests {
                 ..Default::default()
             },
             terrain_layer: Some(12),
+            terrain_normal_layer: Some(23),
             textures: MaterialTextures {
                 albedo: Some("Leaf_Alb+Leaf_Msk".into()),
                 gloss: Some("Leaf_Nrm.gloss".into()),
