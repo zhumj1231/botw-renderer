@@ -632,9 +632,19 @@ fn gpu_for(
         .cloned();
     let mut draw = DrawParams::new(p, present, 4);
     draw.shape.w = program_family(&p.pixel_program);
+    if present[0]
+        && present[1]
+        && p.custom_shader == 3
+        && p.custom_switches == [0, 16]
+        && p.vertex_program == "605aea28394d377780d2f82f938014e22ccc23fe"
+        && p.pixel_program == "3df8378c3bc0363ba7331bd25525ea08ef8a6252"
+        && std::env::var_os("BOTW_PARTICLE_DISTORTED_ALPHA").as_deref() == Some("1".as_ref())
+    {
+        draw.shape.w = 4;
+    }
     draw.textures.y = super::programs::distance_scale(&p.vertex_program);
-    // FieldHaze_Plus's vertex program reads the primitive UV (native Sem13).
-    draw.textures.z = u32::from(p.vertex_program.starts_with("ef1612941174"));
+    // These two mesh programs read authored UVs from their vertex streams.
+    draw.textures.z = u32::from(p.vertex_program.starts_with("ef1612941174") || draw.shape.w == 4);
     draw.swizzles.w = light;
     for (s, smp) in emitter.samplers.iter().enumerate() {
         let Some(smp) = smp else { continue };

@@ -42,6 +42,14 @@ colors at frames 27 and 7 in the day and night controls. The
 records 22 active locators and isolates the improvement in night ground
 lighting from the effect of the FSHU emission. Keep the day regression
 as a holdout for runtime light intensity.
+The [distorted particle material](docs/research/wiiu-fixed-camera-baselines.md#distorted-two-texture-particle-material)
+is opt-in. Both GX2 program hashes match the authored bake.
+PostVS identifies the generic alpha fade, primitive UV and
+activation color as separate inputs. With the verified vertex
+route and 22 live ticks, day/night body RGB8 MAE improves from
+25.53/30.58 to 16.73/18.19. The 12-tick branch overexposes
+daylight. Derive the actor's activation lifecycle before
+enabling the variant by default.
 The [snow-day conifer controls](docs/research/wiiu-fixed-camera-baselines.md#snow-day-conifer-depth-and-radiance-attribution)
 trace a broader lighting residual at matched leaf depth. Authored
 transmission now drives the PS 120 receiver offset bit. The optional
@@ -94,9 +102,13 @@ Native Shadow.G replacement and Camera Fog01 dropout each change
 the crop by less than one RGB8 code on average. Native FieldHaze_Plus
 adds about nine codes. The live registered emitter reduces near-ground
 RGB8 MAE from 18.736 to 14.616 and full-frame MAE from 8.016 to 7.658.
-Its contribution remains too weak on the actor-free right strip.
-Compare the two draw effects at the reduced target by alpha, coverage
-and linear RGB.
+The [vertical collision control](docs/research/wiiu-fixed-camera-baselines.md#fieldhaze-vertical-state-and-depth-collision)
+recovers the right-strip RGB8 MAE from 13.642 to 7.442 with a
+camera-ray heightfield and increases full-frame MAE from 7.658
+to 8.008. Two matched particles had vertical center errors of
+0.575 and 0.778 m. Extend the original scene-depth collision
+comparison to the 40 matched particles before using the terrain
+approximation as a baseline.
 Keep the JSON fixtures under the ignored `captures/research-fixtures/` directory.
 Keep the registered phase control available while tracing live SkyMgr
 init and progression. Continue to compare terrain, vegetation and

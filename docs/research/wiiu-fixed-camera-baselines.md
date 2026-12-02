@@ -1645,8 +1645,10 @@ the 200² BC4 texture and ClampToEdge for the 128² BC3 texture.
 Set `BOTW_FIELD_HAZE_POINT_MIPS=1` to select the measured state
 for the verified VS/PS pair and two alpha slots. A new capture
 confirms both point mip samplers. The right-strip summed alpha
-is unchanged at 0.002299 on this frame. Whole-frame screenshot
-changes also occur beyond the measured FieldHaze support.
+is unchanged at 0.002299 on this frame. In a paired run of the
+same executable, linear and point mip selection differ by
+0.015 RGB8 codes over the whole frame. The right strip scores
+13.605 and 13.625 against the original.
 
 Replaying the viewer with the native alpha product
 `color0.a * color1.a * texture0.a * texture1.a` gives exactly
@@ -1670,6 +1672,69 @@ registered original frame. These single-factor controls leave a
 large opacity residual. Keep both measured sampler modes, and
 compare admitted fragments and sampled alpha over the matched
 triangles before changing runtime opacity.
+
+###### FieldHaze vertical state and depth collision
+
+Encode fragment count, texture 0 alpha and texture 1 alpha in
+separate RGB components using unit source alpha. Subtract the
+draw's dropout attachment before summing each component. Both
+shader replacements reproduce and restore their stock attachments
+byte for byte. The same right strip contains 1,665 half texels.
+
+| Stage | Native fragments | Viewer fragments | Mean PS1 alpha, native | Mean PS1 alpha, viewer |
+| --- | ---: | ---: | ---: | ---: |
+| Before shader discards | 5,106 | 6,032 | 0.15408 | 0.02506 |
+| With stock discards | 4,136 | 2,946 | 0.19022 | 0.03804 |
+
+The two before-discard means weight different fragment footprints.
+Match the birth RNG state and vertex UV. At ages 132 and 137 the
+vertex UVs agree within 4.9e-7. The independent particle centers
+are low by 0.575 and 0.778 m. The mesh centroids move down 49.8
+and 66.0 half-resolution pixels, respectively. Clip W is positive
+and projected depth stays in [0,1] at every vertex in both pairs.
+The same pixels are covered by different triangles of each mesh.
+
+The following controls keep the emitter seed, terrain birth
+projection, wind history and renderer fixed. The camera-ray and
+vertical arms both use the independent heightfield. Signed Y is
+viewer minus native. Mean absolute Y covers all 40 particles.
+Display errors use displayed RGB8 MAE.
+
+| Warmup collision | Age 132 Y (m) | Age 137 Y (m) | Mean absolute Y (m) | Right strip | Near ground | Whole frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | −0.575 | −0.778 | 0.117 | 13.642 | 14.616 | 7.658 |
+| Camera ray | +0.149 | −0.010 | 0.306 | 7.442 | 12.468 | 8.008 |
+| Vertical | +0.149 | −0.010 | 0.636 | 7.442 | 12.471 | 8.002 |
+
+Set BOTW_FIELD_HAZE_WARM_COLLISION=view-ray for the camera-ray
+arm and unset it for the vertical arm. Both recover most of the
+Y displacement of the two particles and improve the nearby
+ground. At age 182 the offset moves from −0.346 to +1.054 m.
+The whole-frame error increases. Keep collision off for the
+registered baseline and use the original scene depth history to
+investigate collision eligibility across all particle ages.
+
+Replay the original E12526 full-resolution D32 using the three
+fitted wind intervals in reverse chronological order for birth
+recovery, then forward for collision. The recovered birth XZ
+matches the original by 0.086 mm mean particle distance.
+The older constant-wind inversion produces 325 mm. With the
+same frozen original depth, whole-cohort Y MAE drops from
+0.1171 to 0.0851 m. Age 132 finishes 0.038 m above the original.
+Age 137 drops from −0.778 to −0.864 m after 14 calculated hits.
+This diagnostic holds depth fixed throughout warmup and
+estimates normals from neighboring pixels. The original
+gathers depth in the stream-out simulation. E12526 uses five
+component-0 gathers, keeps lanes 0, 2 and 3, and offsets the
+footprints by three original pixels on each axis. Each UV has
+a +0.0001 bias. The normal sign and reduction over those taps
+still need verification before selecting a live collision normal.
+The local script trace-rain-depth-collision-history.py
+records each hit step and vertical normal component.
+
+Local inputs, images and collision-score.json are in
+hillside-packed-cube-holdout/field-haze-ab.
+[Local collision comparison](../../captures/research-figures/hillside-rain-haze-collision.png).
 
 With `--terrain-deferred --field-grass-gbuffer`, the viewer
 reuses the live blade and card meshes, placement, deformation
@@ -7656,6 +7721,87 @@ Local run files are `render-tarrey-fire-control.ps1`,
 `score-tarrey-fire-phases.py`, `tarrey-cooking-fire/screenshots/tarrey-fire-ab-scores.json`
 and `tarrey-cooking-fire/native-pool-stage.json`. The 252
 asset-format, bake and render unit tests pass, with six ignored.
+
+##### Distorted two-texture particle material
+
+Cemu v1.26.2f's transferable cache for JP v208 contains the
+E11818 VS key 0a97c84d6aa69830_0000000000000000 and PS key
+a959c1a210b5294e_0000000000000709. The recovered 6,592-byte
+GX2 VS and 832-byte GX2 PS have SHA1 digests
+605aea28394d377780d2f82f938014e22ccc23fe and
+3df8378c3bc0363ba7331bd25525ea08ef8a6252, respectively.
+Both match the program digests recorded by the Item_CookSet
+Fire_Front_In/Sub bake. Use the full keys in
+[the transferable cache matcher](../../tools/research/match_cemu_transferable.cjs).
+The cache and decoded bytecode stay local.
+
+Read six PostVS outputs at E13450/E13454/E13458 (day) and
+E11814/E11818/E11822 (night). Each draw has 78 unique vertices.
+All six use color0=(20, 2.22222, 0.4, 1), color1=(10, 0.4, 0.1, 1),
+emitter alpha 1 and distortion 0.6. Distortion follows the
+authored parameter track at static offset 0x680, whose keys
+have equal values for this example. The two UV pairs change
+between the day and night draws.
+
+The viewer's fragment-only capture has three draws with the
+same 78 active vertices each. At E25068/E25071/E25074 it
+exports alpha 0.018–0.092 because the generic VS applies
+the authored near fade at 10–30 m. The matched native VS
+exports the emitter alpha directly. Viewer RGB is 5.05×
+higher at 12 warmup ticks. The static multiplier is 20 in
+both GX2 and the bake. The extra gain comes from EAC0/EAC1,
+which animate from 10 to 1 over the first 20 ticks in the
+baked effect. Native E11818 has both dynamic colors at one.
+
+The source UVs at E11818 come from vertex input Sem11.xy.
+For the first primitive, the four output components are
+(4*u−1.76335, 0.6*v+649.42185, 8*u−3.5, v). The UVs retain
+their authored V direction. Texture 0 uses independent
+particle random X and Y in the offset. Both inputs are
+specialized by the verified program pair in the live branch.
+The absolute UV phase and emitter animation still depend
+on the time history.
+
+For the verified shader pair and custom switches (0,16),
+enable BOTW_PARTICLE_DISTORTED_ALPHA=1 with a depth prepass.
+Sample texture 0 .g and the unshifted texture 1 .b. Their signed
+product with the parameter track offsets texture 1's V. Mix
+color1 toward color0 by the shifted texture 1 .r + .a².
+The fragment alpha multiplies the color-track alpha coverage,
+scene-depth fade and a cubic smoothstep of the absolute
+view-normal dot product. The independent candidate uses the
+runtime's view-space depth and rotated mesh normal. Its normal
+basis and vertex UV source still require paired runtime readback.
+
+Use the day frame-27 FSHU with local lighting off, and the night
+frame-7 FSHU with the complete occluded locational lights. The
+body crop is [998,1075) × [424,486) and the ground crop is
+[972,1120) × [486,530). All display errors use RGB8 MAE.
+
+| Live particle configuration | 4188 body | 12902 body | 4188 ground | 12902 ground | Whole frame, day / night |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Generic at 12 ticks | 25.531 | 30.575 | 10.307 | 8.147 | 12.176 / 11.328 |
+| Distorted fragment only at 12 ticks | 27.922 | 35.723 | 10.207 | 7.635 | 12.187 / 11.349 |
+| Also correct emitter alpha at 12 ticks | 24.741 | 30.054 | 11.467 | 7.646 | 12.199 / 11.341 |
+| Also correct UV input at 12 ticks | 58.725 | 30.655 | 26.835 | 9.060 | 12.733 / 11.422 |
+| Generic at 22 ticks | 28.503 | 37.075 | 11.317 | 8.822 | 12.215 / 11.376 |
+| Same branch at 22 ticks | 16.725 | 18.186 | 6.734 | 7.519 | 12.101 / 11.319 |
+
+The same-executable generic pair preserves the prior crop
+scores. Its sky crop is byte-identical to the fragment-only
+arm. With both arms warmed 22 ticks, the specialized inputs reduce
+body error by 11.78 RGB8 codes by day and 18.89 at night.
+Twelve ticks still admit the large activation gain, which
+is especially visible in daylight after switching to the
+authored UVs. The generic path remains the default. The 22-tick
+arm uses live simulation and the baked tracks. Identifying the
+original trigger and simulation phase for arbitrary frames
+remains open.
+
+Locally, tarrey-forward-family-varyings contains the PostVS
+readback and vertex-fade-score.json.
+[Fragment-only comparison](../../captures/research-figures/tarrey-distorted-alpha-holdout.png) ·
+[Vertex and activation phase comparison](../../captures/research-figures/tarrey-distorted-material-phase.png).
 
 #### Combined Tarrey moisture and ground-cover controls
 

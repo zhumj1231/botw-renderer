@@ -295,7 +295,8 @@ fn slot_uv(s: u32, corner: vec2<f32>, age: f32, life: f32, r: vec4<f32>) -> vec2
     let rep = sv2(base + 0x40u) / div;
     // SI-EFX-20: which random component each slot's animation takes (the
     // game switches it by `0x54 & 1`) is taken as x.
-    let rnd = select(vec2<f32>(r.x), r.xy, draw.swizzles.w == 2u && s == 0u);
+    let separate_random_axes = s == 0u && (draw.swizzles.w == 2u || draw.shape.w == 4u);
+    let rnd = select(vec2<f32>(r.x), r.xy, separate_random_axes);
     let scale = age * sv2(base + 0x18u) + rnd * sv2(base + 0x28u) + sv2(base + 0x20u) + sv2(base + 0x28u);
     let scroll = age * sv2(base + 0x00u) + sv2(base + 0x08u) + sv2(base + 0x10u) * (1.0 - 2.0 * rnd);
     let u = x * (scale.x - 1.0) + rep.x * (x + 0.5 + col) - scroll.x;
@@ -667,8 +668,13 @@ fn vertex(in: Vertex) -> Varyings {
 
     // Alpha factors (§5.9).
     var factor = dyn.alpha_scale.x;
-    // Haze_Far_simple_new's vertex program exports the emitter alpha directly.
-    if draw.shape.w != 3u {
+    // The projected haze and distorted-material vertex programs export
+    // the emitter alpha directly.
+    if draw.shape.w != 3u
+#ifdef DEPTH_PREPASS
+        && draw.shape.w != 4u
+#endif
+    {
         // FieldHaze_Plus fades the whole primitive using its center depth.
         // The expanded vertex depth still drives the fragment's soft fade.
         var fade_z = z;
@@ -922,8 +928,39 @@ fn blend_alpha(mode: u32, a: f32, b: f32) -> f32 {
     return a * b;
 }
 
+#ifdef DEPTH_PREPASS
+// Distorted two-texture material. The color and distortion amount are
+// interpolated particle tracks. The falloff reads the opaque view depth.
+fn distorted_alpha_program(in: Varyings) -> vec4<f32> {
+    let noise = sample_raw(0u, in.uv01.xy).g;
+    let mask = sample_raw(1u, in.uv01.zw).b;
+    let offset = in.factors.y * (2.0 * noise - 1.0) * mask;
+    let detail = sample_raw(1u, in.uv01.zw + vec2<f32>(0.0, offset));
+
+    let color = mix(in.color1.rgb, in.color0.rgb, detail.r + detail.a * detail.a);
+    let coverage = saturate(in.color1.a * detail.g * (detail.g + 2.0 * in.color0.a - 1.0) - 0.05);
+    let depth = prepass_utils::prepass_depth(in.clip, 0u);
+    let scene_z = view.clip_from_view[3][2] / max(depth, 1e-7);
+    let soft_range = sf(0x5f4u);
+    let soft = saturate((scene_z - in.factors.z) / max(soft_range, 1e-6));
+    let ray = in.world - view.world_position;
+    let facing = abs(dot(in.normal, ray) / max(length(ray), 1e-6));
+    let alpha = in.factors.x * coverage * soft * smoothstep(0.3, 0.6, facing);
+    return vec4<f32>(color, alpha);
+}
+#endif
+
 @fragment
 fn fragment(in: Varyings) -> @location(0) vec4<f32> {
+#ifdef DEPTH_PREPASS
+    if draw.shape.w == 4u {
+        let out = distorted_alpha_program(in);
+        if draw.shape.z != 0u && !(out.a > bitcast<f32>(draw.combiner[4].w)) {
+            discard;
+        }
+        return out;
+    }
+#endif
     if draw.shape.w == 1u {
         let out = cloud_program(in);
         if draw.shape.z != 0u && out.a <= bitcast<f32>(draw.combiner[4].w) {
