@@ -1164,3 +1164,22 @@ condition's broader terrain and foreground mismatch.
     The [experiment notes](wiiu-fixed-camera-baselines.md#factorial-test-for-emission-and-locational-lighting)
     include a rejected A/B whose no-light arm lost buildings when an
     incomplete model directory overlaid a full one.
+- [Snow-day conifer depth and appearance](../../captures/research-figures/snow-day-conifer-depth-and-appearance.png)
+  puts the native material mask under the screenshot. Teal marks
+  class-7 pixels whose camera-axis depths agree within 5 mm. Red
+  marks the remaining class-7 pixels. The comparison uses warm colors
+  on the matched pixels to reveal residual error at the same visible
+  surfaces. The [stage notes](wiiu-fixed-camera-baselines.md#snow-day-conifer-depth-and-radiance-attribution)
+  follow the residual into half-resolution Expand, the material prepass
+  and the linear HDR image. The first heatmap showed heart shapes,
+  which exposed the HUD pixels in the initial score. The shaded
+  rectangle is the corrected exclusion shared by all three panels.
+  The fourth panel uses the authored receiver flag. Compare it
+  with the adjacent Expand arm to isolate the one-metre offset
+  from the change in where the forward pass samples visibility.
+  - [Native foliage lighting component isolation](../../captures/research-figures/snow-day-foliage-native-components.png)
+    compares three one-input ablations using the same diagnostic
+    tone curve. Shadow.R affects the balance between lit and shaded
+    needles. The Fog arm removes scattering and attenuation together.
+    Read the signed, linear HDR values below each image. Confirm
+    a bitwise round-trip before trusting a shader replacement.

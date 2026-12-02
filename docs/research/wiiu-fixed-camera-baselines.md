@@ -5821,6 +5821,131 @@ and `day-pinned-postvs.json`, with a crop montage
 `snow-wind-ab.png`. Compare the pinned tree pixels
 next for residual normal, albedo and lighting differences.
 
+###### Snow-day conifer depth and radiance attribution
+
+Re-capture the dual-layer albedo control with the registered
+wind, exact 09:06:03.814 clock and the same DrawTurf fixture.
+The captured and ordinary screenshots are pixel-identical.
+The upper-left crop `[220,600) × [0,80)` contains 30,400
+geometry pixels. The original hearts still reach this crop.
+Exclude anything left of x=355 at y=[27,74). The 24,055
+remaining pixels consist of 4,797 class-7 pixels with 12.744
+displayed RGB8 MAE and 19,258 class-4 pixels with 4.633 MAE.
+The first unmasked comparison reported 21.441 MAE for class 7.
+The difference image exposed the HUD contamination through
+the shapes of the hearts.
+
+Compare native forward D32 from E10404 with the viewer's
+reverse D32 from Expand E11926. Of the 4,797 unmasked leaf
+pixels, 4,588 match camera-axis depth to within 5 mm. That
+cohort retains 12.555 RGB8 MAE and 94.23% of the crop's
+unmasked absolute class-7 color error. Median depth discrepancy
+over all 4,797 class-7 pixels is 0.154 mm.
+Decode the independent prepass normal from tagged octahedral
+RG in R10G10B10A2 and rotate it to view space. Compare it with
+the native RGB8 view normal. Median angular error is 2.221°,
+P90 is 9.218°, and the cohort within 2° still has 13.665 RGB8
+MAE. The [depth-cohort comparison](../../captures/research-figures/snow-day-conifer-depth-and-appearance.png)
+shows where the color residual survives the geometry gate.
+
+Native linear HDR at E13238 minus E13229 increases the median
+by (0.05664, 0.05859, 0.04688) on the same cohort. At the
+viewer's display input E14078, median signed differences from
+the original after that composite are (+0.10400, +0.06860,
++0.05994). A light surplus therefore exists in the viewer
+before display mapping. The viewer draws foliage after its
+terrain Scene Compose, which leaves a zero median at those
+pixels. Use the final forward scene HDR for the cross-renderer
+comparison.
+
+The matched snow-conifer FMAT in the independent bake has no
+crown vector or translucency input. Those two approximations
+in the shared leaf shader are inactive here. Native PS E4260
+applies its grazing illumination term and vertex color red
+to albedo. Red is 255 at all 630 indexed vertices of that
+draw. The native half-resolution foliage class 1542 selects
+1,228 samples outside the HUD in this crop. E10409 runs PS 120
+(`9c0b7031078fba88`), and E11341 runs PS 108
+(`fb2e18ae56397ca7`). Read after the foliage writes.
+On those samples native Expand.R averages 158.60 out of 255
+and viewer Expand.R averages 199.67. Native PreShading Shadow.R
+averages 148.76 with the projector applied. The viewer computes
+forward foliage lighting separately from its matching Expand
+pass. The shared-visibility experiment used the existing
+viewer Expand mask instead of its forward cascade sample,
+with the same ambient and fog. The daytime depth-matched MAE
+increases from 12.555 to 21.462 and the full image increases
+from 8.140 to 8.392 RGB8 codes. The night full image changes
+from 6.504 to 6.507. The rendering path keeps the original
+forward calculation. The patch and A/B reference figures are
+retained as diagnostic evidence.
+
+Use the original PS 108 in the 142924 replay to measure how
+the three half-resolution inputs affect the same pixels. Recompile
+its SPIR-V through GLSL and require the E13229 HDR target to round
+trip byte-for-byte. Then independently zero Shadow.R, zero the
+primary Diffuse output, or zero Fog RGB and set its transmission
+to one. Restore the shader and verify the original HDR bytes
+after each arm. The measured change is original minus ablation,
+in linear HDR.
+
+| PS 108 intervention | Changed matched pixels | Median change (R, G, B) |
+| --- | ---: | --- |
+| Clear direct visibility | 3,484 / 4,588 | (+0.240, +0.316, +0.289) |
+| Clear primary Diffuse | 4,577 / 4,588 | (+0.031, +0.070, +0.070) |
+| Clear Fog and restore unit transmission | 4,578 / 4,588 | (−0.051, +0.000, +0.078) |
+
+These interventions have different effects on the HDR image.
+The direct-visibility arm can also change specular that shares
+the visibility term. Fog simultaneously scatters light and
+attenuates incident radiance. The values characterize this
+native frame and do not establish the viewer's component errors.
+[Native component isolation](../../captures/research-figures/snow-day-foliage-native-components.png).
+
+The foliage receiver prepass previously packed offset bit 0 as
+one for every leaf, following the translucent broadleaf example.
+All 4,797 native class-7 pixels in this unmasked conifer crop have
+RT1.A = 0 and RT3.A = 0. The renderer's corresponding authored FMAT
+also disables transmission. PS 120 gates its one-metre displacement
+along the mapped normal on RT1.A bit 1. Pack that bit from the
+material's transmission setting instead of using the broadleaf
+default. Tagged leaf receiver depth is byte-identical between
+the two viewer captures.
+
+With `BOTW_FOLIAGE_EXPAND_LIGHT=1`, opaque foliage uses native-shaped
+Expand visibility and its class marker in the forward pass. The
+read retains the existing ambient and fog calculations. Other
+materials and translucent foliage retain their local sampling.
+On 1,159 samples tagged as foliage on both sides, the mean
+Expand.R values are 162.74 native, 206.73 with the old receiver flag
+and 166.65 with the authored flag. The paired R8 MAE drops from
+75.278 to 17.511 codes. Ordinary Vulkan screenshots give the
+following result at the registered poses.
+
+| Renderer arm | 142924 class-7 RGB8 MAE at matched depth | 142924 full RGB8 MAE | 133790 full RGB8 MAE |
+| --- | ---: | ---: | ---: |
+| Previous local shadow | 12.555 | 8.140 | 6.504 |
+| Shared Expand with old flag | 21.462 | 8.392 | 6.507 |
+| Authored flag, shared Expand | 10.219 | 8.125 | 6.504 |
+
+The corrected replay's D32 agrees exactly with the first viewer
+capture. Its displayed RGB8 differs from the ordinary corrected
+screenshot by 0.316 codes MAE across the frame. Use the ordinary
+screenshots for the image comparison and the replay pair
+for intermediate-buffer measurements. Keep nearest half-resolution
+sampling and the 17.511-code shadow residual as follow-up items.
+The hillside 78333 and 85916 holdouts each change one displayed
+pixel with the switch. The shared texture path remains opt-in.
+All 252 asset-format, bake and render unit tests pass with six
+ignored.
+
+Source context for vegetation separates authored normals,
+procedural wind, and lighting. See
+[Nintendo's CEDEC 2017 layered scene summary](https://cedec.cesa.or.jp/2017/session/VA/s58eed7182c81b.html)
+and [Tiago Sousa's vegetation rendering chapter](https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-16-vegetation-procedural-animation-and-shading-crysis).
+The local stage reads and commands are in
+`snow-conifer-composed-turf`.
+
 
 ##### Wind startup and six-frame holdout
 

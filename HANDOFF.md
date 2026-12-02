@@ -42,6 +42,13 @@ colors at frames 27 and 7 in the day and night controls. The
 records 22 active locators and isolates the improvement in night ground
 lighting from the effect of the FSHU emission. Keep the day regression
 as a holdout for runtime light intensity.
+The [snow-day conifer controls](docs/research/wiiu-fixed-camera-baselines.md#snow-day-conifer-depth-and-radiance-attribution)
+trace a broader lighting residual at matched leaf depth. Authored
+transmission now drives the PS 120 receiver offset bit. The optional
+`BOTW_FOLIAGE_EXPAND_LIGHT=1` takes the packed visibility for opaque
+leaves. The registered day crop improves from 12.56 to 10.22 RGB8
+MAE. Match remaining visibility and atmospheric inputs with the
+HUD exclusion preserved.
 The [paired Tarrey DrawCross A/B](docs/research/wiiu-fixed-camera-baselines.md#paired-tarrey-drawcross-coverage)
 validates the night 12902 draw sequence as well as daytime. Each
 camera selects the same 22 terrain tiles. DrawCross reduces the

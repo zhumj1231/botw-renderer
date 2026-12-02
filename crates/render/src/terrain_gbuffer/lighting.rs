@@ -27,7 +27,7 @@ use crate::clouds::{CloudParams, CloudShadows};
 use crate::deferred_light::{CubeMean, SolarIrradiation, SsaoNoise};
 use crate::look::LookTexture;
 use crate::local_light_fixture::{LocalLightFixtures, LocalLightParams};
-use crate::object_material::ObjectMaterial;
+use crate::object_material::{ObjectMaterial, foliage_expand_enabled};
 
 use super::{
     CHARACTER_CLASS, CLASS_DEPTH, FIELD_CLASS, FIELD_OBJECT_CLASS, LEAF_CLASS, Stages, Targets,
@@ -91,6 +91,7 @@ pub(crate) struct FieldPreshading {
     pub diffuse: Option<Handle<Image>>,
     pub guides: Option<Handle<Image>>,
     pub shadow: Option<Handle<Image>>,
+    pub expand: Option<Handle<Image>>,
     size: UVec2,
     local_light_test: bool,
     local_light_fixture: bool,
@@ -137,10 +138,14 @@ fn resize_preshading(
     });
     shared.guides = Some(images.add(Image::new_target_texture(size.x, size.y, FIELD_GUIDES, None)));
     shared.shadow = Some(images.add(Image::new_target_texture(size.x, size.y, SHADOW, None)));
+    shared.expand = foliage_expand_enabled().then(|| {
+        images.add(Image::new_target_texture(size.x, size.y, EXPAND, None))
+    });
     for (_, material) in materials.iter_mut() {
         material.extension.field_diffuse = shared.diffuse.clone();
         material.extension.field_guides = shared.guides.clone();
         material.extension.field_shadow = shared.shadow.clone();
+        material.extension.field_expand = shared.expand.clone();
     }
 }
 
@@ -312,6 +317,9 @@ fn queue_pipelines(
                 true,
             ));
         }
+        if name == "expand" && foliage_expand_enabled() {
+            shader_defs.push("FIELD_FOLIAGE_EXPAND".into());
+        }
         cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some(format!("field_{name}").into()),
             layout: vec![
@@ -405,6 +413,7 @@ pub(super) struct LightingPasses {
     classes: BindGroup,
     scene_classes: BindGroup,
     expand_inputs: BindGroup,
+    expand_target: TextureView,
     analysis: LightAnalysis,
     pre_inputs: BindGroup,
     compose_inputs: BindGroup,
@@ -466,6 +475,15 @@ fn prepare_lighting(
     {
         return;
     }
+    let expand_target = if let Some(handle) = &shared.expand {
+        let Some(image) = images.get(handle) else { return };
+        if image.texture.size() != out.half.texture.size() {
+            return;
+        }
+        &image.texture_view
+    } else {
+        &out_lit.expand.default_view
+    };
     let (Some(look), Some(noise), Some(cube), Some(clouds), Some(solar), fixture) = scene else {
         return;
     };
@@ -481,7 +499,7 @@ fn prepare_lighting(
     let Some(analysis) = analyzer.prepare(
         &cache,
         &device,
-        &out_lit.expand.default_view,
+        expand_target,
         &out_lit.reduction,
         &look.texture_view,
         &cube.texture_view,
@@ -575,7 +593,7 @@ fn prepare_lighting(
     );
     let mut pre_inputs = base.to_vec();
     pre_inputs.extend(
-        BindGroupEntries::with_indices(((13, &out_lit.expand.default_view), (14, scene_normals)))
+        BindGroupEntries::with_indices(((13, expand_target), (14, scene_normals)))
             .iter()
             .cloned(),
     );
@@ -625,6 +643,7 @@ fn prepare_lighting(
         classes,
         scene_classes,
         expand_inputs,
+        expand_target: expand_target.clone(),
         analysis,
         pre_inputs,
         compose_inputs,
@@ -654,6 +673,15 @@ fn draw_lighting(
                 ..default()
             });
         }
+        if out.lighting.is_some()
+            && let Some(expand) = shared.expand.as_ref().and_then(|handle| images.get(handle))
+        {
+            render.begin_tracked_render_pass(RenderPassDescriptor {
+                label: Some("clear field Expand"),
+                color_attachments: &[color(&expand.texture_view)],
+                ..default()
+            });
+        }
         return;
     };
     let LightingPasses {
@@ -665,6 +693,7 @@ fn draw_lighting(
         classes,
         scene_classes,
         expand_inputs,
+        expand_target,
         analysis,
         pre_inputs,
         compose_inputs,
@@ -682,7 +711,7 @@ fn draw_lighting(
         expand_inputs,
         &out.half,
         &[0, FIELD_CLASS, FIELD_OBJECT_CLASS, LEAF_CLASS, CHARACTER_CLASS],
-        &[color(&out_lit.expand.default_view)],
+        &[color(expand_target)],
     );
     analysis.draw(&mut render, &out_lit.reduction);
     draw(

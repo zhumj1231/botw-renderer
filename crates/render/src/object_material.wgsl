@@ -50,7 +50,7 @@
 #import botw::look::{read_look_at, apply_haze, sky_cover, field_wetness_at}
 #import botw::deferred_light::{
     FieldSurface, Frame, field_lighting_from_prepass, field_color_with_lighting, field_ssao,
-    game_frame, main_light, main_light_source,
+    game_frame, main_light, main_light_source, field_ambient_at, sky_visibility,
 }
 #import botw::normal_map::mapped_normal
 #ifdef OBJECT_WIND_VERTEX
@@ -125,6 +125,7 @@ struct ObjectIndices {
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var wind_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(116) var terrain_blend_albedo: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(117) var terrain_blend_normal: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(118) var field_expand: texture_2d<f32>;
 #endif
 
 #ifdef OBJECT_WIND_VERTEX
@@ -327,8 +328,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr.material.uv_transform, mapped_normal(in, is_front, pbr)).xyz);
     out.normal = vec4(normal * 0.5 + vec3(0.5), 0.0);
     if object.leaf.x > 0.5 {
-        // PS 8061 sets albedo bit 1 and clears the normal's low bit.
-        out.normal = pack_expand_receiver(normal, 1u, 1u);
+        // PS 120 gates its one-metre receiver offset on albedo bit 1.
+        // The authored transmission option sets that bit on these leaves.
+        let offset = select(0u, 1u, object.leaf.y > 0.5);
+        out.normal = pack_expand_receiver(normal, offset, 1u);
     }
 #endif
 #ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
@@ -521,6 +524,21 @@ fn fragment(
         // Foliage (`field_leaf`): no metal, gloss or normal.w flag, so no
         // ambient occlusion or rim light.
         surface = leaf_surface(in, pbr_input, params, frame, maps.y);
+#ifdef FIELD_FOLIAGE_EXPAND
+#ifndef BINDLESS
+        let size = vec2<i32>(textureDimensions(field_expand));
+        if surface.translucent <= 0.5 && all(size > vec2(1)) {
+            let texel = clamp(vec2<i32>(frame.uv * vec2<f32>(size)), vec2(0), size - vec2(1));
+            let visibility = textureLoad(field_expand, texel, 0);
+            if visibility.g > 0.5 {
+                let open = sky_visibility(cover, world.y, surface.N.y, surface.flag, -frame.p.z);
+                let ambient = field_ambient_at(surface, -frame.p.z, 1.0, open, means);
+                let sun = (1.0 - shade) * min(visibility.r, visibility.a);
+                shared_lighting = vec4(ambient, sun);
+            }
+        }
+#endif
+#endif
     } else {
         // The objects' G-buffer (docs/research/wiiu-field-shading.md): no
         // metal but where the viewer reads a metal map, normal.w's flag set

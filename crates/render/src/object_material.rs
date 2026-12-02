@@ -121,6 +121,8 @@ pub struct ObjectShading {
     pub terrain_albedo_blend: Option<Handle<Image>>,
     #[texture(117)]
     pub terrain_normal_blend: Option<Handle<Image>>,
+    #[texture(118, sample_type = "float", filterable = false)]
+    pub field_expand: Option<Handle<Image>>,
     /// See [`ObjectParams::leaf`].
     pub leaf: Vec4,
     /// See [`ObjectParams::crown`].
@@ -235,8 +237,21 @@ impl MaterialExtension for ObjectShading {
         {
             fragment.shader_defs.push("FIELD_SHARED_PRESHADING".into());
         }
+        if !prepass
+            && key.mesh_key.contains(MeshPipelineKey::NORMAL_PREPASS)
+            && foliage_expand_enabled()
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("FIELD_FOLIAGE_EXPAND".into());
+        }
         Ok(())
     }
+}
+
+pub(crate) fn foliage_expand_enabled() -> bool {
+    static ENABLED: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("BOTW_FOLIAGE_EXPAND_LIGHT").as_deref() == Some("1".as_ref()));
+    *ENABLED
 }
 
 pub(crate) fn object_wind_enabled() -> bool {
@@ -303,6 +318,7 @@ impl ObjectShading {
             field_diffuse: field.and_then(|f| f.diffuse.clone()),
             field_guides: field.and_then(|f| f.guides.clone()),
             field_shadow: field.and_then(|f| f.shadow.clone()),
+            field_expand: field.and_then(|f| f.expand.clone()),
             wind_swell,
             terrain_albedo_blend: None,
             terrain_normal_blend: None,

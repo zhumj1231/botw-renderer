@@ -389,7 +389,12 @@ fn expand(in: FieldVertexOutput) -> @location(0) vec4<f32> {
     let leaf = in.code == 6u;
     let sun = expand_shadow(light, uv, 1.0 / half_size, leaf);
     let visibility = select(sun, weather_scaled_visibility(sun), leaf);
+    // The independent forward foliage lane uses G as the leaf class marker.
+#ifdef FIELD_FOLIAGE_EXPAND
+    return vec4(visibility, select(0.0, 1.0, leaf), 1.0, 1.0);
+#else
     return vec4(visibility, 0.0, 1.0, 1.0);
+#endif
 }
 
 @fragment

@@ -242,6 +242,16 @@ particle control reduces night ground MAE from 12.82 to 8.48 RGB8
 codes. The day ground holdout regresses. Keep the observed residuals
 in effective light intensity and the forward particle formula.
 
+The [snow-day conifer audit](wiiu-fixed-camera-baselines.md#snow-day-conifer-depth-and-radiance-attribution)
+updates items 1 and 6. It tracks the visible error on 4,588
+HUD-free class-7 pixels with matching depth. Use the authored
+transmission flag for PS 120's one-metre normal offset. With
+the opt-in shared Expand path, image MAE on those pixels drops
+from 12.56 to 10.22 RGB8 codes, and the packed visibility
+readback on matching half-resolution leaves improves from
+75.28 to 17.51 R8 codes. Preserve the old-flag shared path
+as a failed control.
+
 The hillside atmosphere work advances items 4 and 5. The
 [Camera VolumeMask dropout](wiiu-fixed-camera-baselines.md#late-camera-volumemask-on-the-hillside-cliff)
 isolates the late component of the clear cliff difference. A
