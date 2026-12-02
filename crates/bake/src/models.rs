@@ -1307,41 +1307,32 @@ fn emission_term(
     let texture = textures.get(&stem, || {
         let texture = find_texture(name)?;
         let (w, h) = (texture.width, texture.height);
-        let pick = |p: &[u8; 4], channel: Channel| -> [u8; 3] {
-            match channel.index() {
-                Some(i) => [p[i]; 3],
-                None => [p[0], p[1], p[2]],
-            }
-        };
         let rgba = texture.decode_rgba8(0)?;
-        let mut level: Vec<u8> = rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| {
-                let [r, g, b] = pick(p, *channel);
-                [r, g, b, 255]
-            })
-            .collect();
-        // Times the second channel, sampled at the nearest texel.
-        if let Some((name, channel)) = &second {
+        let second = if let Some((name, channel)) = &second {
             let other = find_texture(name)?;
-            let (ow, oh) = (other.width, other.height);
             let values = other.decode_rgba8(0)?;
-            for y in 0..h {
-                for x in 0..w {
-                    let (ox, oy) = (x * ow / w, y * oh / h);
-                    let o = (oy * ow + ox) as usize * 4;
-                    let factor = pick(
-                        &[values[o], values[o + 1], values[o + 2], values[o + 3]],
-                        *channel,
-                    );
-                    let i = (y * w + x) as usize * 4;
-                    for c in 0..3 {
-                        level[i + c] = (u16::from(level[i + c]) * u16::from(factor[c]) / 255) as u8;
-                    }
+            Some((other, values, *channel))
+        } else {
+            None
+        };
+        let mut level = Vec::with_capacity(rgba.len());
+        for (i, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
+            let mut rgb = emission_texel(pixel, *channel, texture.format);
+            if let Some((other, values, channel)) = &second {
+                // The existing bake resamples the second mask on the first texture's grid.
+                let x = (i % w as usize) as u32 * other.width / w;
+                let y = (i / w as usize) as u32 * other.height / h;
+                let factor = emission_texel(
+                    &values.as_chunks::<4>().0[(y * other.width + x) as usize],
+                    *channel,
+                    other.format,
+                );
+                for c in 0..3 {
+                    rgb[c] *= factor[c];
                 }
             }
+            level.extend(rgb.map(|c| (c * 255.0).round() as u8));
+            level.push(255);
         }
         Some(rgba8_texture(level, w, h, false))
     })?;
@@ -1349,6 +1340,34 @@ fn emission_term(
         Some(texture) => (Some(texture), term.color),
         None => (None, [0.0; 3]),
     })
+}
+
+fn emission_texel(p: &[u8; 4], channel: Channel, format: gx2::Format) -> [f32; 3] {
+    let srgb = matches!(
+        format,
+        gx2::Format::Rgba8 { srgb: true }
+            | gx2::Format::Bc1 { srgb: true }
+            | gx2::Format::Bc2 { srgb: true }
+            | gx2::Format::Bc3 { srgb: true }
+    );
+    [0, 1, 2].map(|component| {
+        let source = channel.index().unwrap_or(component);
+        let value = p[source];
+        if srgb && source < 3 {
+            srgb_to_linear(value)
+        } else {
+            f32::from(value) / 255.0
+        }
+    })
+}
+
+pub(crate) fn srgb_to_linear(v: u8) -> f32 {
+    let c = f32::from(v) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 // --- Textures (the viewer's load-time conversions, SI-FMT-10) ---
@@ -1746,5 +1765,20 @@ mod tests {
         assert_eq!(texture.mip_levels, 3);
         assert_eq!(texture.data.len(), (8 + 2 + 1) * 4);
         assert!(texture.to_ktx2().is_ok());
+    }
+
+    #[test]
+    fn emission_masks_decode_srgb_before_multiplication() {
+        let texel = [128, 64, 255, 128];
+        let srgb = gx2::Format::Bc3 { srgb: true };
+        let rgb = emission_texel(&texel, Channel::Rgb, srgb);
+        assert!((rgb[0] * rgb[0] - 0.046596).abs() < 0.00001);
+        assert!((rgb[1] - 0.051269).abs() < 0.00001);
+        assert_eq!(rgb[2], 1.0);
+        assert_eq!(emission_texel(&texel, Channel::A, srgb), [128.0 / 255.0; 3]);
+        assert_eq!(
+            emission_texel(&texel, Channel::R, gx2::Format::Bc1 { srgb: false }),
+            [128.0 / 255.0; 3]
+        );
     }
 }

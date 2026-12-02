@@ -32,7 +32,9 @@ use botw_formats::bfres::{Bfres, TextureImage, bc, gx2};
 use botw_formats::content::ContentRoots;
 
 use crate::material_anims::shader_params_at;
-use crate::models::{FindTexture, LoadOptions, MaterialEdits, bake_folder, read_bfres};
+use crate::models::{
+    FindTexture, LoadOptions, MaterialEdits, bake_folder, read_bfres, srgb_to_linear,
+};
 use crate::objects::{Region, parallel, read_cell};
 use crate::umii::{ConstructionInfo, Part, Umii};
 
@@ -828,15 +830,6 @@ fn evaluate(term: &Term, sample: &dyn Fn(usize) -> [f32; 4]) -> [f32; 3] {
                 _ => v.iter().map(|x| x[c]).product(),
             })
         }
-    }
-}
-
-fn srgb_to_linear(v: u8) -> f32 {
-    let c = f32::from(v) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
     }
 }
 
