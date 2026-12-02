@@ -1208,6 +1208,14 @@ condition's broader terrain and foreground mismatch.
   and reconstructed Diffuse. Pixels outside the shared class and
   material-flag selection are masked.
   [Stage, crop and numeric results](wiiu-fixed-camera-baselines.md#snow-pre-shading-inputs-and-lightanalyzer-reduction).
+- [Snow-day probe origin A/B](../../captures/research-figures/snow-day-probe-origin-cubes.png)
+  records an unsuccessful correction. Matching the measured
+  reflection center increases the 14-direction luminance in the
+  independent renderer. Separate the raw, published 64² and published
+  8² faces to see where the remaining color and luminance change.
+  The thumbnails use a clipped 2.2 display gamma. The luminance
+  values come from the unclipped linear buffers.
+  [Probe position, formats and image error](wiiu-fixed-camera-baselines.md#snow-day-probe-origin-and-radiance).
 - [Snow-night right slope controls](../../captures/research-figures/snow-night-right-slope-controls.png),
   [stage readbacks](../../captures/research-figures/snow-night-right-slope-stages.png)
   and [normal comparison](../../captures/research-figures/snow-night-slope-normal-check.png)

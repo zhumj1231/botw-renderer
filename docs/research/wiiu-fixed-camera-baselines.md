@@ -3536,6 +3536,17 @@ records a separate point in the frame. PS14 consumes a 640×360
 640×368 attachment. PS15 green is zero throughout both captures,
 so the interior tint factor remains neutral.
 
+The final Expand writers E11936/E11309 run as fullscreen draws
+with blending disabled and only the blue write bit enabled.
+They sample the 320×180 `R8_UNORM` texture
+`tex_f5593000_fmt0001` with linear upsampling and square the result
+before storing it. A CPU reconstruction at the output pixel centers
+matches the full active 640×360 blue channel within one UNORM8
+code, with mean errors of 0.02849 and 0.02887 codes. R, G and A
+remain byte-identical. The subsequent copy preserves all four
+channels in the active 360 rows, and the previous same-resource
+writers E11895/E11268 update G, B and A with the three-tap filter.
+
 Instrument PS112 to export the sampled cubemap radiance, AO and
 shadow openness, retaining the same fragment inputs and the original
 render target format. Stock shader round-trip and restore reproduce
@@ -3590,6 +3601,51 @@ additional contribution from native mean quantization. The close
 daytime exposure inputs direct the next comparison toward raw face
 content and history. The absolute values here apply to this Wii U
 JP v208 capture pair and current registered viewer build.
+
+##### Snow-day probe origin and radiance
+
+The native Field Expand constants in 142624 and 142924 give the
+same reflection parallax center as 133790. Transform
+`environment[31]` by rows `environment[43..45]` to get
+`(-3677.65913, 252.10292, -2803.40287)` metres. The same calculation
+matched the directly recovered 133790 geometry camera within 0.046 mm.
+In 142924, E270/E276 read the persisted raw cube
+`tex_3ce3d800_fmt0816` and publish to faces 4/5 of
+`tex_3d1ee800_fmt0816`. The raw face camera draws are outside this
+capture, so the day probe position is inferred from parallax.
+
+Keep the registered main camera, 09:06:03.814 clock and both lighting
+paths fixed. Move only the independent renderer's six probe cameras
+by 6.718 m from the default main-view origin to the measured center.
+Both captures use the same packed angular filter and read their
+actual Pre-Shading inputs. The measured 14-ray luminance before
+LightAnalyzer packing is as follows.
+
+| Cubemap stage | Native | Viewer stock | Viewer at parallax center |
+| --- | ---: | ---: | ---: |
+| Raw | 0.72837 | 0.80335 | 0.82731 |
+| Published 64² | 0.69496 | 0.76474 | 0.78668 |
+| Published 8² | 0.61352 | 0.76866 | 0.77868 |
+
+The viewer raw cube is 256². The 14 samples use the same six axes
+and eight diagonals at each source resolution. They measure the
+directions used in the reduction. Following the stored sources
+through publication, the luminance gap grows from 0.075 to 0.155
+with stock placement. The largest raw face-mean differences are on
+faces 0, 4, 5, and 3. The corresponding images contain snow and
+the color readbacks include partial sky. Compare depth and material
+on a frame with a raw face write to attribute that difference.
+
+The pinned run changes displayed full-frame RGB8 MAE from 7.872
+to 7.957 codes and the upper slope from 2.328 to 2.553. The
+near-ground crop goes from 9.621 to 9.572. Keep the default
+probe placement for baseline runs. The persisted raw texture
+represents one point in a longer history, so these three stages
+cannot divide the measured gap exactly between shading, angular
+filtering and history. At Pre-Shading the observed mean is 0.76870
+for stock and 0.77869 pinned, with the same light visibility
+exposure in both.
+[Local raw and published cube comparison](../../captures/research-figures/snow-day-probe-origin-cubes.png).
 
 ##### Paired snow control for packed cubemap precision
 
