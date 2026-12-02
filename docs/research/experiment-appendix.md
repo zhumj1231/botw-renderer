@@ -1142,3 +1142,10 @@ condition's broader terrain and foreground mismatch.
     The authored pair of UVs and vertex alpha explain the next missing
     material input. Compare the source buffer before judging the final
     HDR color.
+  - The [dual-layer material A/B](../../captures/research-figures/snow-rock-two-material-layers.png)
+    follows the FMAT recipe through the same day and night camera.
+    Column three shows the large diagonal bands removed by the albedo
+    blend. Column four also samples the two normal/gloss layers.
+    The [stage measurements](wiiu-fixed-camera-baselines.md#dual-terrain-array-material-in-the-independent-renderer)
+    retain the improved input-normal comparison and the higher final
+    RGB8 error of that normal/gloss variant side by side.

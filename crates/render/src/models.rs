@@ -81,6 +81,8 @@ impl Plugin for ModelsPlugin {
                                 .inspect_err(|e| warn!("terrain normal/gloss for rocks: {e}"))
                                 .ok()
                         }),
+                        blend_albedo: std::env::var_os("BOTW_TERRAIN_OBJECT_BLEND").as_deref()
+                            == Some("1".as_ref()),
                     })
                 });
                 Some(Library {
@@ -237,6 +239,7 @@ enum TerrainArrays {
 struct TerrainTextures {
     albedo: Option<Texture>,
     normal_gloss: Option<Texture>,
+    blend_albedo: bool,
 }
 
 enum FolderEntry {
@@ -519,10 +522,12 @@ struct CpuShape {
 
 struct CpuMaterial {
     albedo: Option<usize>,
+    terrain_albedo_blend: Option<usize>,
     /// Multiplies the albedo texture; the colour itself without one.
     base_color: LinearRgba,
     normal: Option<usize>,
     terrain_normal_gloss: bool,
+    terrain_normal_blend: Option<usize>,
     /// Roughness in green, metal in blue.
     metal_roughness: Option<usize>,
     /// Placed objects' gloss.
@@ -651,7 +656,11 @@ impl CpuFolder {
                     0.0
                 },
                 reflectance: OBJECT_GLOSS.reflectance,
-                uv_transform: m.uv_transform,
+                uv_transform: if m.terrain_albedo_blend.is_some() {
+                    bevy::math::Affine2::IDENTITY
+                } else {
+                    m.uv_transform
+                },
                 ..default()
             };
             let mut extension = shading.for_material(
@@ -661,6 +670,8 @@ impl CpuFolder {
             );
             extension.wind_intensity = m.wind_intensity;
             extension.gloss.z = if m.terrain_normal_gloss { 1.0 } else { 0.0 };
+            extension.terrain_albedo_blend = image(m.terrain_albedo_blend);
+            extension.terrain_normal_blend = image(m.terrain_normal_blend);
             if let Some([a, b, c, d, x, y]) = m.dual_uv_matrix
                 && m.albedo.is_some()
                 && m.normal.is_some()
@@ -768,7 +779,7 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&TerrainTextures>) 
             }
         };
         let mut material_indices = Vec::with_capacity(model.materials.len());
-        for material in &model.materials {
+        for (material_slot, material) in model.materials.iter().enumerate() {
             let info = &material.info;
             let textures = &info.textures;
             // The object shader currently uses the same unbiased sampler for
@@ -781,12 +792,21 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&TerrainTextures>) 
                     && fmat_sampler(*words).is_ok()
             });
             // Rocks and cliffs sample a layer of the terrain's material array.
-            let albedo = match info.terrain_layer {
-                Some(layer) => *layer_cache.entry(layer).or_insert_with(|| {
+            let terrain_albedo_blend = info.terrain_albedo_blend_layer.filter(|_| {
+                terrain.is_some_and(|textures| textures.blend_albedo)
+                    && model.shapes.iter().filter(|shape| shape.material as usize == material_slot)
+                        .all(|shape| !shape.colors.is_empty() && !shape.uvs1.is_empty())
+            });
+            let mut albedo_layer = |layer| {
+                *layer_cache.entry(layer).or_insert_with(|| {
                     let image = texture_layer_image(terrain?.albedo.as_ref()?, layer)?;
                     folder.images.push(image);
                     Some(folder.images.len() - 1)
-                }),
+                })
+            };
+            let secondary_albedo = terrain_albedo_blend.and_then(&mut albedo_layer);
+            let albedo = match info.terrain_layer {
+                Some(layer) => albedo_layer(layer),
                 None => texture(
                     dir, &textures.albedo, authored, &mut image_cache, &mut folder.images,
                 ),
@@ -796,18 +816,24 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&TerrainTextures>) 
             };
             let normal = sample(&textures.normal);
             let gloss = sample(&textures.gloss);
-            let terrain_normal_gloss = info.terrain_normal_layer.and_then(|layer| {
+            let mut normal_layer = |layer| {
                 *normal_layer_cache.entry(layer).or_insert_with(|| {
                     let image = texture_layer_image(terrain?.normal_gloss.as_ref()?, layer)?;
                     folder.images.push(image);
                     Some(folder.images.len() - 1)
                 })
-            });
+            };
+            let terrain_normal_gloss = info.terrain_normal_layer.and_then(&mut normal_layer);
+            let terrain_normal_blend = info.terrain_normal_blend_layer.filter(|_| {
+                terrain_normal_gloss.is_some() && secondary_albedo.is_some() && albedo.is_some()
+            }).and_then(normal_layer);
             let mut map =
                 |name: &Option<String>| texture(dir, name, None, &mut image_cache, &mut folder.images);
             let mut cpu = cpu_material(info, albedo);
+            cpu.terrain_albedo_blend = secondary_albedo.filter(|_| albedo.is_some());
             cpu.normal = terrain_normal_gloss.or(normal);
             cpu.terrain_normal_gloss = terrain_normal_gloss.is_some();
+            cpu.terrain_normal_blend = terrain_normal_blend;
             cpu.gloss_map = gloss;
             cpu.translucency_map = map(&textures.translucency);
             cpu.metal_roughness = map(&textures.metal_roughness);
@@ -1004,9 +1030,11 @@ fn cpu_material(info: &MaterialInfo, albedo: Option<usize>) -> CpuMaterial {
     let [cr, cg, cb] = info.emission_cube.map(|c| c * nits);
     CpuMaterial {
         albedo,
+        terrain_albedo_blend: None,
         base_color,
         normal: None,
         terrain_normal_gloss: false,
+        terrain_normal_blend: None,
         metal_roughness: None,
         gloss_map: None,
         translucency_map: None,

@@ -85,6 +85,8 @@ struct ObjectParams {
     dual_uv_x: vec4<f32>,
     dual_uv_y: vec4<f32>,
     wind_intensity: f32,
+    terrain_albedo_blend: u32,
+    terrain_normal_blend: u32,
 }
 
 #ifdef BINDLESS
@@ -121,6 +123,8 @@ struct ObjectIndices {
 @group(#{MATERIAL_BIND_GROUP}) @binding(113) var field_shadow: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(114) var wind_swell: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var wind_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(116) var terrain_blend_albedo: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(117) var terrain_blend_normal: texture_2d<f32>;
 #endif
 
 #ifdef OBJECT_WIND_VERTEX
@@ -226,6 +230,11 @@ fn second_uv(uv: vec2<f32>, object: ObjectParams) -> vec2<f32> {
 }
 #endif
 
+fn decode_material_cmb(texel: vec2<f32>) -> vec3<f32> {
+    let slope = 2.0039216 * texel - vec2(1.0039216);
+    return vec3(slope, sqrt(1.0 - saturate(dot(slope, slope))));
+}
+
 fn object_normal_gloss(
     in: VertexOutput, object: ObjectParams, world_normal: vec3<f32>,
     uv_transform: mat3x3<f32>, fallback: vec3<f32>,
@@ -251,13 +260,30 @@ fn object_normal_gloss(
     let dy = dpdy(in.uv) * mip;
     let dx2 = dpdx(uv) * mip;
     let dy2 = dpdy(uv) * mip;
+#ifdef VERTEX_UVS_B
+#ifndef BINDLESS
+    let tmc_dx = dpdx(in.uv_b) * mip;
+    let tmc_dy = dpdy(in.uv_b) * mip;
+#endif
+#endif
 #endif
     if object.gloss.z > 0.5 {
         let texel = textureSampleGrad(normal_texture, normal_sampler, uv_tmc, dx_tmc, dy_tmc);
-        let slope = 2.0039216 * texel.rg - vec2(1.0039216);
-        let tangent_normal = vec3(slope, sqrt(1.0 - saturate(dot(slope, slope))));
+        var tangent_normal = decode_material_cmb(texel.rg);
+        var gloss = texel.b;
+#ifdef VERTEX_COLORS
+#ifdef VERTEX_UVS_B
+#ifndef BINDLESS
+        if object.terrain_normal_blend != 0u {
+            let second = textureSampleGrad(terrain_blend_normal, normal_sampler, in.uv_b, tmc_dx, tmc_dy);
+            tangent_normal = mix(decode_material_cmb(second.rg), tangent_normal, in.color.a);
+            gloss = mix(second.b, gloss, in.color.a);
+        }
+#endif
+#endif
+#endif
         let normal = calculate_tbn_mikktspace(world_normal, in.world_tangent) * tangent_normal;
-        return vec4(normalize(normal), texel.b);
+        return vec4(normalize(normal), gloss);
     }
 #ifdef VERTEX_COLORS
     if object.dual_uv_x.w > 0.5 {
@@ -425,6 +451,22 @@ fn fragment(
     let normal_gloss = object_normal_gloss(in, params, pbr_input.world_normal,
         pbr_input.material.uv_transform, mapped_normal(in, is_front, pbr_input));
     pbr_input.N = normal_gloss.xyz;
+#ifdef VERTEX_UVS_B
+#ifdef VERTEX_COLORS
+#ifndef BINDLESS
+    let albedo_dx = dpdx(in.uv_b) * exp2(view.mip_bias);
+    let albedo_dy = dpdy(in.uv_b) * exp2(view.mip_bias);
+    if params.terrain_albedo_blend != 0u {
+        let second = textureSampleGrad(terrain_blend_albedo, pbr_bindings::base_color_sampler,
+            in.uv_b, albedo_dx, albedo_dy).rgb;
+        pbr_input.material.base_color = vec4(
+            mix(second, pbr_input.material.base_color.rgb, in.color.a),
+            pbr_input.material.base_color.a,
+        );
+    }
+#endif
+#endif
+#endif
 #ifdef VERTEX_UVS_A
 #ifdef VERTEX_COLORS
     let uv2 = second_uv(in.uv, params);

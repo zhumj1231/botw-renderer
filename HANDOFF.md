@@ -87,8 +87,12 @@ The [snow-night right slope study](docs/research/wiiu-fixed-camera-baselines.md#
 finds sub-millimetre depth agreement and a missing `tma`/`tmc` material
 blend. The single-layer `BOTW_TERRAIN_OBJECT_NORMAL_GLOSS=1` A/B
 regresses both images. Native FMAT and a 113-point RT1 control support
-the `UV0`, `UV1` and vertex-alpha blend. Compare the authored
-secondary layers and tangent bases in the opaque object path.
+the `UV0`, `UV1` and vertex-alpha blend.
+The [dual-layer result](docs/research/wiiu-fixed-camera-baselines.md#dual-terrain-array-material-in-the-independent-renderer)
+uses `BOTW_TERRAIN_OBJECT_BLEND=1` with a targeted model rebake.
+It removes most of the right-slope bands in both snow frames.
+The normal/gloss switch remains a separate diagnostic because the
+final RGB8 score is best with the albedo blend alone.
 
 The Tarrey [linear-light emission bake](docs/research/wiiu-fixed-camera-baselines.md#linear-light-emission-masks)
 requires re-baking model masks. A targeted two-texture replacement

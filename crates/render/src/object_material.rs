@@ -117,6 +117,10 @@ pub struct ObjectShading {
     #[texture(114, visibility(vertex))]
     #[sampler(115, visibility(vertex))]
     pub wind_swell: Option<Handle<Image>>,
+    #[texture(116)]
+    pub terrain_albedo_blend: Option<Handle<Image>>,
+    #[texture(117)]
+    pub terrain_normal_blend: Option<Handle<Image>>,
     /// See [`ObjectParams::leaf`].
     pub leaf: Vec4,
     /// See [`ObjectParams::crown`].
@@ -142,7 +146,7 @@ pub struct ObjectParams {
     pub leaf: Vec4,
     /// The crown's centre in model space (xyz) and its radius (w, m).
     pub crown: Vec4,
-    /// Gloss: x 1 where the gloss map holds it, y the gloss without one.
+    /// x: separate gloss map, y: default gloss, z: MaterialCmb normal/gloss.
     pub gloss: Vec4,
     /// The leaves' sheen and its fade (`const_value1`, `2`, `4`, `5`): the
     /// fade per metre and its offset, the sheen's exponent and strength.
@@ -152,6 +156,8 @@ pub struct ObjectParams {
     /// The second row's w selects gloss from blue of the shared normal map.
     pub dual_uv_y: Vec4,
     pub wind_intensity: f32,
+    pub terrain_albedo_blend: u32,
+    pub terrain_normal_blend: u32,
 }
 
 impl From<&ObjectShading> for ObjectParams {
@@ -165,14 +171,15 @@ impl From<&ObjectShading> for ObjectParams {
             dual_uv_x: shading.dual_uv_x,
             dual_uv_y: shading.dual_uv_y,
             wind_intensity: shading.wind_intensity,
+            terrain_albedo_blend: u32::from(shading.terrain_albedo_blend.is_some()),
+            terrain_normal_blend: u32::from(shading.terrain_normal_blend.is_some()),
         }
     }
 }
 
 /// The gloss of a surface without a gloss map: a BC5 normal map's missing
 /// blue reads 0, and so do surfaces without a normal map (an assumption for
-/// those; the rocks with the terrain's textures take theirs from
-/// `MaterialCmb`, not loaded for objects).
+/// those; the terrain-array object control instead samples `MaterialCmb`).
 // SI-LGT-19: gloss without a map and metal are ours.
 const GLOSS_WITHOUT_MAP: f32 = 0.0;
 
@@ -297,6 +304,8 @@ impl ObjectShading {
             field_guides: field.and_then(|f| f.guides.clone()),
             field_shadow: field.and_then(|f| f.shadow.clone()),
             wind_swell,
+            terrain_albedo_blend: None,
+            terrain_normal_blend: None,
             leaf: Vec4::ZERO,
             crown: Vec4::ZERO,
             gloss: Vec4::new(0.0, GLOSS_WITHOUT_MAP, 0.0, 0.0),

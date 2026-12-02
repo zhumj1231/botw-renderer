@@ -2729,6 +2729,55 @@ sampler residual. Trace the normal, tangent and gloss weights before
 treating this as a full material reconstruction. The local point tests
 are `local-rock-ray-points.json` and `rock-dual-layer-albedo-cpu.json`.
 
+##### Dual terrain-array material in the independent renderer
+
+The targeted model bake preserves UV1 and vertex alpha for the
+matched opaque FMAT recipe. It records the albedo and normal/gloss
+layer numbers independently. Positions, normals, primary tangents,
+UV0 and the index arrays match byte-for-byte on all 54 replaced
+models. The overlay adds the secondary UV and alpha inputs for 89
+materials and reuses the existing KTX2 arrays and their mips.
+
+At the same 113 sample sites, reconstructing both tangent-space
+normals and blending them after the Z reconstruction gives 0.69°
+median angular error with the renderer's existing tangent basis.
+The single-layer CPU model gives 11.79°. Blending separately in
+the two authored tangent frames gives 0.68° median, and mixing RG
+before reconstructing Z gives 1.02°. These mip-0 controls support
+the two-sample normal path. CPU bilinear filtering leaves a 7.47°
+P90 in the selected runtime model. Keep the native TBN order and
+per-fragment mip choice in the follow-up.
+
+All rows below come from a single Vulkan release build and the same
+rebaked model overlay. Only the material switches change. Fixed
+cameras, the earlier cloud and effect controls, live snow-day
+cascade projection and independent grass geometry remain in place.
+
+| Frame | Material switches | Right slope RGB8 MAE | Full RGB8 MAE |
+| --- | --- | ---: | ---: |
+| 133790 | Both off | 9.826 | 6.636 |
+| 133790 | Dual albedo | 6.969 | 6.504 |
+| 133790 | Dual albedo and dual normal/gloss | 7.476 | 6.581 |
+| 142924 | Both off | 4.183 | 8.492 |
+| 142924 | Dual albedo | 3.219 | 8.140 |
+| 142924 | Dual albedo and dual normal/gloss | 3.345 | 8.189 |
+
+`BOTW_TERRAIN_OBJECT_BLEND=1` removes the large hard diagonals
+through the middle of the right slope. A separate upper strip remains.
+The daylight mountain crop improves from 8.556 to 6.114 RGB8 MAE.
+At night the matching mountain crop increases from 5.525 to 6.442.
+Keep the albedo control opt-in pending the cross-scene material audit.
+Adding `BOTW_TERRAIN_OBJECT_NORMAL_GLOSS=1` recovers the two-layer
+normal input but increases displayed error relative to dual albedo
+alone on both frames. Use the normal switch for buffer diagnostics.
+The independent object path still shades forward after the class-5
+prepass whereas the original uses the full field G-buffer.
+
+[Day/night dual-layer comparison](../../captures/research-figures/snow-rock-two-material-layers.png).
+Local reproduction: `render-snow-rock-material-blend.ps1`,
+`score-rock-material-array-ab.py`, `snow-rock-full-material/`, and
+`worker-cliff-normal-verify/report-bevy-basis.json`.
+
 [Slope suppression tests](../../captures/research-figures/snow-night-right-slope-controls.png) ·
 [Stage and depth readback](../../captures/research-figures/snow-night-right-slope-stages.png) ·
 [Normal prepass comparison](../../captures/research-figures/snow-night-slope-normal-check.png) ·

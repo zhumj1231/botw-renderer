@@ -98,13 +98,13 @@ pub struct Shape {
     pub uvs: Vec<[f32; 2]>,
     /// xyz the tangent, w its handedness (±1).
     pub tangents: Vec<[f32; 4]>,
-    /// The vertex colours (`_c0`, RGBA), kept only where the material
-    /// reads them (translucent G-buffer materials); empty otherwise.
+    /// Vertex colors or the alpha weight of a material blend, sourced from
+    /// `_c0` (RGBA). Empty when the material does not use this attribute.
     pub colors: Vec<[f32; 4]>,
     /// Vertex response to the material's wind deformation, independent of color.
     pub wind_weights: Vec<[f32; 1]>,
     /// The second UV set (`_u1`; empty: none): kept for skinned loads,
-    /// including layered faces, and for translucent G-buffer materials.
+    /// layered faces, translucent G-buffer materials and array blends.
     pub uvs1: Vec<[f32; 2]>,
     /// Layered character faces: lash UVs (`_u2`) before their texture SRTs.
     /// Empty when the source mesh has no such attribute.
@@ -187,6 +187,12 @@ pub struct MaterialInfo {
     /// (`texture_array_index1`). Older bakes retain the albedo-only path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terrain_normal_layer: Option<u32>,
+    /// UV1 albedo layer blended with the UV0 layer using vertex alpha.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terrain_albedo_blend_layer: Option<u32>,
+    /// Secondary `MaterialCmb` layer for the same UV1 and alpha blend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terrain_normal_blend_layer: Option<u32>,
     pub textures: MaterialTextures,
     /// What the material emits (`Material::emission`), in the game's units
     /// (zero for none, or when its mask could not be read).
@@ -725,6 +731,8 @@ mod tests {
             },
             terrain_layer: Some(12),
             terrain_normal_layer: Some(23),
+            terrain_albedo_blend_layer: Some(24),
+            terrain_normal_blend_layer: Some(25),
             textures: MaterialTextures {
                 albedo: Some("Leaf_Alb+Leaf_Msk".into()),
                 gloss: Some("Leaf_Nrm.gloss".into()),

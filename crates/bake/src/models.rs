@@ -365,18 +365,24 @@ fn bake_model(
             }
         };
         mesh.material = index;
-        // The translucent G-buffer and dual-UV programs read vertex colors.
+        // The translucent G-buffer and dual-layer programs read vertex colors.
         // Skinned models also keep UV1 for layered face shader paths which
         // are not represented by the ordinary maps' `second_uv` flags.
         let info = &baked.materials[index as usize].info;
         if !skinned && info.wind_intensity.is_some() {
             mesh.wind_weights = mesh.colors.iter().map(|color| [1.0 - color[3]]).collect();
         }
+        if info.terrain_albedo_blend_layer.is_some() {
+            for color in &mut mesh.colors {
+                // This combiner uses only alpha, never the vertex tint.
+                color[..3].fill(1.0);
+            }
+        }
         if info.xlu.is_none() {
-            if info.dual_uv_srt.is_none() {
+            if info.dual_uv_srt.is_none() && info.terrain_albedo_blend_layer.is_none() {
                 mesh.colors.clear();
             }
-            if !skinned && !info.second_uv.any() {
+            if !skinned && !info.second_uv.any() && info.terrain_albedo_blend_layer.is_none() {
                 mesh.uvs1.clear();
             }
         }
@@ -836,6 +842,12 @@ fn bake_material(
                 .filter(|&&layer| layer.is_finite() && layer >= 0.0)
                 .map(|&layer| layer as u32);
         }
+        if !skinned {
+            info.terrain_albedo_blend_layer = terrain_albedo_blend_layer(material);
+            if info.terrain_albedo_blend_layer.is_some() && info.terrain_normal_layer.is_some() {
+                info.terrain_normal_blend_layer = terrain_normal_blend_layer(material);
+            }
+        }
         emission(material, find_texture, textures, &mut info)?;
         return Ok(info);
     }
@@ -928,6 +940,77 @@ fn bake_material(
     emission(material, find_texture, textures, &mut info)?;
     info.xlu = crate::xlu::look(material, find_texture, textures)?;
     Ok(info)
+}
+
+/// The verified opaque `uking_mat` array blend: `color4` selects two
+/// albedo layers on authored UV0/UV1 and weights the first by vertex alpha.
+fn terrain_albedo_blend_layer(material: &Material) -> Option<u32> {
+    const OPTIONS: &[(&str, &str)] = &[
+        ("uking_sampler_use_array", "1"),
+        ("uking_albedo_color", "204"),
+        ("uking_enable_calc_color4", "1"),
+        ("uking_color4_calc_type", "4"),
+        ("uking_color4_A", "0"),
+        ("uking_color4_A_channel", "0"),
+        ("uking_color4_B", "2"),
+        ("uking_color4_B_channel", "0"),
+        ("uking_color4_C", "300"),
+        ("uking_color4_C_channel", "41"),
+        ("uking_texture_array_texture0", "0"),
+        ("uking_texture_array_texture2", "0"),
+        ("uking_texture0_texcoord", "0"),
+        ("uking_texture2_texcoord", "1"),
+        ("uking_texcoord0_mapping", "0"),
+        ("uking_texcoord1_mapping", "1"),
+        ("uking_texcoord0_srt", "-1"),
+        ("uking_texcoord1_srt", "-1"),
+        ("uking_texcoord0_offset_srt", "-1"),
+        ("uking_texcoord1_offset_srt", "-1"),
+    ];
+    if material.shading_model != "uking_mat"
+        || material.render_state.mode != 1
+        || !OPTIONS.iter().all(|(key, value)| material.shader_option(key) == Some(*value))
+    {
+        return None;
+    }
+    material
+        .shader_param("texture_array_index2")
+        .and_then(|values| values.first())
+        .filter(|&&layer| layer.is_finite() && layer >= 0.0)
+        .map(|&layer| layer as u32)
+}
+
+fn terrain_normal_blend_layer(material: &Material) -> Option<u32> {
+    const OPTIONS: &[(&str, &str)] = &[
+        ("uking_enable_normalmap", "1"),
+        ("uking_normal_color", "1"),
+        ("uking_enable_decode_normalmap", "1"),
+        ("uking_enable_normalmap2", "1"),
+        ("uking_normal_color2", "3"),
+        ("uking_normalmap_blend_ratio", "300"),
+        ("uking_normalmap_blend_channel", "41"),
+        ("uking_normalmap_blend_method", "0"),
+        ("uking_texture_array_texture1", "1"),
+        ("uking_texture_array_texture3", "1"),
+        ("uking_texture1_texcoord", "0"),
+        ("uking_texture3_texcoord", "1"),
+        ("uking_enable_calc_color5", "1"),
+        ("uking_color5_calc_type", "4"),
+        ("uking_color5_A", "1"),
+        ("uking_color5_A_channel", "30"),
+        ("uking_color5_B", "3"),
+        ("uking_color5_B_channel", "30"),
+        ("uking_color5_C", "300"),
+        ("uking_color5_C_channel", "41"),
+    ];
+    if !OPTIONS.iter().all(|(key, value)| material.shader_option(key) == Some(*value)) {
+        return None;
+    }
+    material
+        .shader_param("texture_array_index3")
+        .and_then(|values| values.first())
+        .filter(|&&layer| layer.is_finite() && layer >= 0.0)
+        .map(|&layer| layer as u32)
 }
 
 /// The same-image dual sample traced in Wii U hillside draw E3414.
