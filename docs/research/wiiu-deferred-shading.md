@@ -2032,6 +2032,20 @@ in 100803. The same ordering is visible across frames 97432 and
 filter batch distinct. Selection or exchange of the raw cubemap
 roles across full cycles still needs a longer trace.
 
+For frame 100803, the staging face-0 filter writes at E446 and
+E555 for mip 1, E642/E798/E906 for mip 2, and
+E1016/E1101/E1186/E1271/E1356 for mip 3 before E1474.
+The first pass of each level reduces the cube from the
+previous dimension. The later passes bind a single-mip source
+at the new dimension. The common fragment shader
+(`e9222ec4e224f451`) issues four explicit cubemap samples with
+weights `(25,7,25,7)/64`. The vertex shader supplies candidate
+directions. The fragment shader rotates them with a quaternion
+derived from two interpolated directions before sampling.
+The terrain refresh has its own single-lookup shader and blend.
+Use the sampled directions and packed render targets to validate
+the staging filter before changing the independent publisher.
+
 ### Temporal cubemap publication in the independent renderer
 
 `--temporal-cubemap` enables an experimental GPU publisher after the

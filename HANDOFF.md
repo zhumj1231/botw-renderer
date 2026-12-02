@@ -54,6 +54,11 @@ improves the visible right slope in both frames with the authored
 YFog profile and interval. The remaining blue angular strip first
 appears before late atmosphere. Use HDR attachment readbacks at
 pass boundaries when indirect-draw Pixel History disagrees.
+The [ambient input isolation](docs/research/wiiu-fixed-camera-baselines.md#isolated-snow-night-ambient-residual)
+traces the remaining blue error to the directional cubemap. A
+captured-input control reduces blue HDR MAE by 76.8% on 14,229
+upper-slope pixels. Trace live −Z capture, publication history
+and filtering with the recorded shader replay as a reference.
 The [paired Tarrey DrawCross A/B](docs/research/wiiu-fixed-camera-baselines.md#paired-tarrey-drawcross-coverage)
 validates the night 12902 draw sequence as well as daytime. Each
 camera selects the same 22 terrain tiles. DrawCross reduces the

@@ -1446,6 +1446,20 @@ The count of wet viewer pixels goes from 54,124 to 53,468, against
 43,086 native. This is an input isolation test. Test the world-Y
 reconstruction, normal flag and noise lookup for the remaining error.
 
+Repeat the registered 85916 presented-image run with and without
+this cover fixture. Keep the measured 50.63931% moisture,
+`-RegisteredHillsideWind`, the reduced-cloud state, matched camera,
+terrain clipmap and precipitation warmup in both arms. In the
+actor-free `[725,800) × [540,630)` crop, RGB8 MAE moves from
+15.783 to 14.979. Whole-frame MAE moves from 9.042 to 8.032.
+The older composed candidate is 14.779 in the same crop and within
+0.304 full-frame RGB8 MAE of the new cover arm. The fresh stock
+run differs from the older candidate by 5.440 codes. The fixture
+A/B establishes sensitivity with the new matched inputs. The
+covered arm still leaves the visible dark patch, and the older
+candidate's complete run context needs verification before using
+it to measure an incremental gain.
+
 Read back the cover gate, distance fade and noise pulse into RGB
 with the guarded 85916 shader variants. Their product reconstructs
 each renderer's original wetness within 0.23 (native) and 0.30
@@ -2815,6 +2829,89 @@ lighting checks. The YFog opt-in stays scoped to this comparison.
 The [six-frame holdout](#snow-night-global-fog-and-height-fog-controls)
 records the existing Tarrey day regression.
 [Local day/night comparison](../../captures/research-figures/snow-day-night-authored-yfog-pair.png).
+
+##### Isolated snow-night ambient residual
+
+E13238 is the actual native writer at the four tracked receivers.
+It binds the same fragment SPIR-V as clear hillside E15039
+(SHA-256 prefix `5640d0629fd8add8`). An initial E13247 shader
+perturbation passed stock round-trip and restore but changed none
+of the slope pixels. Reading attachment bytes at each writer
+around the two full-screen draws establishes that E13238 owns
+the crop.
+
+Suppress PS10 layer 0, layer 1, PS8 reflection and PS13 fog RGB
+separately and preserve Shadow.z. Independent renderer E16418 uses
+the dual-layer forward material. A tagged replacement, read at
+the E16973 opaque boundary, confirms its ownership on 28,683 of
+the 28,800 slope pixels. Both replacements pass byte-exact stock
+round-trip and restore. Compare the YFog arm on the 14,229 upper
+pixels with that ownership and less than 5 mm depth difference.
+The depth cohort uses the earlier registered D32 exports.
+
+| Contribution | Median viewer minus native blue (linear HDR) |
+| --- | ---: |
+| Complete opaque HDR | +0.01324 |
+| Ambient lighting after albedo and transmittance | +0.01117 |
+| Environment reflection | +0.00146 |
+| Fog RGB | +0.00055 |
+
+Each row is a per-pixel difference followed by a median. Native
+readback uses packed `R11G11B10_FLOAT`, so small lobes include
+quantization. Direct light and the PS10 layer-1 substitutions have
+zero median effect over this crop. At pixel `(1269,127)` the
+linear ambient blue difference is +0.04724 against +0.04822
+in total, and the albedo blue difference is −0.00037.
+
+Native Pre-Shading E11964 binds PS7, the 64² environment
+cubemap with four mips, and VS0, the 12×1 LightAnalyzer.
+The 160×90 PS15 green channel is zero throughout the frame.
+It gates the environment tint factor, so that factor is neutral
+in this test. Compare the directional cube sample, analyzer
+scale, normal, AO and the upsampled weights independently before
+changing the runtime ambient formula.
+
+All 28,683 tagged viewer pixels use the shared Pre-Shading result.
+As a direction control, use the viewer's world-space normals
+to sample both cubes with the native ray mapping `(x,y,-z)`.
+For the native CPU bilinear sample, keep 12,258 upper-crop
+directions whose complete footprints are inside a face. Median
+`B−G` is −0.02695 in native PS7 mip 3 and −0.00073 in the
+viewer shader sample. The dominant face is −Z (11,182 samples).
+
+In viewer Pre-Shading E15858, substitute the native mip-3
+texels for the directional cube sample only, the native analyzer
+texels 1–3 only, and then both. Keep viewer surfaces, normals,
+AO, visibility, and reconstruction fixed. The replay samples
+the supplied native mip with clamped per-face bilinear filtering.
+The bitwise round-trip and restore controls pass. Results below
+use the same 14,229 upper-crop pixels as the preceding table.
+
+| E16973 replacement | Linear HDR MAE R / G / B | Median blue error |
+| --- | ---: | ---: |
+| None | 0.00446 / 0.00608 / 0.01730 | +0.01324 |
+| Directional cube only | 0.00606 / 0.00735 / 0.00461 | −0.00171 |
+| LightAnalyzer only | 0.00587 / 0.00956 / 0.02209 | +0.01685 |
+| Directional cube and LightAnalyzer | 0.00395 / 0.00470 / 0.00402 | +0.00122 |
+
+The combined control reduces blue MAE by 76.8% in this cohort.
+It identifies the directional cubemap as the primary input
+difference. The LightAnalyzer values help once the two inputs
+are paired. This comparison uses captured inputs. To reproduce
+the effect independently, trace the raw −Z producer and
+the published history and mip filter. Local results are in
+`snow-night-slope-yfog-capture/ambient-source-factorial.json`.
+[Local directional cube and analyzer comparison](../../captures/research-figures/snow-night-ambient-source-controls.png).
+
+The native 133790 geometry attachment `tex_3ce3d800_fmt0816`
+writes face 3 (−Y) at 186 events ending at E988. Its −Z face
+and the published −Z face are unchanged during this interval.
+At the 12,258 common directions, solid-angle box reduction
+of the native raw or published mip 0 gives median B−G of
+−0.00197 or −0.00452. The actual published mip 3 gives −0.02695.
+The mip-0 controls leave most of the chromatic difference.
+Check the actual directional filter and its history rather
+than assuming box reduction reconstructs the bound mip 3.
 
 #### DrawCross root height and terrain lookup
 
