@@ -108,10 +108,21 @@ at `0x031fd310` reloads r3 from the same EffectMgr global.
 The writer adds `0x13508` to that object and stores the float
 1.0 loaded from `0x10318ed8` on one branch. Nearby instructions
 read the rain state and access the adjacent `+0x1350c` field.
-The branch condition and remaining producer paths still need
-verification before reconstructing the runtime VFog state.
-The Camera ELink Fog01 alpha of 0.125 is the curve output, which
-only bounds the property to its first plateau in the measured frames.
+The same update also calls 0x0378442c. This function calls
+0x03294778 four times with separate position vectors, the
+shared EffectMgr field at +0x1354c, and output floats at stack
+offsets 0x4c, 0x50, 0x54 and 0x58. The sum of the four integer
+return values must equal 4 to reach the normal VFog update.
+A self-compare guards the sum of the four float outputs against NaN.
+
+For the ordered sum S, EffectMgr+0x754c selects a capped target.
+Modes 0, 1 and 2 use min(S, 0.4), min(S, 0.5) and min(S, 0.6).
+Other modes use S. The three exit paths share the same single-
+precision multiply-add, old + 0.1 × (target − old), and write
+EffectMgr+0x13508 at 0x03784a40, 0x03784a6c or 0x03784aa8.
+The position queries still need semantic identification. The
+Camera ELink Fog01 alpha of 0.125 bounds the property to the
+first plateau in the measured frames.
 Run [`verify_vfog_rpx.py`](../../tools/research/verify_vfog_rpx.py)
 against the local JP v208 update RPX to verify the instruction
 addresses and branch value.

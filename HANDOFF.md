@@ -92,6 +92,12 @@ Trace the grid writer before connecting a live selector.
 
 The [hillside Camera VolumeMask A/B](docs/research/wiiu-fixed-camera-baselines.md#late-camera-volumemask-on-the-hillside-cliff)
 explains most of the light missing from the 78333 upper cliff.
+The [live Camera mask initialization](docs/research/wiiu-fixed-camera-baselines.md#camera-mask-births-and-shared-wind-history)
+matches 20 births in 85916. Reusing FieldHaze wind brings the
+R16F error from 0.376 to 0.043 and whole-frame RGB8 MAE from
+7.98 to 7.20. The clear-frame holdout improves the cliff from
+18.70 to 14.51 with a fitted steady wind. The registered
+controls still supply weather and initialization history.
 The [reduced-cloud comparison](docs/research/wiiu-fixed-camera-baselines.md#reduced-cloud-transmittance-before-volumemask)
 explains the dominant 85916 sky transmittance difference. The renderer
 uses its own pass with `-CloudCaptureState` and the measured scalar

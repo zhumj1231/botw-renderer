@@ -221,23 +221,32 @@ pub fn run_sets(
             };
             let should_warm =
                 field_haze_probe.is_some_and(|probe| probe.warm) || warm_camera_effect;
-            let warmup = warm_ticks.map(|ticks| ticks.0).or_else(|| {
-                should_warm.then(|| {
-                    file.file.sets[index]
-                        .emitters
-                        .iter()
-                        .map(|emitter| emitter.params.life)
-                        .max()
-                        .unwrap_or(0)
-                        .min(480)
-                })
-            });
+            let mask_warmup = (warm_camera_effect && set.set.as_ref() == "VolumeMaskAdd01test")
+                .then(camera_mask_warmup)
+                .flatten();
+            let warmup = mask_warmup
+                .map(|(ticks, _)| ticks)
+                .or_else(|| warm_ticks.map(|ticks| ticks.0))
+                .or_else(|| {
+                    should_warm.then(|| {
+                        file.file.sets[index]
+                            .emitters
+                            .iter()
+                            .map(|emitter| emitter.params.life)
+                            .max()
+                            .unwrap_or(0)
+                            .min(480)
+                    })
+                });
             let tracks_wind_uv = file.file.sets[index]
                 .emitters
                 .iter()
                 .any(|emitter| emitter.params.custom_switches[1] & 0x40 != 0);
             let set_random = runtime.random.next();
             let mut params = set_params(set, field_haze_probe);
+            if let Some((_, seed)) = mask_warmup {
+                params.initial_lcg_seed = Some(seed);
+            }
             if camera_precipitation && set.set.as_ref() == "FieldRain01" {
                 params.initial_lcg_seed = warm_precipitation
                     .as_deref()
@@ -289,7 +298,9 @@ pub fn run_sets(
                     .filter(|options| camera_precipitation && options.wind.is_some())
                     .map_or(0.0, |options| options.wind_turn_per_tick);
                 let haze_wind_history = if field_haze_probe.is_some() {
-                    super::read_haze_wind_history()
+                    super::read_wind_history("BOTW_FIELD_HAZE_WARM_WIND_HISTORY")
+                } else if mask_warmup.is_some() {
+                    super::read_wind_history("BOTW_CAMERA_MASK_WIND_HISTORY")
                 } else {
                     Vec::new()
                 };
@@ -697,6 +708,19 @@ fn extra_for(p: &fx::EmitterParams, dynamic: &EmitterDynamic, eye: Vec3, camera:
     extra.half_size = Vec3::from(a.half_size).extend(a.cut_mode as f32);
     extra.cut = Vec4::new(a.cut_height, 0.0, 0.0, 0.0);
     extra
+}
+
+/// Frozen camera-mask control. Births still come from the emitter runtime.
+fn camera_mask_warmup() -> Option<(i32, u32)> {
+    let value = std::env::var("BOTW_CAMERA_MASK_WARMUP").ok()?;
+    if let Some((ticks, seed)) = value.split_once(',')
+        && let (Ok(ticks), Ok(seed)) = (ticks.parse::<i32>(), u32::from_str_radix(seed, 16))
+        && (1..=480).contains(&ticks)
+    {
+        return Some((ticks, seed));
+    }
+    warn!("BOTW_CAMERA_MASK_WARMUP needs ticks (1–480) and a hexadecimal seed");
+    None
 }
 
 /// The post-warmup CPU data uploaded to the particle draw. Match the

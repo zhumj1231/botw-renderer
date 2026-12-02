@@ -261,6 +261,87 @@ diagnostic also increases the background foliage error.
 Local reports include `cliff-native-volume-dropout-scored.json`,
 `native-volume-sem4-writer.json` and `hillside-volume-live-scores.json`.
 
+##### Camera mask births and shared wind history
+
+The original Camera mask updates a 160×90 region of a 192×96
+R16F allocation. Draws E12365–E12439 in 78333 and
+E10053–E10127 in 85916 each submit 38 single-instance draws
+with 144 indices and SrcAlpha, InvSrcAlpha blending.
+The later E15803 and E13551 copies are exact across all
+14,400 active texels and supply the sampled Fog01 mask.
+The respective base and updated means are 1.353 → 0.765
+and 1.376 → 0.861. Of the 38 distinct particle records per
+frame, 20 have age below the authored lifetime of 200.
+Fourteen draws change the clear target and 19 change it in rain.
+
+The native ages differ by nine or eleven ticks. The four
+random components recover a unique LCG state per particle.
+Chronological transitions use 18 or 19 LCG calls. The
+live emitter's rate accumulator and interval produce those
+same cadences. For the frozen tests set
+BOTW_CAMERA_MASK_WARMUP=263,bbb57022 in 78333 and
+BOTW_CAMERA_MASK_WARMUP=203,249e5586 in 85916.
+The first value is the number of warmup ticks and the
+second is the initial LCG word. Use the standard camera
+warmup with --warm-precipitation. The rain run verifies
+all 20 ages and four-component random vectors. Its
+pre-wind birth positions differ from the native vertex
+stream by 1.30 µm mean Euclidean distance.
+
+The raw birth position and the stream-out position are
+separate operands. The native mask's simulated position
+arrives through a 608-byte copy. It follows E7017→E7021 in
+78333 and E5524→E5528 in 85916. Read the little-endian
+stream-out data from the range bound as Sem3. The two
+writers select FCSF flags 0x19, using sheltered wind and
+curl with authored displacement coefficient 0.8 and random
+modulation 0.3. At the 85916 capture boundary, the Camera
+mask's stream-out blocks give the same wind direction and
+open/sheltered strengths as FieldHaze_Plus E12526. This
+links both effects to the shared environment input.
+
+Use BOTW_CAMERA_MASK_WIND_HISTORY with the same
+ticks-back and mapped-wind fields as the existing
+FieldHaze history. For 85916 use the already measured
+three intervals from the independent FieldHaze_Plus
+rain control below. The independent stream-out and curl
+code reduce mean current-center distance from 15.60 to
+0.159 m. The current centers serve as comparison data.
+For 78333 the instantaneous writer gives the single-interval
+input 0:1.416149735,1.428132772,.707106829,-.707106709.
+A separately fitted steady control uses
+0:1.416149735,1.514590377,.7039691,-.7102306.
+
+| 85916 control | R16F mask MAE | Whole RGB8 MAE | Sky RGB8 MAE |
+| --- | ---: | ---: | ---: |
+| Stock camera warmup | 0.3760 | 7.979 | 4.550 |
+| Matched initialization | 0.1344 | 7.228 | 2.833 |
+| Matched initialization and shared wind history | 0.0427 | 7.201 | 3.031 |
+
+The stock viewer's pre-update R16F mask already agrees with the
+original to 0.0510 MAE. Most of the final mask discrepancy
+accumulates in the particle draw. The 78333 stock, measured
+instantaneous wind and fitted steady wind cases score
+11.151, 11.067 and 10.986 over the full image. The upper
+cliff scores 18.696, 14.548 and 14.506. The measurements
+use identical cloud, moisture and camera settings per frame.
+The frozen diagnostics preserve the live simulation. A cold
+start needs the weather history and particle activation clock
+to initialize those states without a registered fixture.
+
+Both native sequences follow decreasing view depth of
+the unwrapped birth position. Sorting the stationary viewer
+particles gives the exact 85916 age order and changes
+mask MAE from 0.1344 to 0.1339. The effect on the presented
+frame is about 0.001 RGB8 MAE. The temporary control sorted
+current centers, so it changes keys after wind advection.
+The general birth-position sort remains recorded for later.
+
+The local directory camera-mask-producers retains the active
+texture readbacks, both buffer writer proofs, vertex outputs
+and numerical controls.
+[Local mask and display comparison](../../captures/research-figures/hillside-rain-camera-mask-seed-wind.png).
+
 ##### Reduced-cloud transmittance before VolumeMask
 
 In 85916, use the half-resolution sky crop x=[120,440), y=[5,50).

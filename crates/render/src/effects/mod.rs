@@ -362,9 +362,8 @@ fn parse_warm_wind(value: &str) -> Option<[f32; 4]> {
 }
 
 /// Frozen haze control. Times count backwards from the captured frame.
-fn read_haze_wind_history() -> Vec<(i32, [f32; 4])> {
-    const VARIABLE: &str = "BOTW_FIELD_HAZE_WARM_WIND_HISTORY";
-    let Ok(value) = std::env::var(VARIABLE) else {
+fn read_wind_history(variable: &str) -> Vec<(i32, [f32; 4])> {
+    let Ok(value) = std::env::var(variable) else {
         return Vec::new();
     };
     let segments: Option<Vec<_>> = value
@@ -380,7 +379,7 @@ fn read_haze_wind_history() -> Vec<(i32, [f32; 4])> {
     {
         return segments;
     }
-    warn!("{VARIABLE} needs sorted ticks:open,sheltered,x,z entries starting at tick 0");
+    warn!("{variable} needs sorted ticks:open,sheltered,x,z entries starting at tick 0");
     Vec::new()
 }
 
