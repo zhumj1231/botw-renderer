@@ -1221,6 +1221,105 @@ populated from streamed tiles. Local reports are
 `native-terrain-morph.json` and
 `native-height-vertex-validation.json`.
 
+##### Near-ground depth on the registered hillside pair
+
+Re-export the two viewer captures from the same registered
+clipmap-height run. In `[480,800) × [540,630)`, keep pixels
+with class 4 and terrain bit 1 on both sides, and decode both
+D32 inputs into positive camera-axis depth. The native
+projection uses a 1 m near plane and a 25,000 m far plane.
+The viewer uses infinite reversed Z. A depth difference
+measured along a view ray and a vertical height difference
+measured at the same XZ are separate quantities.
+
+| Same-run measurement | 78333 clear | 85916 rain |
+| --- | ---: | ---: |
+| Shared class 4, terrain bit 1 pixels | 16,173 | 16,502 |
+| Within 2 cm camera-axis depth | 1,674 | 1,820 |
+| Median viewer − native camera-axis depth | −13.51 cm | −13.40 cm |
+| Mean viewer − native Y along matched rays | +7.45 mm | +7.34 mm |
+
+The 78333 native grass-blade removal control changes D32 at
+only six pixels in this crop. Its unmodified D32 is byte-identical
+to the native stage snapshot at all 28,800 crop pixels.
+This controls for the removed grass-blade family. The full
+presentation crop also includes the native player. Use the
+terrain cohort or the actor-free `[480,570) × [540,630)`
+crop to evaluate ground color.
+[Presented crop and depth difference](../../captures/research-figures/hillside-clear-rain-near-ground-depth.png)
+
+Reconstruct the viewer's 64-quad LOD 7 grid from the baked
+HGHT parent, integer child resample, mip reduction and
+triangle diagonal. At the viewer's world-space hits it
+matches the rendered Y to 0.074 mm MAE in both frames.
+At the native hits, evaluate that same triangle surface at
+the same XZ as the original. Replacing only the parent atlas
+with the original slightly increases the vertical MAE. The
+box-reduced original child mip 1 matches all 262,144 codes
+in each original replay.
+
+| CPU mesh evaluated at native XZ, Y MAE | 78333 | 85916 |
+| --- | ---: | ---: |
+| 64 quads, baked parent | 35.02 mm | 34.58 mm |
+| 64 quads, original parent | 37.32 mm | 37.06 mm |
+| 128 quads, baked parent | 11.47 mm | 11.55 mm |
+| 256 quads, baked parent | 9.97 mm | 10.07 mm |
+
+This control isolates the discretized triangle surface inside
+the clipmap window. It supports a finer local grid before
+changing parent-height generation. At fixed tile count, 128
+quads increase the main terrain surface index count by 4×
+and 256 by 16×. General geometry clipmaps address that
+cost with nested windows and regular reusable patches.
+That design is an engineering reference. The native patch
+shape and transition in these frames come from the captured
+vertex data above.
+[Losasso and Hoppe, Geometry Clipmaps](https://hhoppe.com/geomclipmap.pdf)
+
+For the same-build standalone A/B, keep the terrain clipmap,
+registered wind, reduced-cloud state, observed moisture,
+CubeMean terrain analyzer and cubemap face 0 in each arm.
+The 128 and 256 arms select `--terrain-centered-grid`. That
+option changes the grid density and the base sampling convention
+on LOD 7/8. The common-XZ CPU comparison isolates density within
+the active clipmap. It does not model the wider render changes
+outside that window.
+
+| Presented RGB8 MAE | 64 | 128 | 256 |
+| --- | ---: | ---: | ---: |
+| 78333 actor-free left crop | 9.395 | 8.510 | 7.843 |
+| 78333 original terrain pixels in near crop | 12.810 | 12.013 | 11.760 |
+| 78333 full image | 14.848 | 14.778 | 14.774 |
+| 85916 actor-free left crop | 16.493 | 16.513 | 16.856 |
+| 85916 original terrain pixels in near crop | 16.788 | 17.205 | 17.435 |
+| 85916 full image | 8.177 | 8.229 | 8.242 |
+
+Keep the finer grids opt-in. The small clear-frame improvement
+and the rain regression leave a weather-dependent visual residual.
+The geometry result is a separate acceptance check from the final
+display comparison. The 128-quad RenderDoc capture did not reach a
+saved frame in the bounded repeat. Its depth gain in this test
+comes from the CPU triangle model and still needs a GPU readback.
+[Same-build clear and rain image A/B](../../captures/research-figures/hillside-clear-rain-finer-grid-ab.png)
+
+An independent check uses `[800,928) × [540,630)`, away from the
+native player and HUD. There are 585 pixels where both conditions
+share class 4 and match depth within 2 cm. On those rain pixels,
+discarding the original E13504 `FieldHaze_Plus` draw lowers the
+registered viewer's display error from 9.60 to 4.28 RGB8 MAE.
+The native draw adds mean RGB `(6.94, 7.63, 7.33)` in RGB8
+units. An earlier viewer capture has a same-capture draw-off
+control. On the same mask its draw adds `(2.77, 2.73, 2.51)`.
+That mask comes from the newer paired snapshots. Use this
+result to locate a missing late contribution and confirm its
+spatial extent on the same build before selecting a gain.
+
+The local `hillside-ground-triage` reports include the paired
+stage snapshots, the grass-removal intersection and the
+common-XZ reconstruction. The old snapshots under different
+renderer settings give different depth statistics. Keep
+those comparisons labeled separately.
+
 ##### Snow-night centered grid and bloom
 
 Capture both 133790 terrain variants at observed

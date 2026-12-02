@@ -237,6 +237,21 @@ the `FieldHaze_Lv01/Haze_30` coverage and matched background
 foliage. The Camera Fog01 phase control leaves significant
 near-night road error.
 
+The [Camera mask motion test](wiiu-fixed-camera-baselines.md#matching-camera-mask-particle-state)
+updates item 7. Matching the original births and fitting a wind history
+for each fixed camera reduces the active R16F mask MAE to 0.056 at 4188
+and 0.046 at 12902. The fit improves selected sky regions. The daytime
+full-frame score is effectively unchanged against the constant-wind
+control. The histories remain diagnostic options and do not determine
+the game's wind update.
+
+The [hillside terrain depth test](wiiu-fixed-camera-baselines.md#near-ground-depth-on-the-registered-hillside-pair)
+shows a repeatable geometry difference under two weather conditions.
+Replacing the original height atlas parent in the CPU control has little
+effect. Finer triangles give a substantially closer surface at the
+original world XZ. Use the actor-free display crops and same-build A/B
+to determine how much of this geometry difference matters visually.
+
 The current [cube-terrain analyzer A/B](wiiu-fixed-camera-baselines.md#independent-cubemap-terrain-analyzer-across-the-three-pairs)
 changes item 3. The opt-in, live CubeMean path brings the
 133790 foreground MAE from 17.744 to 5.222 RGB8 codes and
