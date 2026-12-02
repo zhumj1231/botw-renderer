@@ -1916,6 +1916,88 @@ Local inputs, images and collision-score.json are in
 hillside-packed-cube-holdout/field-haze-ab.
 [Local collision comparison](../../captures/research-figures/hillside-rain-haze-collision.png).
 
+###### FCSF collision sampler and the final native simulation tick
+
+Replaying E12526 confirms point sampling and ClampToEdge at
+VS6. The center depth tests the interval
+`0 < particle_linear_z - scene_linear_z < 1 m`. Outside the
+viewport the sampler clamps to the edge. After the gate,
+gather at the center and ±3 pixels on each axis. Add
+`(0.0001, 0.0001)` to all five coordinates and keep lanes x,
+z and w. Reconstruct three view-space points per gather,
+normalize each cross product and normalize the sum of the
+five equal-weight normals. The shader then converts that
+normal to world and emitter space. The active FCSF flags
+are `0x2F`. Bit 0x20 selects the Y response
+`p.y += 0.01 * n_local.y`, `v.y += 0.0005 * n_local.y`.
+[Vulkan footprint and gather rules](https://docs.vulkan.org/spec/latest/chapters/textures.html#textures-gather)
+
+The GX2-to-Cemu constant mapping identifies bank 13 vec4
+2.w as `cus1[0x02C]` (open) and vec4 1.z as `cus1[0x018]`
+(sheltered). Bit 0x8 selects the sheltered value, which is
+1.667714 at E12526. The earlier description of the Camera mask
+constant-wind run interchanged these uniform names.
+
+Read the previous positions and velocities at E12526 and
+compare the updated data copied by E12530 and E12534. Both
+1,632-byte copy ranges match their sources byte-for-byte.
+Current positions and velocities are little-endian. Birth
+data, matrices and random tuples are big-endian. Across 40
+active slots, the CPU update identifies seven collisions
+and produces XYZ MAE of 0.137, 0.110 and 0.142 µm.
+The maximum component error is 0.821 µm. The velocity-Y
+MAE is 2.0e−9 m per tick. The two particles at ages 132
+and 137 match their captured Y step within 1 µm.
+
+###### Collision history from frozen reference and viewer depth
+
+Run the 40 matched births and the same fitted wind history
+on one frozen depth. The five-gather solver on native D32
+gives 50.7 mm mean absolute particle height error. Without
+collisions the error is 117.1 mm and with the earlier
+finite-difference normal it is 85.1 mm. The two tracked
+particles at ages 132 and 137 end 16.1 mm and 1.4 mm high.
+For the control using independent viewer D32 at Expand
+E18944, convert reversed Z to the original sampler encoding.
+The height MAE is 170.7 mm.
+
+At the common starting point for the particle ending at age
+182, the sampled scene depths are 15.459 m in the native frame
+and 15.390 m in the viewer. The particle is at 15.398 m.
+The viewer gate opens and the native gate stays shut. Both
+input samples carry the terrain bit. Other trajectories pass
+through pixels with the native terrain bit clear and the
+viewer's set. Both simulation arms use a single depth
+snapshot for every past tick.
+
+In the display control, replay viewer E18968 and offset the
+40 live mesh centers only in local Y by the CPU-predicted
+deltas. The unchanged vertex compiler round trip and
+restoration match the reduced attachment and final display
+byte-for-byte. The sky holdout also stays unchanged. This
+shader substitution is confined to the diagnostic replay.
+
+Two additional saved viewer depth buffers include grass in the
+G-buffer. They give 117.6 and 123.1 mm position MAE and reduce
+the excess collisions on ages 177 and 182. Their runs differ
+in other settings from the paired depth snapshot, so this is
+a depth-source control. It motivates a fresh grass-only A/B.
+Use the 117.6 mm depth source for the fourth vertex replay below.
+
+| Displayed RGB8 MAE | Stock viewer | Frozen native depth | Frozen viewer depth | Viewer grass depth |
+| --- | ---: | ---: | ---: | ---: |
+| Actor-free right ground `[800,928) × [540,630)` | 10.981 | 5.640 | 5.946 | 5.933 |
+| Near ground `[480,800) × [540,630)` | 14.562 | 10.629 | 12.593 | 12.568 |
+| Full frame | 7.979 | 7.713 | 8.459 | 8.355 |
+
+Both viewer-depth arms improve the right ground and increase
+the full-image error. Keep the native five-gather formula as
+a reference. The renderer still needs matching depth writers
+and per-tick visibility for the live path. Local copy digests,
+tick comparisons and simulation arms are under
+`hillside-ground-triage/collision-math`.
+[Frozen collision depth A/B](../../captures/research-figures/hillside-rain-fcsf-gather-collision-ab.png)
+
 With `--terrain-deferred --field-grass-gbuffer`, the viewer
 reuses the live blade and card meshes, placement, deformation
 and material data. The field geometry pass writes class 4,
@@ -8611,7 +8693,9 @@ With the registered camera warmups, all 20 active particles at
 4188 and all 19 at 12902 match the native age and random tuple.
 `BOTW_CAMERA_MASK_WARM_REPORT` saves the renderer's particle
 attributes when an output path is supplied for the frozen run.
-The measured current wind was held constant throughout warmup.
+The constant-wind control reused the measured current
+direction and held the open-speed uniform in the renderer's
+sheltered slot throughout warmup.
 Live-to-native local position mean distance is 1.246 m at 4188
 and 5.433 m at 12902. Transforming both sets by their respective
 birth matrices gives 1.248 m and 5.443 m in world space.
@@ -8658,9 +8742,18 @@ reads sheltered speed.
 | 4188 | `240,6a69a5b8` | `0:1.809,1.809,-0.65028,0.65507;100:1.6955,1.6955,-0.81538,0.81120` |
 | 12902 | `218,59bbc398` | `0:2.80035,2.80035,-0.44145,0.76967;65:2.60684,2.60684,-0.18423,1.06044;130:2.55260,2.55260,0.15258,1.02434` |
 
-The registered constant-wind controls use the native updater's
-last measured sheltered speeds 1.611838 and 2.595810, with
-XZ directions (−0.707107, 0.707107) and (−0.608216, 0.793771).
+The registered constant-wind controls fed open speeds 1.611838
+and 2.595810 with XZ directions (−0.707107, 0.707107) and
+(−0.608216, 0.793771). The later bank-13 operand map verifies
+the sheltered inputs as 1.693724 and 2.600464. Correcting that
+one input gives 0.583 m mean local position error in a fresh
+4188 capture, and 5.431 m in the 12902 CPU model.
+The corrected 4188 active mask MAE is 0.10916, down from
+0.18778 in the earlier constant-wind capture. Full-frame
+RGB8 MAE is 13.810 and right-top sky MAE is 20.782.
+This constant measured input gives a lower whole-frame error
+than the fitted history, whose mask is closer. The main
+tabulated run retains the first constant-wind arm for comparison.
 Both fit arms use the renderer's own particle vertices,
 textures, and FCSF simulation. The live CPU report confirms
 0.071 m and 0.214 m mean position distances, and 0.069 m and

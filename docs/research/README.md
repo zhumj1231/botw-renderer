@@ -252,6 +252,14 @@ effect. Finer triangles give a substantially closer surface at the
 original world XZ. Use the actor-free display crops and same-build A/B
 to determine how much of this geometry difference matters visually.
 
+The [rain collision check](wiiu-fixed-camera-baselines.md#fcsf-collision-sampler-and-the-final-native-simulation-tick)
+updates item 7. It verifies the point-depth gate and five-gather
+normal against the captured output of one native simulation tick.
+An earlier depth snapshot is adequate to isolate effects on the
+right-ground crop. Using the viewer's own frozen depth in this
+control raises the full-image error. Depth writers and warmup
+history are the remaining dependencies.
+
 The current [cube-terrain analyzer A/B](wiiu-fixed-camera-baselines.md#independent-cubemap-terrain-analyzer-across-the-three-pairs)
 changes item 3. The opt-in, live CubeMean path brings the
 133790 foreground MAE from 17.744 to 5.222 RGB8 codes and
