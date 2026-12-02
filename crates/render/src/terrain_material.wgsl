@@ -180,16 +180,59 @@ struct FieldGBuffer {
     @location(3) normal: vec4<f32>,
 };
 
+#ifdef BOTW_TERRAIN_OBJECT_OVERLAP
+@group(2) @binding(0) var prior_albedo: texture_2d<f32>;
+@group(2) @binding(1) var prior_normal: texture_2d<f32>;
+@group(2) @binding(2) var prior_eye_depth: texture_2d<f32>;
+
+fn terrain_overlap_weight(view_pos: vec3<f32>, world_normal: vec3<f32>, depth_difference: f32) -> f32 {
+    // The native shader derives this normal from the terrain normal atlas.
+    // This path uses the viewer's interpolated geometric normal.
+    let n = normalize(world_normal);
+    let view_normal = (view.view_from_world * vec4(n, 0.0)).xyz;
+    let grazing = 1.0 - saturate(1.0 + dot(view_normal, normalize(view_pos)));
+    let texture_scale = (5.0 / 3.0) * (1.0 + 8.0 * grazing);
+    let view_scale = 20.0 * abs(view.clip_from_view[1][1]) / max(-view_pos.z, 1e-6);
+    let up = saturate(1.25 * n.y);
+    let slope = mix(min(texture_scale, view_scale), texture_scale, up * up * up * up);
+    return saturate(slope * depth_difference);
+}
+#endif
+
 @fragment
 fn gbuffer_fragment(in: FieldVertex) -> FieldGBuffer {
     let field = sample_terrain(in.world, in.normal, in.color);
     let gloss = floor(clamp(field.gloss, 0.0, 1.0) * 63.75);
     let view_normal = (view.view_from_world * vec4(field.normal, 0.0)).xyz;
-    return FieldGBuffer(
+    var output = FieldGBuffer(
         vec2(f32(#{BOTW_FIELD_CLASS}) / 255.0, 0.0),
         vec4(field.albedo, 0.0),
         vec4(view_normal * 0.5 + vec3(0.5), (gloss * 4.0 + 1.0) / 255.0),
     );
+#ifdef BOTW_TERRAIN_OBJECT_OVERLAP
+    let pixel = vec2<i32>(in.position.xy);
+    let object_depth = textureLoad(prior_eye_depth, pixel, 0).r;
+    let view_pos = (view.view_from_world * vec4(in.world, 1.0)).xyz;
+    let depth_difference = object_depth + view_pos.z;
+    if object_depth > 0.0 && depth_difference >= 0.0 {
+        let weight = terrain_overlap_weight(view_pos, in.normal, depth_difference);
+        if weight < 1.0 {
+            let previous_normal = textureLoad(prior_normal, pixel, 0);
+            let previous_flags = u32(round(previous_normal.a * 255.0));
+            let t = saturate(weight + f32(previous_flags & 2u));
+            let previous_albedo = textureLoad(prior_albedo, pixel, 0);
+            let previous_metal = f32(u32(round(previous_albedo.a * 255.0)) & 252u) / 252.0;
+            let metal = 4.0 * floor(63.75 * previous_metal * (1.0 - t)) / 255.0;
+            let blended_gloss = floor(63.75 * mix(previous_normal.a, field.gloss, t));
+            output.albedo = vec4(mix(previous_albedo.rgb, output.albedo.rgb, t), metal);
+            output.normal = vec4(
+                mix(previous_normal.rgb, output.normal.rgb, t),
+                (blended_gloss * 4.0 + 1.0) / 255.0,
+            );
+        }
+    }
+#endif
+    return output;
 }
 #else
 @fragment

@@ -169,6 +169,13 @@ of roughly 0.25 scene units. Use the raw checkpoints for the blend.
 Pixel History's isolated `shaderOut` returns alpha zero at EID 5681
 even where its post-event value agrees with the actual buffer.
 
+The same fragment program appears in the
+[paired Tarrey material trace](wiiu-fixed-camera-baselines.md#native-object-to-terrain-material-blending-in-tarrey).
+The pavement writes the initial material. A later terrain draw
+updates hardware and camera-axis depth to the nearer surface and
+stores the material mix. The measured weights reconstruct all
+527 selected RGB values within one sRGB8 code in each capture.
+
 The class-4 composition at EID 12855 samples the same albedo and normal
 resources after terrain and writes the final HDR composition. The
 independent terrain path covers the direct packing case with RT1.A zero.

@@ -3,6 +3,7 @@ mod ambient;
 mod geometry;
 mod late_ao;
 mod lighting;
+mod prior_objects;
 pub(crate) use lighting::FieldPreshading;
 use bevy::asset::{load_internal_asset, uuid_handle};
 use bevy::core_pipeline::FullscreenShader;
@@ -44,6 +45,7 @@ impl Plugin for TerrainGBufferPlugin {
     fn build(&self, app: &mut App) {
         load_internal_asset!(app, SHADER, "terrain_gbuffer.wgsl", Shader::from_wgsl);
         app.add_plugins(ExtractComponentPlugin::<TerrainGBuffer>::default());
+        prior_objects::install(app);
         if matches!(self.mode, TerrainGBuffer::Lighting) {
             app.add_plugins(lighting::TerrainLightingPlugin {
                 local_light_test: self.local_light_test,

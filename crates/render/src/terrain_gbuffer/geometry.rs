@@ -15,7 +15,10 @@ use bevy::render::mesh::{
     allocator::{MeshAllocator, MeshBufferSlice},
 };
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_resource::{binding_types::uniform_buffer, *};
+use bevy::render::render_resource::{
+    binding_types::{texture_2d, uniform_buffer},
+    *,
+};
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::sync_world::MainEntity;
 use bevy::render::view::{
@@ -31,6 +34,7 @@ use crate::grass::{
 use crate::terrain::TerrainTile;
 use crate::terrain_material;
 
+use super::prior_objects::PriorTargets;
 use super::{
     ALBEDO_FORMAT, CLASS_FORMAT, FIELD_CLASS, NORMAL_FORMAT, Targets, TerrainGBuffer, color, target,
 };
@@ -112,9 +116,11 @@ pub(super) fn extract_meshes(
 #[derive(Resource)]
 pub(super) struct FieldGeometry {
     view: BindGroupLayoutDescriptor,
+    prior: BindGroupLayoutDescriptor,
 }
 
 pub(super) fn init_geometry(mut commands: Commands) {
+    let texture = || texture_2d(TextureSampleType::Float { filterable: false });
     commands.insert_resource(FieldGeometry {
         view: BindGroupLayoutDescriptor::new(
             "field_gbuffer_view",
@@ -123,15 +129,22 @@ pub(super) fn init_geometry(mut commands: Commands) {
                 uniform_buffer::<ViewUniform>(true),
             ),
         ),
+        prior: BindGroupLayoutDescriptor::new(
+            "terrain_previous_object_material",
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (texture(), texture(), texture()),
+            ),
+        ),
     });
 }
 
 impl SpecializedMeshPipeline for FieldGeometry {
-    type Key = (BindGroupLayoutDescriptor, FieldKind);
+    type Key = (BindGroupLayoutDescriptor, FieldKind, bool);
 
     fn specialize(
         &self,
-        (material, kind): Self::Key,
+        (material, kind, overlap): Self::Key,
         layout: &MeshVertexBufferLayoutRef,
     ) -> Result<RenderPipelineDescriptor, SpecializedMeshPipelineError> {
         let mut attributes = vec![
@@ -177,12 +190,17 @@ impl SpecializedMeshPipeline for FieldGeometry {
                 shader_location: if live { 7 } else { 3 },
             }],
         };
-        let defs = vec![
+        let mut defs = vec![
             mode.into(),
             "VERTEX_COLORS".into(),
             ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 1),
             ShaderDefVal::UInt("BOTW_FIELD_CLASS".into(), u32::from(FIELD_CLASS)),
         ];
+        let mut bindings = vec![self.view.clone(), material];
+        if overlap {
+            defs.push("BOTW_TERRAIN_OBJECT_OVERLAP".into());
+            bindings.push(self.prior.clone());
+        }
         Ok(RenderPipelineDescriptor {
             label: Some(
                 match kind {
@@ -193,7 +211,7 @@ impl SpecializedMeshPipeline for FieldGeometry {
                 }
                 .into(),
             ),
-            layout: vec![self.view.clone(), material],
+            layout: bindings,
             vertex: VertexState {
                 shader: shader.clone(),
                 entry_point: Some("gbuffer_vertex".into()),
@@ -273,6 +291,7 @@ pub(super) fn draw_geometry(
             &ViewPrepassTextures,
             &ViewUniformOffset,
             &RenderVisibleEntities,
+            Option<&PriorTargets>,
         ),
         With<TerrainGBuffer>,
     >,
@@ -286,12 +305,13 @@ pub(super) fn draw_geometry(
     mut batch: Local<Batch>,
     live_grass: Option<Res<LiveGrassGeometry>>,
 ) {
-    let (mut out, depth, prepass, offset, visible) = view.into_inner();
+    let (mut out, depth, prepass, offset, visible, prior) = view.into_inner();
     out.geometry_ready = false;
     let (Some(view_binding), Some(visible)) = (views.uniforms.binding(), visible.get::<Mesh3d>())
     else {
         return;
     };
+    let prior = prior.filter(|targets| targets.ready);
     batch.offsets.clear();
     let mut draws = Vec::new();
     // A GPU-culled tile is outside the list this pass can draw.
@@ -328,7 +348,12 @@ pub(super) fn draw_geometry(
         let Ok(pipeline) =
             batch
                 .pipelines
-                .specialize(&cache, &field, (layout.clone(), kind), &mesh.layout)
+                .specialize(
+                    &cache,
+                    &field,
+                    (layout.clone(), kind, prior.is_some() && kind == FieldKind::Terrain),
+                    &mesh.layout,
+                )
         else {
             continue;
         };
@@ -363,6 +388,17 @@ pub(super) fn draw_geometry(
         &cache.get_bind_group_layout(&field.view),
         &BindGroupEntries::single(view_binding),
     );
+    let prior_material = prior.map(|targets| {
+        device.create_bind_group(
+            "terrain_previous_object_material",
+            &cache.get_bind_group_layout(&field.prior),
+            &BindGroupEntries::sequential((
+                &targets.albedo.default_view,
+                &targets.normal.default_view,
+                &targets.eye_depth.default_view,
+            )),
+        )
+    });
     batch.offsets.write_buffer(&device, &queue);
     let geometry_ready = !draws.is_empty() && draws.len() == visible_tiles;
     if live_grass.is_some() && !geometry_ready {
@@ -415,6 +451,11 @@ pub(super) fn draw_geometry(
         pass.set_render_pipeline(draw.pipeline);
         pass.set_bind_group(0, &bindings, &[offset.offset]);
         pass.set_bind_group(1, draw.material, &[]);
+        if draw.kind == FieldKind::Terrain
+            && let Some(material) = &prior_material
+        {
+            pass.set_bind_group(2, material, &[]);
+        }
         pass.set_vertex_buffer(0, draw.vertices.buffer.slice(..));
         let instance = draw.instance..draw.instance + 1;
         if let Some((indices, index_format, count)) = draw.indices {

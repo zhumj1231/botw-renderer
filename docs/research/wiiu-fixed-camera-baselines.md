@@ -8261,6 +8261,41 @@ depth, followed by terrain's conditional blend. Terrain's existing
 nearest-depth prepass can remain the depth source for downstream
 lighting. [Local prior, fresh, blended and weight readbacks](../../captures/research-figures/tarrey-native-object-terrain-blend.png).
 
+###### Live object-to-terrain material blend
+
+`BOTW_FIELD_TERRAIN_OVERLAP=1` independently rasterizes supported
+visible static opaque meshes into an sRGB8 albedo target, an
+RGBA8 normal target, a positive view-space eye-depth texture and
+an independent reverse-Z depth attachment. This pass uses the
+existing meshes, textures, placements and camera. The terrain
+G-buffer reads these separate targets where terrain is nearer
+and the blend weight is below one. The existing scene-depth
+prepass and ordinary forward objects retain their roles.
+
+The initial implementation accepts single-UV textured materials
+with identity UV transforms and back-face culling. It uses
+mesh normals and a material gloss fallback for the prior objects.
+It also uses the terrain's geometric normal in place of the
+original terrain normal atlas. The view factor and depth
+difference use the original formula with the current camera.
+The four additional 1280×720 targets use 14,745,600 unpadded
+bytes. GPU time and the broader set of material variants need
+separate verification.
+
+| Display RGB8 MAE in separate 42-light runs | 4188 off → on | 12902 off → on |
+| --- | ---: | ---: |
+| Common 612-pixel pavement patch | 21.723 → 13.218 | 18.365 → 10.897 |
+| Left-ground rectangle `[150,470) × [540,680)` | 12.967 → 12.104 | 10.197 → 9.099 |
+| Adjacent 625-pixel holdout | 8.139 → 8.139 | 4.501 → 4.503 |
+| Full frame | 12.325 → 12.255 | 11.330 → 11.217 |
+
+The displayed gain now comes from independent geometry and
+materials. The frame comparisons use separate renders with the
+same registered settings. Check the bound prior depth, albedo
+and normal before interpreting the residuals, and isolate the
+shader effect in a single capture to control for frame history.
+[Local independent rendering comparison](../../captures/research-figures/tarrey-live-object-terrain-blend.png).
+
 ###### Native local light contribution
 
 Read the primary packed light attachment across individual native
