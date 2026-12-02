@@ -8185,8 +8185,8 @@ with 42 authored local lights and 42 baked occlusion matches
 in both frames. At 612 common pixels in
 `[310,350) × [610,680)`, both captures on both sides have class 4
 and the native-to-viewer camera-axis depth difference is at most
-5 mm. Class 4 identifies the deferred material class. The owning
-draw and the source of its albedo still need a resource trace.
+5 mm. Class 4 identifies the deferred material class. The original
+draw sequence is resolved in the material-overlap trace below.
 
 Substitute only the native RT1 RGB at those pixels in the
 viewer composition fragment shader. Decode the stored
@@ -8207,9 +8207,59 @@ Of the 612 patch pixels, 610 and 612 change in the composition
 attachment, with zero changes outside. The measured color
 improvement isolates the albedo contribution under both
 lighting conditions. This replay replaces a sparse set of
-inputs for attribution. Follow the actual RT1 writer to an
-independent material fix.
+inputs for attribution.
 [Local paired patch comparison](../../captures/research-figures/tarrey-paired-albedo-substitution.png).
+
+###### Native object-to-terrain material blending in Tarrey
+
+The captured Spring pavement triangle has identical baked positions
+and ordered indices to the mesh used by Wii U E3362. Its daytime viewer
+counterpart is E20540 in the normal prepass and E23168 in forward
+rendering. In the main projection the three vertices of primitive
+398 agree within 0.062 px. Its viewer forward draw changes zero
+HDR pixels in the inspected frame. The scene depth is closer than
+the mesh at the three measured pavement positions.
+
+On native Wii U, E3362 by day and E2214 by night initially write
+the Spring's material and its hardware depth. After the depth
+update to the nearer ground, read the same RT1 and D32 again.
+The writer is E5934 by day and E4763 by night. Both use the same
+fragment program as [Hateno E5681](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830).
+PS0 and PS1 supply the previous albedo and encoded normal. PS3
+supplies the corresponding linearized scene depth. The draw writes
+the blended material and the closer terrain's depth. Color and
+depth identify different stages of this surface's construction.
+Direct prefix readback finds the later writer even when Pixel
+History omits it.
+
+| Daytime pixel | Closer terrain offset (mm) | Fresh terrain weight | Prior / fresh / blended RT1 RGB (sRGB8) |
+| --- | ---: | ---: | --- |
+| (338, 618) | 50.80 | 0.26548 | (136,115,89) / (45,54,33) / (120,103,79) |
+| (349, 621) | 59.54 | 0.31659 | (148,125,99) / (45,45,31) / (127,108,84) |
+| (315, 611) | 17.30 | 0.09558 | (123,101,82) / (42,43,27) / (118,97,79) |
+
+Save the final mix weight to RG8 and inspect the fresh terrain
+albedo in a separate shader replacement. Stock round-trip and
+restore match all five attachments, including hardware and
+linear depth. The weight replacement changes only RT0. The
+fresh RGB replacement changes only RT1.
+
+These draws cover 527 of the 612 matched pixels. The median
+weight is 0.21323 by day and 0.21375 by night. Decode the previous
+and fresh RT1 from sRGB, interpolate in linear space with that
+weight and encode to sRGB8. The reconstructed RGB agrees within
+one code at every measured pixel in both captures. Mean error
+is 0.0734 and 0.0715 codes, respectively. The native old material
+mode that disables its contribution is clear at the three sample
+points. The observed view scale is `C[17].y = tan(25°)` for the
+registered 50° vertical field of view.
+
+The depth, material and blend branches explain the large paired
+albedo difference without a mesh placement change. The runtime
+counterpart needs a separately rendered prior object material and
+depth, followed by terrain's conditional blend. Terrain's existing
+nearest-depth prepass can remain the depth source for downstream
+lighting. [Local prior, fresh, blended and weight readbacks](../../captures/research-figures/tarrey-native-object-terrain-blend.png).
 
 ###### Native local light contribution
 

@@ -359,6 +359,7 @@ translation. Use the renderer's offscreen screenshot texture for
 display measurements and the preceding HDR attachment for
 lighting measurements. The host's present surface may show a
 different image.
+[RenderDoc replacement shader API](https://github.com/baldurk/renderdoc/blob/v1.x/renderdoc/api/replay/renderdoc_replay.h).
 
 The [Tarrey example](wiiu-fixed-camera-baselines.md#tarrey-paired-class-4-albedo-substitution)
 keeps 612 common pixels. The yellow box in the
@@ -367,6 +368,18 @@ marks the possible intervention area. The right-hand panels show
 the absolute display difference from stock at 4× gain, revealing
 the sparse common-pixel mask. This experiment identifies a
 specific input difference for the next writer trace.
+
+### Separate the depth and material writes
+
+The [native Tarrey readback](../../captures/research-figures/tarrey-native-object-terrain-blend.png)
+shows the previous object material, the fresh terrain material,
+the stored mix and the fresh terrain weight. In this case the
+albedo history initially highlighted a prior object. The depth
+buffer showed there was also a later terrain write. Read the
+attachment at successive draw prefixes to verify which draw
+changes the values. Then instrument the shader to export the
+blend inputs without changing the other attachments.
+[Draws, weights and reconstruction](wiiu-fixed-camera-baselines.md#native-object-to-terrain-material-blending-in-tarrey).
 
 ### Emission masking in linear light
 
