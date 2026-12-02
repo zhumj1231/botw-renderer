@@ -2034,7 +2034,7 @@ roles across full cycles still needs a longer trace.
 
 For frame 100803, the staging face-0 filter writes at E446 and
 E555 for mip 1, E642/E798/E906 for mip 2, and
-E1016/E1101/E1186/E1271/E1356 for mip 3 before E1474.
+E1016/E1101/E1186/E1271/E1356/E1441 for mip 3 before E1474.
 The first pass of each level reduces the cube from the
 previous dimension. The later passes bind a single-mip source
 at the new dimension. The common fragment shader
@@ -2045,6 +2045,17 @@ derived from two interpolated directions before sampling.
 The terrain refresh has its own single-lookup shader and blend.
 Use the sampled directions and packed render targets to validate
 the staging filter before changing the independent publisher.
+
+DebugPixel on all six faces of the first reduction verifies the
+pre-rotation axis along the face's positive image V tangent. The
+four angular offsets are `(0.6, 2.1428, −0.6, −2.1428) × π/(2N)`,
+where `N` is the input face width. The shortest-arc quaternion
+rotates that footprint from the face axis to the normalized
+destination pixel direction. The captured constants contain both
+angular multipliers. Inverse rotation of three points per face
+recovers the predicted offsets. A CPU replay of the first
+64→32 step on the actual source gives linear RGB MAE
+`(0.00112, 0.00147, 0.00138)` across all 6,144 output texels.
 
 ### Temporal cubemap publication in the independent renderer
 
@@ -2058,6 +2069,26 @@ The experimental texture is 256² RGBA16F with nine mips, so its
 dimensions, mip generation and warmup differ from the measured Wii U
 terrain cubemap. History starts at zero and accumulates after the first
 usable filter result.
+
+`--native-cubemap-filter` is a second temporal publication mode.
+It seeds a 64² staging cube from the renderer's live 256² raw
+faces, then runs the measured four-direction filter in two
+RGBA16F staging banks. Twelve compute dispatches cover the
+64² seed plus the 2/3/6 passes for 32²/16²/8². Each dispatch
+writes six layers. The published cube receives these four levels
+as mips 2–5, which are the levels addressed by `cube_at` for
+logical LOD 0–3. The other five levels come from the Bevy
+filter. The publisher starts after the first complete staging
+update and uses the existing two-face temporal blend.
+
+The 133790 Vulkan readback verifies the 12 dispatches and
+eight staging inputs for two faces across the four published
+levels. At 8² the GPU versus CPU linear RGB MAE is
+`(0.00080, 0.00092, 0.00095)` on the same live raw cube.
+The CPU calculation approximates cubemap seam interpolation
+and applies half-float rounding at each pass. The runtime
+uses the shader's filterable cube sampler. Cross-device cost
+and native packed-FP quantization remain separate checks.
 
 In a Tarrey Town fixed-camera GPU capture with terrain deferred
 shading, the publisher issues 18 draws for faces 4 and 5. All 36

@@ -101,6 +101,7 @@ usage: render [options]
   --profile        log frame/pass timings and scene counts every 10 seconds
   --terrain-gbuffer  show the experimental terrain G-buffer and class depths
   --temporal-cubemap  enable experimental persistent specular cube publication
+  --native-cubemap-filter  use angular mip filtering with temporal publication
   --cube-no-feedback  omit indirect environment light from cube face cameras
   --cube-terrain-diffuse  experiment with diffuse-only terrain shading in cube faces
   --cube-terrain-analyzer use the achromatic LightAnalyzer ambient for cube terrain
@@ -190,6 +191,7 @@ struct Args {
     occlusion_culling: bool,
     profile: bool,
     temporal_cubemap: bool,
+    native_cubemap_filter: bool,
     cube_no_feedback: bool,
     cube_shading: CubeTerrainShading,
     cube_origin: Option<Vec3>,
@@ -237,6 +239,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         occlusion_culling: false,
         profile: false,
         temporal_cubemap: false,
+        native_cubemap_filter: false,
         cube_no_feedback: false,
         cube_shading: CubeTerrainShading::Field,
         cube_origin: None,
@@ -395,6 +398,10 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--occlusion-culling" => args.occlusion_culling = true,
             "--profile" => args.profile = true,
             "--temporal-cubemap" => args.temporal_cubemap = true,
+            "--native-cubemap-filter" => {
+                args.native_cubemap_filter = true;
+                args.temporal_cubemap = true;
+            }
             "--cube-no-feedback" => args.cube_no_feedback = true,
             "--cube-terrain-diffuse" => args.cube_shading = CubeTerrainShading::DiffuseOnly,
             "--cube-terrain-analyzer" => args.cube_shading = CubeTerrainShading::AnalyzerAmbient,
@@ -847,6 +854,7 @@ fn main() -> AppExit {
         cubemap::CubeMapPlugin {
             enabled: baked_sky,
             temporal: args.temporal_cubemap,
+            native_filter: args.native_cubemap_filter,
             face_feedback: !args.cube_no_feedback,
             origin: args.cube_origin,
         },

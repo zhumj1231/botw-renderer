@@ -236,13 +236,32 @@ The atlas's generation and selection rules are the remaining dependencies.
 One working model was that the refreshed cubemap faces start from an empty
 target. The pre-draw cubemap snapshots in frames 85917, 97433 and 100803
 instead matched the preceding published raw contents for 18 selected
-face/mip probes. The update blends 20% new values with 80% retained
-history and processes two faces across nine mip levels. The runtime
-publisher now has a Vulkan readback control. First fill, recentering and
-seam behavior need separate observations.
+face/mip probes. The native update blends 20% new values with 80%
+retained history on two faces across four mip levels. The
+independent runtime publisher has nine mips and a Vulkan readback
+control. First fill, recentering and seam behavior need separate
+observations.
 
 [Native live face updates](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) ·
 [`trace_cubemap_refresh_destination.py`](../../tools/research/trace_cubemap_refresh_destination.py)
+
+### Isolating a blue ambient residual
+
+After the snow-night height fog correction, separate the effective
+ambient, environment reflection and fog contributions with shader
+replacements on the same receivers. Check ownership with a tagged
+output and preserve coverage and depth. At matched slope pixels,
+the ambient term explains most of the remaining excess blue.
+Hold surface inputs and reconstruction fixed while crossing
+the directional cubemap and LightAnalyzer parameters. The local
+figure shows the stronger effect of the cubemap substitution and
+the regression from an analyzer-only swap.
+
+Then hold the live raw cube constant and switch its filter.
+The four-sample angular chain corrects part of the measured
+residual. It leaves the source-face and history questions open.
+[Native inputs, directional filter and measured results](wiiu-fixed-camera-baselines.md#isolated-snow-night-ambient-residual) ·
+[Local HDR and signed blue error figure](../../captures/research-figures/snow-night-ambient-source-controls.png)
 
 ## A4. Hillside far fog and humidity
 

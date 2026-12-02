@@ -13,6 +13,7 @@ use bevy::render::renderer::{RenderContext, RenderDevice};
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 
+use super::native_filter::NativeFilterState;
 use super::{CubeFrame, FACE_SIZE};
 
 const MIP_COUNT: u32 = FACE_SIZE.ilog2() + 1;
@@ -165,6 +166,7 @@ fn publish_faces(
     filtered_views: Query<(&RenderEnvironmentMap, &GeneratorBindGroups)>,
     generator: Option<Res<GeneratorPipelines>>,
     pipeline: Option<Res<PublishPipeline>>,
+    native_filter: Option<Res<NativeFilterState>>,
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
     mut ctx: RenderContext,
@@ -173,6 +175,9 @@ fn publish_faces(
     let (Some(targets), Some(generator), Some(pipeline)) = (targets, generator, pipeline) else {
         return;
     };
+    if native_filter.as_ref().is_some_and(|filter| !filter.ready()) {
+        return;
+    }
     let (Some(filtered), Some(published), Some(render_pipeline)) = (
         images.get(&targets.filtered),
         images.get(&targets.published),
@@ -207,7 +212,10 @@ fn publish_faces(
                 array_layer_count: Some(1),
                 ..default()
             };
-            let incoming = filtered.texture.create_view(&subresource);
+            let incoming = native_filter
+                .as_ref()
+                .and_then(|filter| filter.source(mip, face))
+                .unwrap_or_else(|| filtered.texture.create_view(&subresource));
             let history = published.texture.create_view(&subresource);
             let bind_group = device.create_bind_group(
                 "cube_temporal_publish",

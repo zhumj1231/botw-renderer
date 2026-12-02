@@ -59,6 +59,12 @@ traces the remaining blue error to the directional cubemap. A
 captured-input control reduces blue HDR MAE by 76.8% on 14,229
 upper-slope pixels. Trace live −Z capture, publication history
 and filtering with the recorded shader replay as a reference.
+The [optional angular cubemap filter](docs/research/wiiu-deferred-shading.md#temporal-cubemap-publication-in-the-independent-renderer)
+now runs on the independent renderer's live faces via
+`--native-cubemap-filter`. The registered snow-night right-slope
+MAE is 3.06 RGB8 codes with the new filter and 4.16 with
+Bevy's temporal arm. Continue with the three consecutive
+snow capture sources and the day/clear holdouts.
 The [paired Tarrey DrawCross A/B](docs/research/wiiu-fixed-camera-baselines.md#paired-tarrey-drawcross-coverage)
 validates the night 12902 draw sequence as well as daytime. Each
 camera selects the same 22 terrain tiles. DrawCross reduces the

@@ -1459,6 +1459,7 @@ A/B establishes sensitivity with the new matched inputs. The
 covered arm still leaves the visible dark patch, and the older
 candidate's complete run context needs verification before using
 it to measure an incremental gain.
+[Local actor-free A/B and earlier control](../../captures/research-figures/rain-hillside-native-cover-across-current-and-earlier.png).
 
 Read back the cover gate, distance fade and noise pulse into RGB
 with the guarded 85916 shader variants. Their product reconstructs
@@ -2910,8 +2911,46 @@ At the 12,258 common directions, solid-angle box reduction
 of the native raw or published mip 0 gives median B−G of
 −0.00197 or −0.00452. The actual published mip 3 gives −0.02695.
 The mip-0 controls leave most of the chromatic difference.
-Check the actual directional filter and its history rather
-than assuming box reduction reconstructs the bound mip 3.
+Use the actual directional filter and its history to explain
+the remaining difference in the bound mip 3.
+
+The measured [native-shaped angular filter](wiiu-deferred-shading.md#live-filter-targets-and-terrain-binding)
+also runs offline from the independent renderer's six live raw
+faces. Reduce the 256² input to 64² and apply 2/3/6 four-tap
+passes for 32²/16²/8². In the same YFog replay with unchanged
+analyzer parameters, the synthesized 8² bank gives blue HDR
+MAE 0.01428, compared with stock 0.01730 and native mip-3
+substitution 0.00461. This controls for raw face content. It
+reproduces part of the gain and leaves most of the difference
+for face shading and history. The PS7 mip-0 readback at E11964
+is byte-identical to the earlier published resource on all faces.
+
+The live `--native-cubemap-filter` arm and the Bevy-based
+`--temporal-cubemap` arm use the same registered snow cameras,
+dual albedo, YFog range and foliage Expand. Runtime feedback
+allows the published cube to affect subsequent raw face draws
+in both arms. The earlier captured-raw replay isolates the filter.
+
+| Displayed RGB8 MAE | 133790 Bevy → angular | 142924 Bevy → angular |
+| --- | ---: | ---: |
+| Upper slope | 5.655 → 3.996 | 2.935 → 2.973 |
+| Whole right slope | 4.163 → 3.059 | 2.310 → 2.306 |
+| Full frame | 6.166 → 6.167 | 8.041 → 8.123 |
+
+This opt-in control improves the broad night slope and has
+mixed effects by day. The two regimes still have remaining
+visible differences. [Local runtime A/B](../../captures/research-figures/snow-day-night-live-angular-filter.png).
+
+In consecutive snow captures, the raw −Z face (world +Z) is
+drawn at 133792 E274–E951 from the same cube origin as the
+133790 downward face. The raw mean is
+`(0.19183,0.22613,0.22511)`; the registered live viewer raw
+mean is `(0.19504,0.23187,0.23253)`. The native raw
+values at 133790 and 133792 differ by at most 0.00066
+mean absolute linear error per channel. This is a face-mean
+comparison. For the remaining direction-specific mismatch,
+compare the actual published input on this short capture
+sequence against the source and history at every mip.
 
 #### DrawCross root height and terrain lookup
 

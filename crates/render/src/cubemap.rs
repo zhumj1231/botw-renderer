@@ -44,6 +44,7 @@ use bevy::render::sync_world::RenderEntity;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 
+mod native_filter;
 pub(crate) mod temporal;
 
 use crate::camera::MainCamera;
@@ -80,6 +81,8 @@ pub struct CubeMapPlugin {
     pub enabled: bool,
     /// Replay the terrain-side temporal publication from Bevy's filtered cube.
     pub temporal: bool,
+    /// Filter the live raw cube with the measured angular mip chain.
+    pub native_filter: bool,
     /// Let face geometry receive indirect light from the published cube.
     pub face_feedback: bool,
     /// Fixed origin for a registered comparison.
@@ -130,6 +133,9 @@ impl Plugin for CubeMapPlugin {
             );
         if self.temporal {
             temporal::install(app);
+            if self.native_filter {
+                native_filter::install(app);
+            }
         }
     }
 }
