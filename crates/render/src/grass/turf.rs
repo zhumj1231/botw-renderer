@@ -97,9 +97,10 @@ impl TurfFixture {
             return Err("invalid turf lean, tile origin or triangle count".into());
         }
         if let Some(native) = state.native {
-            return native
-                .build(terrain, &state.tiles)
-                .map(|meshes| Self { meshes, lean: Vec2::ZERO });
+            return native.build(terrain, &state.tiles).map(|meshes| Self {
+                meshes,
+                lean: Vec2::ZERO,
+            });
         }
 
         let mut cache = HashMap::new();
@@ -114,6 +115,7 @@ impl TurfFixture {
                     tile,
                     0x21d5_84fb ^ index as u32,
                     false,
+                    None,
                     |_, _| Some(SNOW_ALBEDO),
                 )
                 .and_then(|mesh| mesh.ok_or_else(|| "empty turf fixture tile".into()))
@@ -140,12 +142,19 @@ impl TurfFixture {
                     .then_some(material.mean_albedo)
             })
             .collect::<Vec<_>>();
-        Self::around(terrain, eye, |root, sample| {
+        let facing_eye = std::env::var_os("BOTW_SNOW_TURF_FACING")
+            .is_some_and(|value| value == "1")
+            .then_some(eye.xz());
+        Self::around(terrain, eye, facing_eye, |root, sample| {
             let material = terrain.material_at(root.x, root.y)?;
             let blend = f32::from(material.blend) / 255.0;
             let first = snow.get(usize::from(material.material0)).copied().flatten();
             let second = snow.get(usize::from(material.material1)).copied().flatten();
-            let [r, g, b] = if sample < 1.0 - blend { first? } else { second? };
+            let [r, g, b] = if sample < 1.0 - blend {
+                first?
+            } else {
+                second?
+            };
             Some([r, g, b, 1.0])
         })
     }
@@ -158,7 +167,7 @@ impl TurfFixture {
     ) -> Result<Self, String> {
         let table: MaterialTable = asset_format::read_ron(&assets.join(paths::TERRAIN_MATERIALS))
             .map_err(|error| error.to_string())?;
-        Self::around(terrain, eye, |root, _| {
+        Self::around(terrain, eye, None, |root, _| {
             if terrain.grass_at(root.x, root.y)?.height < super::LEAST_GRASS {
                 return None;
             }
@@ -183,6 +192,7 @@ impl TurfFixture {
     fn around(
         terrain: &HeightSampler,
         eye: Vec3,
+        facing_eye: Option<Vec2>,
         mut albedo: impl FnMut(Vec2, f32) -> Option<[f32; 4]>,
     ) -> Result<Self, String> {
         // Fixed diagnostic budget. Native density and LOD are separate.
@@ -205,7 +215,15 @@ impl TurfFixture {
                 };
                 let seed = (cell.x as u32).wrapping_mul(0x9e37_79b9)
                     ^ (cell.y as u32).wrapping_mul(0x85eb_ca6b);
-                let mesh = build_tile(terrain, &mut cache, &tile, seed, true, &mut albedo)?;
+                let mesh = build_tile(
+                    terrain,
+                    &mut cache,
+                    &tile,
+                    seed,
+                    true,
+                    facing_eye,
+                    &mut albedo,
+                )?;
                 if let Some(mesh) = mesh {
                     meshes.push(mesh);
                 }
@@ -222,7 +240,11 @@ impl TurfFixture {
         app.add_plugins(MaterialPlugin::<TurfMaterial>::default())
             .add_systems(Update, update_wind.after(super::blow));
         let count = self.meshes.len();
-        let blades = self.meshes.iter().map(|mesh| mesh.count_vertices() / 3).sum::<usize>();
+        let blades = self
+            .meshes
+            .iter()
+            .map(|mesh| mesh.count_vertices() / 3)
+            .sum::<usize>();
         let material = app
             .world_mut()
             .resource_mut::<Assets<TurfMaterial>>()
@@ -265,6 +287,7 @@ fn build_tile(
     tile: &Tile,
     seed: u32,
     skip_missing_height: bool,
+    facing_eye: Option<Vec2>,
     mut albedo: impl FnMut(Vec2, f32) -> Option<[f32; 4]>,
 ) -> Result<Option<Mesh>, String> {
     let mut random = super::buffer::SeadRandom::new(seed);
@@ -291,8 +314,17 @@ fn build_tile(
             }
             return Err(format!("missing terrain near {xz}"));
         };
+        let (axis, length) = if let Some(eye) = facing_eye {
+            let to_root = xz - eye;
+            let fade = (10.0 * normal.y - 6.0).clamp(0.0, 1.0);
+            let axis = Vec2::new(-to_root.y, to_root.x).normalize_or_zero() * (0.017 * fade);
+            (axis, length * fade)
+        } else {
+            (Vec2::new(cos, sin) * 0.017, length)
+        };
         for (side, tip) in [(-1.0, 0.0), (1.0, 0.0), (0.0, 1.0)] {
-            positions.push([xz.x + cos * side * 0.017, height, xz.y + sin * side * 0.017]);
+            let point = xz + side * axis;
+            positions.push([point.x, height, point.y]);
             normals.push(normal.to_array());
             colors.push(color);
             offsets.push([tip * length, phase]);

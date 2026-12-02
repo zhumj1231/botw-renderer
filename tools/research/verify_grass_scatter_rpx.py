@@ -94,9 +94,13 @@ def audit_cross_record_writer(sections):
 
     # The writer uses a scratch flag byte initialized to 0x18.
     assert words(0x0391DC2C, 4) == (0x38A00018, 0x895B000E, 0x3AA90001, 0x98A90001)
-    # A zero at any of four corners branches away from setting up the cross case.
+    # lhz loads the first halfword. rlwinm. rotates source bit 1 into
+    # the least significant bit and clears every other bit before beq.
     for address in (0x0391DEC0, 0x0391DECC, 0x0391DED8, 0x0391DEE4):
-        assert words(address, 1)[0] & 0xFFFF0000 == 0x41820000
+        load, extract, branch = words(address - 8, 3)
+        assert load >> 26 == 40 and load & 0xFFFF == 0
+        assert extract >> 26 == 21 and extract & 0xFFFF == 0xFFFF
+        assert branch & 0xFFFF0000 == 0x41820000
     assert words(0x0391DEEC, 2) == (0x38800002, 0x48006061)
     # 0x392386c tests a nonempty intersection, 0x3923880 requires all bits.
     assert words(0x0392386C, 4) == (0x88030000, 0x7C002038, 0x3180FFFF, 0x7C6C0110)
@@ -115,6 +119,7 @@ def audit_cross_record_writer(sections):
     assert distance_range == 1000.0
     return {
         "scratch_byte_initial": "0x18",
+        "corner_word_tested_bit": "0x02",
         "cross_required_mask": "0x12",
         "excluded_mask": "0x20",
         "eligibility_counter_offset": "0x0f",

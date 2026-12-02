@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::Tile;
 use crate::grass::{buffer::SeadRandom, wind::SwellTexture};
-use crate::heights::HeightSampler;
+use crate::heights::{BakedSummaryLayout, HeightSampler};
 
 const TEMPLATE_SIZE: usize = super::MAX_PER_TILE;
 const SUMMARY_PITCH: f32 = 0.375;
@@ -30,6 +30,9 @@ pub(super) struct Native {
     template: usize,
     eye: [f32; 3],
     summary_origin: [f32; 2],
+    summary_baked_layout: Option<BakedSummaryLayout>,
+    #[serde(default)]
+    summary_sample_shift_m: [f32; 2],
     length_focus_uv: [f32; 2],
     wind_strength: f32,
     wind_phase: f32,
@@ -49,6 +52,7 @@ impl Native {
             .eye
             .iter()
             .chain(&self.summary_origin)
+            .chain(&self.summary_sample_shift_m)
             .chain(&self.length_focus_uv)
             .chain(self.sample_directions_xz.iter().flatten())
             .chain(self.wind_basis.iter().flatten())
@@ -59,6 +63,9 @@ impl Native {
             || !finite
             || !self.wind_phase.is_finite()
             || !(0.0..=1.0).contains(&self.wind_strength)
+            || self
+                .summary_baked_layout
+                .is_some_and(|layout| layout.max_lod > terrain::MAX_LOD || layout.mip > 3)
             || tiles.iter().any(|tile| tile.bins.is_some())
         {
             return Err("invalid DrawTurf control parameters or binned tile".into());
@@ -71,12 +78,32 @@ impl Native {
         let mut summary = Summary {
             terrain,
             origin: Vec2::from_array(self.summary_origin),
+            baked_layout: self.summary_baked_layout,
+            sample_shift: Vec2::from_array(self.summary_sample_shift_m),
             samples: HashMap::new(),
         };
-        tiles
+        let meshes = tiles
             .iter()
             .map(|tile| self.mesh(&mut summary, &swell, tile, template, &sorted))
-            .collect()
+            .collect::<Result<_, _>>()?;
+        if let Some(path) = std::env::var_os("BOTW_TURF_SUMMARY_TRACE") {
+            // Export exactly the independent grid texels consumed by this
+            // fixture. The renderer never imports the native height readback.
+            let mut cells: Vec<_> = summary
+                .samples
+                .iter()
+                .map(|(cell, value)| (cell.to_array(), terrain::hght::world_to_raw(value.z)))
+                .collect();
+            cells.sort_unstable_by_key(|(cell, _)| *cell);
+            let record = serde_json::json!({
+                "origin": self.summary_origin,
+                "pitch_m": SUMMARY_PITCH,
+                "height_codes": cells,
+            });
+            let data = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
+            std::fs::write(path, data).map_err(|error| error.to_string())?;
+        }
+        Ok(meshes)
     }
 
     fn mesh(
@@ -183,6 +210,8 @@ impl Native {
 struct Summary<'a> {
     terrain: &'a HeightSampler,
     origin: Vec2,
+    baked_layout: Option<BakedSummaryLayout>,
+    sample_shift: Vec2,
     samples: HashMap<IVec2, Vec3>,
 }
 
@@ -219,7 +248,14 @@ impl Summary<'_> {
         let slope_z = height(-Vec2::Y)? - height(Vec2::Y)?;
         let n = Vec3::new(slope_x, 2.0 * SUMMARY_PITCH, slope_z).normalize();
         let unorm = |x: f32| ((x * 0.5 + 0.5) * 65535.0).round() / 65535.0;
-        let h = terrain::hght::raw_to_world(terrain::hght::world_to_raw(height(Vec2::ZERO)?));
+        // Change only summary B for the local height-source A/B. Keep the
+        // previous normal reconstruction to isolate root displacement.
+        let point = world + self.sample_shift;
+        let height = match self.baked_layout {
+            Some(layout) => self.terrain.baked_summary_height(point, layout)?,
+            None => self.terrain.visual_height_at(point, true)?,
+        };
+        let h = terrain::hght::raw_to_world(terrain::hght::world_to_raw(height));
         let result = Vec3::new(unorm(n.x), unorm(n.z), h);
         self.samples.insert(cell, result);
         Some(result)

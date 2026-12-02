@@ -5,6 +5,7 @@ The comparison directory must contain active-flags-assets/grass/tuft.ktx2.
 If cross-card.ktx2 is present alongside it, compare every authored BC3 mip.
 Set BOTW_CROSS_CARD_SCENE=snow and point BOTW_DAY_NIGHT_DIR at the
 142924 capture to audit the shorter snow scatter and export its tile state.
+Set BOTW_CROSS_CARD_SCENE=night for the paired Tarrey 12902 capture.
 """
 
 import json
@@ -19,8 +20,14 @@ from pathlib import Path
 import renderdoc as rd
 
 OUT = Path(os.environ["BOTW_FOG_OUT"])
-SNOW = os.environ.get("BOTW_CROSS_CARD_SCENE") == "snow"
-FRAME = 142924 if SNOW else 4188
+SCENES = {
+    "day": (4188, 4588, 4621, (4241, 6048), "ao-native-grass-input"),
+    "night": (12902, 3440, 3440, (3398, 3962), "night-native-cross-input"),
+    "snow": (142924, 4467, 4467, (4467, 4962), "snow-native-cross-input"),
+}
+FRAME, TEMPLATE_EVENT, REFERENCE_EVENT, REGION, STEM = SCENES.get(
+    os.environ.get("BOTW_CROSS_CARD_SCENE"), SCENES["day"]
+)
 NATIVE = next(Path(os.environ["BOTW_DAY_NIGHT_DIR"]).glob("*frame{}.rdc".format(FRAME)))
 
 
@@ -118,7 +125,7 @@ def morton_bin(card):
 
 
 def verify_templates(replay):
-    replay.SetFrameEvent(4467 if SNOW else 4588, True)
+    replay.SetFrameEvent(TEMPLATE_EVENT, True)
     pipeline = replay.GetPipelineState()
     attr, = (attribute for attribute in pipeline.GetVertexInputs() if attribute.used)
     buffer = pipeline.GetVBuffers()[attr.vertexBuffer]
@@ -149,12 +156,11 @@ def draws_in_range(actions, first, last):
 
 def verify_index_prefixes(replay, bin_counts):
     """Check the sorted and full-template paths for the selected scene."""
-    replay.SetFrameEvent(4467 if SNOW else 4621, True)
+    replay.SetFrameEvent(REFERENCE_EVENT, True)
     key = replay.GetPipelineState().GetGraphicsPipelineObject()
     matched, full, tiles = 0, 0, {}
     wind, near_fade, distance_codes = None, None, {}
-    region = (4467, 4962) if SNOW else (4241, 6048)
-    for draw in draws_in_range(replay.GetRootActions(), *region):
+    for draw in draws_in_range(replay.GetRootActions(), *REGION):
         replay.SetFrameEvent(draw.eventId, False)
         if replay.GetPipelineState().GetGraphicsPipelineObject() != key:
             continue
@@ -210,7 +216,7 @@ def verify_index_prefixes(replay, bin_counts):
         else:
             raise AssertionError((draw.eventId, start, bin_start))
         matched += 1
-    expected = (1, 165, 20, 18) if SNOW else (1, 188, 22, 19)
+    expected = (1, 165, 20, 18) if FRAME == 142924 else (1, 188, 22, 19)
     assert (full, matched, len(tiles), len(distance_codes)) == expected
     fixture = os.environ.get("BOTW_CROSS_CARD_FIXTURE")
     if fixture:
@@ -285,7 +291,7 @@ def report(replay, event, baked):
 
 
 def verify_authored_atlas(replay, baked):
-    replay.SetFrameEvent(4467 if SNOW else 4621, True)
+    replay.SetFrameEvent(REFERENCE_EVENT, True)
     surface, = replay.GetPipelineState().GetReadOnlyResources(rd.ShaderStage.Pixel)
     resource = surface.descriptor.resource
     texture = next(t for t in replay.GetTextures() if t.resourceId == resource)
@@ -301,7 +307,6 @@ def verify_authored_atlas(replay, baked):
     return {"identical_mips": count, "bytes_per_mip": sizes}
 
 
-STEM = "snow-native-cross-input" if SNOW else "ao-native-grass-input"
 with (OUT / (STEM + ".log")).open("w", buffering=1) as log:
     sys.stdout = sys.stderr = log
     capture = rd.OpenCaptureFile()
@@ -314,7 +319,7 @@ with (OUT / (STEM + ".log")).open("w", buffering=1) as log:
         result = {"cpu_layout": layout,
                   "index_prefixes": verify_index_prefixes(replay, layout["morton_bin_counts"])}
         assets = Path(os.environ.get("BOTW_CROSS_CARD_ASSETS", str(OUT / "active-flags-assets")))
-        if not SNOW:
+        if FRAME == 4188:
             baked = (assets / "grass/tuft.ktx2").read_bytes()
             blocker = report(replay, 4621, baked)
             neighbor = report(replay, 4588, baked)
