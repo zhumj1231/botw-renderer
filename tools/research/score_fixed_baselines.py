@@ -48,14 +48,14 @@ def score(reference, candidate):
     actor = valid(ACTOR)
     environment = hud & actor
     tiles = []
-    for y in range(0,720,64):
-        for x in range(0,1280,64):
-            sl = np.s_[y:min(y+64,720),x:min(x+64,1280)]
+    for y in range(0, 720 - 63, 64):
+        for x in range(0, 1280 - 63, 64):
+            sl = np.s_[y:y + 64, x:x + 64]
             m = environment[sl]
             # A mostly masked tile is not a dependable contiguous region.
             if m.sum() < 0.75*m.size:
                 continue
-            tiles.append({'bounds_xyxy': [x,y,min(x+64,1280),min(y+64,720)],
+            tiles.append({'bounds_xyxy': [x, y, x + 64, y + 64],
                           **metric(delta[sl],m)})
     tiles.sort(key=lambda t: t['mae_rgb8'],reverse=True)
     crops = {}

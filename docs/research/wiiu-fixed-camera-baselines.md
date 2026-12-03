@@ -2887,6 +2887,16 @@ worsening the local veil score. Compare the shared mask
 as well as the individual regions.
 [Local FieldHaze comparison](../../captures/research-figures/six-frame-snow-live-field-haze.png).
 
+With FieldHaze and YFog enabled, switching from Bevy's
+environment filter to `--native-cubemap-filter` changes
+the night right-slope MAE from 7.648 to 5.354 RGB8 codes
+and the day slope from 4.073 to 3.909. The environment
+score changes from 4.785 to 4.649 and from 5.959 to
+6.069, respectively. The remaining day foreground and
+night near-ground structure still differ at these poses.
+The two arms keep each frame's independent cubemap source.
+Local evidence is `six-frame-snow-packed-cube-ab/display-scores.json`.
+
 In a separate single-variable comparison, adding only
 `--snow-turf-probe` to the registered pair moves the
 foreground rectangle `[245,559) × [470,689)` from
