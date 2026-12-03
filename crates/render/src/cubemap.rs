@@ -182,8 +182,8 @@ fn plan_cube_frame(
 
 /// The cube and the images its faces are drawn into.
 #[derive(Resource, Clone, ExtractResource)]
-struct CubeTargets {
-    cube: Handle<Image>,
+pub(crate) struct CubeTargets {
+    pub(crate) cube: Handle<Image>,
     faces: [Handle<Image>; 6],
 }
 
@@ -223,6 +223,9 @@ fn setup(
         ..default()
     });
     cube.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    if crate::capture::cube_audit_enabled() {
+        cube.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    }
     let cube = images.add(cube);
     let faces = std::array::from_fn(|_| {
         let mut face =

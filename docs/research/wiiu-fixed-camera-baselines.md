@@ -711,6 +711,103 @@ Local reproduction: `wood-texture-audit/texture-digests.json`,
 `run-tarrey-packed-normal-stock-bindings.ps1`. Originals were
 restored and verified after the experiment.
 
+###### Cubemap source and receiver ablation
+
+For the Wii U JP v208 captures, export all faces of the published
+R11G11B10F cubemap bound by Pre-Shading at E11389 / E9763 in Tarrey
+and E12655 / E10343 in Hillside. Export mips 0 (64x64) and 3 (8x8).
+The two alternate-condition frames have a published cube, but no
+raw cube writer was observed before the selected events. Keep their
+published resources as references.
+
+On the independent Vulkan renderer, enable temporal publication
+and set `BOTW_CAPTURE_CUBE_MIP0=1` before running the fixed-camera
+screenshot recipe. It writes six raw 256x256 RGBA16F faces and six
+published mip-0 faces in +X, -X, +Y, -Y, +Z, -Z order. Read the files
+as little-endian binary. Average linear RGB across faces using
+`(1 + u*u + v*v)^(-3/2)` at the texel centers. The numeric distances
+below quantify the whole source signal, including scene composition,
+history, publication, and resolution differences.
+
+| Frame | Native published mip 0 mean RGB | Viewer raw mip 0, stock mean RGB |
+| --- | --- | --- |
+| 4188 | 0.3179 / 0.2754 / 0.1635 | 0.4504 / 0.3879 / 0.2234 |
+| 12902 | 0.0502 / 0.0761 / 0.0616 | 0.0757 / 0.1405 / 0.1226 |
+| 78333 | 0.3095 / 0.2492 / 0.1421 | 0.4768 / 0.3879 / 0.2262 |
+| 85916 | 0.2049 / 0.2464 / 0.1182 | 0.3263 / 0.3941 / 0.1745 |
+
+Use `BOTW_CUBE_SIGNAL_AB=no-specular` or `no-diffuse` separately.
+These suppress the corresponding opaque field term for the widescreen
+baseline view and preserve it in the square capture faces. Within a
+filter arm the largest readback change caused by either ablation
+was 0.106% of the stock raw RGB mean absolute value. Small raw
+changes remain. The arm does not cover every water or particle receiver.
+
+For each RGB8 pixel in the region, subtract the temporal-stock image
+from the angular-filter image. This gives vector d. For an ablation
+use its own stock/filtered images to calculate vector a. Report
+dot(a,d)/dot(d,d), retaining the sign. This measures the change
+along the original display delta after the ablation and includes
+post-processing. It is not a physical percentage of reflected energy.
+
+| Frame | ROI | Stock to angular ROI MAE | Projection with specular off | Projection with diffuse off |
+| --- | --- | ---: | ---: | ---: |
+| 4188 | Tarrey right edge | 12.928 -> 12.483 | 0.225 | 0.797 |
+| 12902 | Tarrey right edge | 10.823 -> 8.891 | 0.995 | 0.036 |
+| 78333 | Hillside crown | 16.747 -> 14.796 | 0.345 | 0.081 |
+| 85916 | Hillside crown | 4.983 -> 4.552 | 0.617 | 0.014 |
+
+The Tarrey day delta depends most on specular. At night it depends
+most on diffuse. In Hillside, retain both lobes: suppressing diffuse
+raises rain crown MAE to 11.167 in the stock filter arm. Those Hillside
+rows are from the unregistered Camera volume control. Registering
+Camera volume changes clear crown MAE from 13.526 to 14.040 under
+angular filtering, versus 5.216 to 4.715 in rain. Environment MAE moves
+from 8.653 to 8.595 in clear and 5.409 to 5.298 in rain. This still
+leaves a visible local regression in clear. The registered control
+also changes FieldHaze weight from 0.0001 to 0.35, so this result
+does not isolate Camera volume by itself.
+
+The default angular arm also switches the temporal publication target
+from RGBA16F to R11G11B10F. Pin it with
+`BOTW_CUBE_PUBLISH_FORMAT=rgba16f` or `r11g11b10f` independently of
+`--temporal-cubemap` / `--native-cubemap-filter`. The angular compute
+shader retains its packed rounding between angular stages. The
+format control isolates temporal publication precision only.
+
+| Registered Hillside arm | Clear crown MAE | Rain crown MAE | Clear / rain environment MAE |
+| --- | ---: | ---: | ---: |
+| Stock, RGBA16F | 13.526 | 5.061 | 8.653 / 5.377 |
+| Angular, RGBA16F | 14.058 | 4.725 | 8.603 / 5.333 |
+| Stock, R11G11B10F | 13.444 | 5.119 | 8.620 / 5.350 |
+| Angular, R11G11B10F | 13.948 | 4.798 | 8.559 / 5.339 |
+
+Clear crown error increases by approximately 0.5 RGB8 under
+either publication format. Rain crown error decreases under either.
+A separate default-format rain repeat produced stock crown MAE
+5.216, compared with 5.061 in the cross-format run. The rain environment
+change in this table is smaller than that repeat's environment spread.
+The clear crown result survives the publication format check. In the
+2x crop, the original has a thinner apparent bright diagonal branch
+than all four viewer arms. Use matched material pixels and branch
+coverage before treating the crown's remaining error as a color fit.
+
+The newly refreshed native face 5 is brighter in the viewer before
+angular filtering. In 4188, compare native E1224/face 5
+(0.2783 / 0.2264 / 0.1513) with viewer face 5
+(0.4940 / 0.3774 / 0.2181). In 78333, compare native E1537/face 5
+(0.1995 / 0.1946 / 0.0948) with viewer face 5
+(0.3177 / 0.3186 / 0.1580). This is an aggregate before-filter
+difference. The separate depth-registered face experiment below
+controls patch correspondence and isolates the terrain producer.
+
+Local evidence in the Tarrey cloud study directory:
+`cube-signal-audit/cube-signal-scores.json`,
+`cube-registered-hill-audit/cube-signal-scores.json`,
+`cube-format-*/cube-signal-scores.json`, and
+`hillside-cubemap-publication-control.png`. This experiment leaves
+all default filters intact.
+
 ##### Same-build visual residual ranking (2315dfa)
 
 All six presented images were rendered with Vulkan build `2315dfa`.

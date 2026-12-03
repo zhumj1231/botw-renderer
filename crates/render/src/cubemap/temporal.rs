@@ -25,10 +25,12 @@ pub(crate) struct PublishCube;
 
 pub(super) fn install(app: &mut App, native_filter: bool) {
     load_internal_asset!(app, PUBLISH_SHADER, "publish.wgsl", Shader::from_wgsl);
-    let format = if native_filter {
-        TextureFormat::Rg11b10Ufloat
-    } else {
-        TextureFormat::Rgba16Float
+    // Keep the publication format independent of filter choice for parity tests.
+    let format = match std::env::var("BOTW_CUBE_PUBLISH_FORMAT").as_deref() {
+        Ok("rgba16f") => TextureFormat::Rgba16Float,
+        Ok("r11g11b10f") => TextureFormat::Rg11b10Ufloat,
+        _ if native_filter => TextureFormat::Rg11b10Ufloat,
+        _ => TextureFormat::Rgba16Float,
     };
     app.insert_resource(TemporalTargets {
         filtered: default(),
@@ -72,7 +74,12 @@ impl TemporalTargets {
             FACE_SIZE,
             MIP_COUNT,
             self.format,
-            TextureUsages::RENDER_ATTACHMENT,
+            TextureUsages::RENDER_ATTACHMENT
+                | if crate::capture::cube_audit_enabled() {
+                    TextureUsages::COPY_SRC
+                } else {
+                    TextureUsages::empty()
+                },
         ));
         let diffuse = images.add(cube_image(
             32,

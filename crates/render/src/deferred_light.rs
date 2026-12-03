@@ -68,7 +68,18 @@ pub struct DeferredLightPlugin {
 
 impl Plugin for DeferredLightPlugin {
     fn build(&self, app: &mut App) {
-        load_internal_asset!(app, SHADER, "deferred_light.wgsl", Shader::from_wgsl);
+        let cube_signal = match std::env::var("BOTW_CUBE_SIGNAL_AB").as_deref() {
+            Ok("no-specular") => vec!["BOTW_CUBE_NO_VIEW_SPECULAR".into()],
+            Ok("no-diffuse") => vec!["BOTW_CUBE_NO_VIEW_DIFFUSE".into()],
+            _ => Vec::new(),
+        };
+        load_internal_asset!(
+            app,
+            SHADER,
+            "deferred_light.wgsl",
+            Shader::from_wgsl_with_defs,
+            cube_signal
+        );
         load_internal_asset!(app, NORMAL_MAP_SHADER, "normal_map.wgsl", Shader::from_wgsl);
         load_internal_asset!(app, CUBE_MEAN_SHADER, "cube_mean.wgsl", Shader::from_wgsl);
         let path = self.assets.join(asset_format::paths::SSAO_NOISE);

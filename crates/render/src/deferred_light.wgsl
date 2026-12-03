@@ -480,6 +480,12 @@ fn wet_field(s_in: FieldSurface, V: vec3<f32>, rain: vec2<f32>) -> FieldSurface 
 }
 
 fn field_ambient_at(s: FieldSurface, z: f32, ao: f32, vis: f32, means: texture_2d<f32>) -> vec3<f32> {
+#ifdef BOTW_CUBE_NO_VIEW_DIFFUSE
+    // Fixed-camera ablation: keep the square cubemap views fully lit.
+    if view.viewport.z != view.viewport.w {
+        return vec3(0.0);
+    }
+#endif
     let N = s.N;
     // Pre-shading: the cube map's light along the normal (the foliage's:
     // along the normal raised to the sky), more saturated where it is
@@ -629,8 +635,14 @@ fn field_compose(pbr: PbrInput, s: FieldSurface, frame: Frame, light: MainLight,
     let clear_sky_share = saturate(1.0 - overcast);
     let spec = C * F_L * (D * G * 0.25 * S * n_l) * through * clear_sky_share;
     let F_E = F0 + (1.0 - F0) * pow(1.0 - c, 5.0) / (4.0 - 3.0 * gl);
-    let env = cube_at(reflect(V, N), 3.0 - 3.0 * gl) * F_E * mix(0.25 * (1.0 + m), 1.0, vis)
+    var env = cube_at(reflect(V, N), 3.0 - 3.0 * gl) * F_E * mix(0.25 * (1.0 + m), 1.0, vis)
         * mix(1.0, 0.75, s.leaf) * through;
+#ifdef BOTW_CUBE_NO_VIEW_SPECULAR
+    // As above, preserve all lighting in the square capture views.
+    if view.viewport.z != view.viewport.w {
+        env = vec3(0.0);
+    }
+#endif
 #endif
 
     // Brighter at the edge of a silhouette, towards the light or away:

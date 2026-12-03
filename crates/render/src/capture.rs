@@ -12,13 +12,14 @@ use std::path::PathBuf;
 
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
+use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use bevy::ui::IsDefaultUiCamera;
 use bevy::window::PrimaryWindow;
 
-use crate::camera::MainView;
-use crate::cubemap::DrawnFace;
+use crate::camera::{MainCamera, MainView};
+use crate::cubemap::{CubeTargets, DrawnFace};
 use crate::ready::{ReadySystems, WorldReady};
 use crate::terrain::TerrainStats;
 use crate::water_material::WaterFollow;
@@ -53,6 +54,10 @@ impl Plugin for CapturePlugin {
             settled_frames: 0,
             state: State::Waiting,
             target: Handle::default(),
+            cube_audit: cube_audit_enabled(),
+            cube_reads_pending: 0,
+            cube_audit_started: 0.0,
+            cube_audit_failed: false,
         })
         .add_systems(PostStartup, render_offscreen)
         .add_systems(Last, capture.after(ReadySystems));
@@ -84,6 +89,54 @@ struct Capture {
     state: State,
     /// What the main view draws into.
     target: Handle<Image>,
+    cube_audit: bool,
+    cube_reads_pending: u8,
+    cube_audit_started: f64,
+    cube_audit_failed: bool,
+}
+
+pub(crate) fn cube_audit_enabled() -> bool {
+    std::env::var_os("BOTW_CAPTURE_CUBE_MIP0").as_deref() == Some("1".as_ref())
+}
+
+fn read_cube_mip0(
+    commands: &mut Commands,
+    capture: &mut Capture,
+    images: &Assets<Image>,
+    label: &str,
+    handle: &Handle<Image>,
+) -> Result<(), &'static str> {
+    let descriptor = &images.get(handle).ok_or("missing image")?.texture_descriptor;
+    let (tag, bytes_per_texel) = match descriptor.format {
+        TextureFormat::Rgba16Float => ("rgba16f", 8),
+        TextureFormat::Rg11b10Ufloat => ("r11g11b10f", 4),
+        _ => return Err("unsupported image format"),
+    };
+    let size = descriptor.size;
+    if size.depth_or_array_layers != 6 || (size.width * bytes_per_texel) % 256 != 0 {
+        return Err("expected six faces with aligned rows");
+    }
+    let expected = (size.width * size.height * 6 * bytes_per_texel) as usize;
+    let path = capture.path.with_extension(format!("{label}.cube0.{tag}"));
+    capture.cube_reads_pending += 1;
+    commands.spawn(Readback::texture(handle.clone())).observe(
+        move |event: On<ReadbackComplete>, mut capture: ResMut<Capture>, mut commands: Commands| {
+            if event.data.len() != expected {
+                error!(
+                    "cube mip 0 {}: expected {expected} bytes, saw {}",
+                    path.display(),
+                    event.data.len()
+                );
+                capture.cube_audit_failed = true;
+            } else if let Err(error) = std::fs::write(&path, &event.data) {
+                error!("cube mip 0 {}: {error}", path.display());
+                capture.cube_audit_failed = true;
+            }
+            capture.cube_reads_pending -= 1;
+            commands.entity(event.entity).despawn();
+        },
+    );
+    Ok(())
 }
 
 /// Points the main view (and the overlay) at an image of the window's size.
@@ -131,6 +184,9 @@ fn capture(
     real: Res<Time<Real>>,
     mut follow: ResMut<WaterFollow>,
     drawn_face: Option<Res<DrawnFace>>,
+    cubes: Option<Res<CubeTargets>>,
+    maps: Query<&EnvironmentMapLight, MainCamera>,
+    images: Res<Assets<Image>>,
     mut exit: MessageWriter<AppExit>,
     #[cfg(windows)] mut renderdoc: Option<ResMut<renderdoc::Request>>,
 ) {
@@ -199,6 +255,23 @@ fn capture(
                 }
             }
             capture.state = State::Requested;
+            if capture.cube_audit {
+                capture.cube_audit_started = now;
+                let start = (|| {
+                    let cube = cubes.as_ref().ok_or("missing capture cube")?;
+                    let map = maps
+                        .iter()
+                        .next()
+                        .ok_or("requires temporal cubemap publication")?;
+                    read_cube_mip0(&mut commands, &mut capture, &images, "raw", &cube.cube)?;
+                    read_cube_mip0(&mut commands, &mut capture, &images, "published", &map.specular_map)
+                })();
+                if let Err(error) = start {
+                    error!("cube mip 0 audit: {error}");
+                    exit.write(AppExit::error());
+                    return;
+                }
+            }
             #[cfg(windows)]
             if let Some(request) = renderdoc.as_deref_mut() {
                 request.armed = true;
@@ -214,6 +287,17 @@ fn capture(
         // `save_to_disk` writes on its own; give it a few frames.
         State::Saved(frames) if frames < 5 => capture.state = State::Saved(frames + 1),
         State::Saved(_) => {
+            if capture.cube_audit_failed
+                || (capture.cube_reads_pending > 0
+                    && now - capture.cube_audit_started >= TIMEOUT_SECS)
+            {
+                error!("cube mip 0 audit failed or timed out");
+                exit.write(AppExit::error());
+                return;
+            }
+            if capture.cube_reads_pending > 0 {
+                return;
+            }
             #[cfg(windows)]
             if let Some(request) = renderdoc.as_deref() {
                 match request.outcome.get() {
@@ -250,6 +334,7 @@ mod tests {
                 .init_resource::<Time>()
                 .init_resource::<TerrainStats>()
                 .init_resource::<WaterFollow>()
+                .init_resource::<Assets<Image>>()
                 .insert_resource(Capture {
                     path: PathBuf::new(),
                     freeze_animation: true,
@@ -257,6 +342,10 @@ mod tests {
                     settled_frames: 0,
                     state,
                     target: Handle::default(),
+                    cube_audit: false,
+                    cube_reads_pending: 0,
+                    cube_audit_started: 0.0,
+                    cube_audit_failed: false,
                 })
                 .add_systems(Last, capture.after(ReadySystems));
 
