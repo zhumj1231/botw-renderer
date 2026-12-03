@@ -221,28 +221,43 @@ fn load(
         // The TSCB's default UV scale is 0.1 (10 m).
         None => Vec4::new(0.1, 0.1, 0.0, 0.0),
     });
-    // SI-FMT-10: texture mips and BC conversions are ours (baked).
-    let repeat = |settings: &mut ImageLoaderSettings| {
-        settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+    let native_samplers = std::env::var_os("BOTW_TERRAIN_NATIVE_SAMPLERS").as_deref() == Some("1".as_ref());
+    let repeat = move |is_albedo: bool| {
+        let point_mip = native_samplers && is_albedo;
+        let mipmap_filter = if point_mip {
+            ImageFilterMode::Nearest
+        } else {
+            ImageFilterMode::Linear
+        };
+        let anisotropy_clamp = if point_mip {
+            1
+        } else if native_samplers {
+            2
+        } else {
+            16
+        };
+        ImageSampler::Descriptor(ImageSamplerDescriptor {
             address_mode_u: ImageAddressMode::Repeat,
             address_mode_v: ImageAddressMode::Repeat,
             mag_filter: ImageFilterMode::Linear,
             min_filter: ImageFilterMode::Linear,
-            mipmap_filter: ImageFilterMode::Linear,
-            anisotropy_clamp: 16,
+            mipmap_filter,
+            anisotropy_clamp,
             ..default()
-        });
+        })
     };
     let loading = Loading {
         albedo: server
             .load_builder()
-            .with_settings(repeat)
+            .with_settings(move |settings: &mut ImageLoaderSettings| {
+                settings.sampler = repeat(true);
+            })
             .load(paths::TERRAIN_ALBEDO),
         normals: (baked.normals_size > 0).then(|| {
             server
                 .load_builder()
                 .with_settings(move |settings: &mut ImageLoaderSettings| {
-                    repeat(settings);
+                    settings.sampler = repeat(false);
                     // MaterialCmb stores normal slopes and gloss, in linear UNORM.
                     settings.is_srgb = false;
                 })

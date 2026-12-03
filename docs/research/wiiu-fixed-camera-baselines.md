@@ -8532,6 +8532,22 @@ current sampler state. These are independent runs, and
 the night control differs slightly from the earlier
 same-capture ablation outside the patch.
 
+`BOTW_TERRAIN_NATIVE_SAMPLERS=1` sets linear minification
+and magnification with nearest mip selection for MaterialAlb.
+It requests 2× anisotropy for MaterialCmb through WGPU.
+The unchanged route uses trilinear sampling and up to
+16× anisotropy for both arrays. The new option matches the
+measured filter mode and anisotropy settings. The exact
+footprint also depends on the GPU and texture derivatives.
+
+Use both authored KTX2 arrays in the sampler A/B. In 4188
+and 12902, the 612-pixel patch moves from 13.216 to 13.217
+and 10.895 to 10.894 RGB8 MAE. The full frames move
+from 12.259 to 12.244 and 11.193 to 11.174, respectively.
+The samples change the look of the materials farther from
+the patch. The target area's remaining visible error
+still needs a separate explanation. Keep this path opt-in.
+
 ###### Native local light contribution
 
 Read the primary packed light attachment across individual native
