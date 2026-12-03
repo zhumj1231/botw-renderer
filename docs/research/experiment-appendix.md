@@ -1337,6 +1337,17 @@ condition's broader terrain and foreground mismatch.
   compares the two weight images against the native fresh color.
   It also preserves the viewer regression after applying the
   formula separately to four terrain taps.
+- [Same-build six-frame stock comparison](../../captures/research-figures/six-frame-stock-20261203.png)
+  and [registered comparison](../../captures/research-figures/six-frame-registered-20261203.png)
+  show a consistent view of the three pairs. The absolute error
+  panel uses the same HUD and actor exclusions in every row.
+  The [benchmark notes](README.md#same-build-visual-checkpoint-2026-12-03)
+  list the input overrides, fixed masks and live pipeline options.
+- [Snow FieldHaze comparison](../../captures/research-figures/six-frame-snow-live-field-haze.png)
+  shows haze off and on at the same poses. The error-change
+  panels reveal an improvement around the veil.
+  The [emitter conditions and scores](wiiu-fixed-camera-baselines.md#same-build-snow-effects-with-live-geometry)
+  include the YFog and grass controls.
 - [Snow daylight ambient mean](../../captures/research-figures/snow-day-ambient-mean-only.png)
   changes only the scalar mean read by the viewer's Pre-Shading
   shader. The signed error-change panel uses orange for regression

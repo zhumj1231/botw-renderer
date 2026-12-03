@@ -210,7 +210,76 @@ document the masks, settings and error units. In the existing final-image
 comparisons, all three pairs still have visible differences. The remaining
 pair in the baseline set, rain / post-rain, is a separate drying check.
 
-#### Current visual priorities
+#### Same-build visual checkpoint, 2026-12-03
+
+Render all six views with the same release executable at
+`3a972c9`, using Vulkan, the registered cameras, 1280×720,
+50° vertical FOV, 1 m near and 25,000 m far. The Tarrey
+asset overlay uses both authored material mip chains.
+Use the same region and asset versions in both arms.
+
+The stock arm uses `render_fixed_baselines.ps1 -Mode stock
+-CaptureCubeFace 0 -WarmPrecipitation` with the normal live
+shader settings. Precipitation warmup uses the renderer's
+own simulation. The registered arm adds `-ObservedMoisture
+-TerrainClipmapHeight` and uses the following scene controls.
+
+| Pair | Additional registered controls |
+| --- | --- |
+| Tarrey | `-CubeTerrainAnalyzer -AuthoredLocalLights` |
+| Hillside | `-RegisteredHillsideWind` |
+| Snow | `-CubeTerrainAnalyzer -RegisteredSnowWind -NativeShadowProjection`. Registered mode supplies the observed cloud-shadow offset to 142924. |
+
+The registered arm measures a combination of input and
+pipeline changes. It uses no recorded geometry or rendered
+targets as inputs. It receives the observed per-frame
+moisture, wind and daytime snow projector phase.
+
+For the environment score, exclude the same four
+rectangles from all six comparisons. The three HUD
+rectangles are `(0,0)–(160,360)`, `(0,27)–(360,74)`
+and `(960,540)–(1280,720)`. The broad central actor
+rectangle is `(480,260)–(800,720)`. Coordinates are
+half-open in the 1280×720 image. Other actors and some
+interface pixels can enter the mask. Large excluded
+regions also contain valid environment pixels. Use the
+score to rank local inspection and inspect the complete
+frame when evaluating visual acceptance.
+Use [the scorer](../../tools/research/score_fixed_baselines.py)
+with the original baseline root, a directory of viewer PNGs,
+`--prefix` for the viewer filenames and a fresh `--output`
+JSON path. The report includes all four masks, signed RGB
+differences and the ten highest-error 64×64 tiles.
+
+| Original frame | Stock environment RGB8 MAE | Registered environment RGB8 MAE |
+| --- | ---: | ---: |
+| 4188 Tarrey afternoon | 10.628 | 11.639 |
+| 12902 Tarrey night | 17.065 | 9.966 |
+| 78333 hillside clear | 9.861 | 12.027 |
+| 85916 hillside rain | 6.294 | 5.991 |
+| 133790 snow night | 11.953 | 6.808 |
+| 142924 snow day | 32.459 | 7.141 |
+
+Snow daylight gains the largest area of correct lighting
+from the registered controls. The [single-input projector test](wiiu-fixed-camera-baselines.md#snowy-daylight-cloud-phase-priority)
+isolates the phase contribution. Both snow views still
+lack foreground vegetation coverage and localized haze.
+Tarrey night gains light and background color, with
+pavement coverage, fire and foreground light still visibly
+different. The hillside control helps rain and worsens
+clear. The clear capture's right-hand actor contributes to
+some high-error tiles outside the central mask. None of
+the three pairs passes end-to-end visual acceptance.
+A separate [snow effect A/B](wiiu-fixed-camera-baselines.md#same-build-snow-effects-with-live-geometry)
+isolates live FieldHaze and the YFog palette after registration.
+
+[Local stock contact sheet](../../captures/research-figures/six-frame-stock-20261203.png),
+[local registered contact sheet](../../captures/research-figures/six-frame-registered-20261203.png).
+The local `six-frame-stock-872ff57` and
+`six-frame-registered-3a972c9` directories contain the
+run logs, images and `scores.json`.
+
+#### Earlier visual priorities
 
 The 2026-11-30 check used fresh Vulkan stock screenshots for the three
 fixed camera pairs. The displayed game references contain the HUD and

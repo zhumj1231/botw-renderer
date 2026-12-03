@@ -2861,6 +2861,59 @@ terrain-lighting differences. The snow-night
 receiver and its localized haze and particles
 require their own comparison.
 
+##### Same-build snow effects with live geometry
+
+Start from the 2026-12-03 registered snow pair. The live
+FieldHaze arm adds the observed player emitter position
+and warmup inputs to that same scene. The renderer
+generates the particles and composites the reduced haze.
+The 133790 arm uses seed 0x46a59775 at 199 ticks and the
+142924 arm uses seed 0x92a01313 at 200 ticks. Both use
+their registered wind values and sampled live depth. The
+YFog arm additionally uses `BOTW_EXPERIMENT_HEIGHT_FOG_YFOG=rgba-range`.
+Both arms use renderer-owned assets and render targets.
+The scene-state overrides are captured inputs to this
+comparison.
+
+| Display RGB8 MAE | 133790 registered / haze / haze + YFog | 142924 registered / haze / haze + YFog |
+| --- | ---: | ---: |
+| Environment mask | 6.808 / 5.044 / 4.785 | 7.141 / 6.066 / 5.959 |
+| Veil `[800,960) × [340,510)` | 25.193 / 5.919 / 6.238 | 7.362 / 5.322 / 5.553 |
+| Right slope `[1120,1280) × [90,270)` | 9.823 / 9.826 / 7.648 | 3.935 / 3.935 / 4.073 |
+
+The veil improves under both lighting states. The YFog
+arm further improves the night slope while slightly
+worsening the local veil score. Compare the shared mask
+as well as the individual regions.
+[Local FieldHaze comparison](../../captures/research-figures/six-frame-snow-live-field-haze.png).
+
+In a separate single-variable comparison, adding only
+`--snow-turf-probe` to the registered pair moves the
+foreground rectangle `[245,559) × [470,689)` from
+5.598 to 5.556 by night and from 8.019 to 8.143 by day.
+The environment score increases from 6.808 to 6.955
+and 7.141 to 7.217. The grass probe uses the existing
+baked terrain samples and world-coordinate seeds.
+It adds visible geometry without recovering the native
+grass distribution.
+
+For the earlier 128-bin 142924 sample, test the full
+homogeneous clip planes against three-dimensional
+bounds. Use native height-summary samples around each
+XZ bin and add a vertical margin for the blades.
+At a margin of 0.564 m, this retains 63 of 65 submitted
+bins and 12 of 63 omitted bins. The fixed-height
+horizontal AABB test retains 54 and 16, respectively.
+A 2 m vertical margin retains all 65 submitted bins
+and 22 omitted bins. These controls test candidate
+bounds against observed submission. They leave the
+native bin-mask producer and the complete wind/height
+bounds open.
+
+The local run outputs are `six-frame-snow-haze-ab`,
+`six-frame-snow-yfog-ab`, `six-frame-snow-turf-ab`
+and `turf-bin-3d-cpu.json`.
+
 Run `validate_snow_cloud_projector.py` with
 `BOTW_SNOW_PHASE_HOLDOUT=1` to read native E11964
 (133790), E11568 (142624), and E11337 (142924). Seed
@@ -8346,8 +8399,14 @@ It also uses the terrain's geometric normal in place of the
 original terrain normal atlas. The view factor and depth
 difference use the original formula with the current camera.
 The four additional 1280×720 targets use 14,745,600 unpadded
-bytes. GPU time and the broader set of material variants need
-separate verification.
+bytes per view (14.06 MiB). Both Tarrey captures submit 1,741
+indexed draws and 736,866 indices to the prior pass. They
+store positive prior eye depth at 79.66% of screen pixels.
+Disabling the terrain shader's consumption changes actual
+G-buffer albedo at approximately 3.80% of screen pixels.
+The output difference measures the consumer's response.
+GPU timing, overdraw and memory traffic need independent
+measurements before changing the pass's scheduling.
 
 | Display RGB8 MAE in separate 42-light runs | 4188 off → on | 12902 off → on |
 | --- | ---: | ---: |
