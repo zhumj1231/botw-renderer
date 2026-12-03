@@ -669,7 +669,12 @@ impl CpuFolder {
                 image(m.translucency_map).as_ref(),
             );
             extension.wind_intensity = m.wind_intensity;
-            extension.gloss.z = if m.terrain_normal_gloss { 1.0 } else { 0.0 };
+            if m.terrain_normal_gloss {
+                extension.gloss.z = 1.0;
+            } else if m.dual_uv_matrix.is_none() && m.normal.is_some() && m.normal == m.gloss_map {
+                // A packed BC1 object normal/gloss uses the regular object's slope decode.
+                extension.gloss.z = 2.0;
+            }
             extension.terrain_albedo_blend = image(m.terrain_albedo_blend);
             extension.terrain_normal_blend = image(m.terrain_normal_blend);
             if let Some([a, b, c, d, x, y]) = m.dual_uv_matrix

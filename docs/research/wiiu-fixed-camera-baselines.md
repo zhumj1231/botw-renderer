@@ -626,6 +626,91 @@ The point grid, EIDs and material map are local in
 `right-edge-native-*/ownership.json` and
 `tarrey-right-glb-owners.json`.
 
+###### Tarrey right-edge geometry, material and lighting controls
+
+The retained viewer scenes contain all five matched index streams in
+their full-resolution forward pass. At the 18 selected samples,
+their scene depths agree with the original within 2 cm. Current
+combined-recipe Vulkan capture injection stalled after the 42
+authored light receivers were ready. This stage uses retained GPU
+replay for buffer evidence and fresh unhooked renderer screenshots
+for the paired controls.
+
+A denser diagnostic cross-references the older paired hardware
+depths with current screenshots. It finds 2,652 / 2,653 native
+class-4 right-edge pixels within 2 cm. The RGB8 MAE on these
+pixels is 13.98 / 11.66 versus 6.28 / 5.69 on the other
+420 / 419 class-4 pixels. The current view maintains the broad
+bias even in the older depth-matched cohort. This comparison is
+cross-build, and the sample set includes terrain.
+
+The five viewer BC1 sRGB Albedo textures already match all native
+mip payloads. The corresponding native normal and gloss are
+packed into a linear BC1 map and sampled together. The stock
+viewer uses BC5 slopes and BC4 gloss reconstructed from that
+texture. At mip 0 the split-map error is 0.33–0.73° mean normal
+angle and 0.14–1.14 gloss codes for these maps. Original albedo
+alpha is zero at the 18 points. The generated specular-only
+metal/roughness maps have zero metallic input, so removing that
+fallback would not isolate the error.
+
+`BOTW_BAKE_PACKED_OBJECT_NORMAL=1` preserves the native BC1
+normal/gloss for eligible ordinary objects. The independent
+renderer recognizes the alias of the normal and gloss bindings,
+uses the regular object slope decode `(255*RG-128)/127`, and
+quantizes gloss from blue. The five newly baked asset lines match
+every original BC1 normal/gloss mip by SHA-256. Keep the same
+two GLBs and replace only their five material bindings for this
+test. Controls retain the registered Camera volume, 42 authored
+lights with the occlusion bake, object receivers and terrain
+overlap. The packed test holds viewer sampler state in this
+ordinary material path.
+
+| Arm | Wood point RGB8 MAE, 4188 / 12902 | Right-edge RGB8 MAE, 4188 / 12902 | Environment RGB8 MAE, 4188 / 12902 |
+| --- | ---: | ---: | ---: |
+| Stock shared lighting and split maps | 6.278 / 8.370 | 12.927 / 10.844 | 8.546 / 7.525 |
+| Per-object local lighting and split maps | 7.537 / 8.611 | 13.091 / 11.051 | 8.940 / 7.807 |
+| Shared lighting and exact packed BC1 | 6.241 / 8.407 | 12.975 / 10.836 | 8.544 / 7.520 |
+
+The packed BC1 path improves texture fidelity and barely changes
+the disputed pixels. The simple per-object lighting fallback
+regresses the paired error. Turning Camera volume off improves
+the right edge slightly by day and by 1.22 RGB8 codes at night,
+while the larger sky error returns. The wood residual still
+requires the full lighting and composite split.
+
+Keeping the same recipe and switching off authored local-light
+receivers on the objects changes environment MAE to 8.707 / 7.717.
+In a separate arm, use the native angular cubemap filter and compare
+it to temporal publication with the stock filter:
+
+| Cubemap arm | Right-edge RGB8 MAE, 4188 / 12902 | Environment RGB8 MAE, 4188 / 12902 |
+| --- | ---: | ---: |
+| Temporal publication with stock filtering | 12.928 / 10.823 | 8.545 / 7.519 |
+| Temporal publication with angular filtering | 12.418 / 8.889 | 8.295 / 7.109 |
+
+The filter contributes to the overbright right edge, especially
+at night. The result also transfers to the environment mask.
+The effect persists with the same publication mode, current
+receivers and baked object material. Local A/B is in
+`tarrey-right-ambient-ab.json`.
+Repeat with Hillside's registered clouds, object wind, observed
+moisture and unregistered Camera volume. Angular filtering changes
+environment MAE 8.644 → 8.830 in 78333 and 6.112 → 6.018 in
+85916. The clear crown regresses 14.452 → 17.054; the rain
+ground regresses 12.036 → 12.623. Keep the angular filter
+selectable while comparing the native and viewer cubemap mip-0
+inputs and their diffuse/specular contribution by surface.
+The holdout is local in `hillside-cube-filter-holdout.json`.
+
+Local reproduction: `wood-texture-audit/texture-digests.json`,
+`wood-packed/overlay.json`, `wood-packed/channel-delta.json`,
+`tarrey-right-normal-ab.json`, `tarrey-right-lighting-ab.json`,
+`right-wood-depth-conditioned-display.json`,
+`prepare-tarrey-wood-packed.ps1` and
+`run-tarrey-packed-normal-stock-bindings.ps1`. Originals were
+restored and verified after the experiment.
+
 ##### Same-build visual residual ranking (2315dfa)
 
 All six presented images were rendered with Vulkan build `2315dfa`.

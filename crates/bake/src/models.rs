@@ -903,9 +903,14 @@ fn bake_material(
         })?;
     }
     if let Some(n) = material.sampler_texture("_n0") {
+        let preserve_ordinary_gloss = !skinned
+            && !info.look.leaf
+            && material.shader_option("uking_grossy_color") == Some("402")
+            && material.slot_texture(1).is_some_and(|(slot, _)| slot == "_n0")
+            && std::env::var_os("BOTW_BAKE_PACKED_OBJECT_NORMAL").as_deref() == Some("1".as_ref());
         info.textures.normal = match find_texture(n) {
             Some(image)
-                if dual_uv.is_some()
+                if (dual_uv.is_some() || preserve_ordinary_gloss)
                     && info.textures.albedo.is_some()
                     && image.format == (gx2::Format::Bc1 { srgb: false })
                     && image.component_select[..3] == [0, 1, 2]

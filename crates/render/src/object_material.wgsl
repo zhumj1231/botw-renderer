@@ -339,6 +339,12 @@ fn object_normal_gloss(
 #endif
     if object.gloss.z > 0.5 {
         let texel = textureSampleGrad(normal_texture, normal_sampler, uv_tmc, dx_tmc, dy_tmc);
+        if object.gloss.z > 1.5 {
+            let xy = (255.0 * texel.rg - vec2(128.0)) / 127.0;
+            let z = sqrt(1.0 - saturate(dot(xy, xy)));
+            let normal = calculate_tbn_mikktspace(world_normal, in.world_tangent) * vec3(xy, z);
+            return vec4(normalize(normal), floor(63.75 * texel.b) / 63.0);
+        }
         var tangent_normal = decode_material_cmb(texel.rg);
         var gloss = texel.b;
 #ifdef VERTEX_COLORS
