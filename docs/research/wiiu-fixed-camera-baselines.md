@@ -9051,11 +9051,17 @@ Their opacity-weighted centroids are (429.9, 223.4) and
 (374.8, 199.6) in reduced-buffer pixels. On shared support,
 the viewer centroid is (428.9, 218.3). About 73% of the
 viewer's opacity mass above that threshold lies outside
-the original support. This points to broad excess
-coverage beyond a shift of the shared right-hand lobe.
+the original support. A zero-padded binary cross-correlation
+tests all integer translations of the viewer support,
+counting texels outside the original image in the union.
+The best shift (+17, +19) raises the intersection from
+3,648 to 3,926 and the IoU from 0.219 to 0.240, close to
+the 0.251 ceiling set by the support sizes. Translating
+the current footprint alone leaves the excess coverage.
 It does not by itself distinguish more live particles from
 larger projected primitives or excessive opacity per particle.
-See `near-12902-normalized-opacity.json` and the paired
+See `near-12902-normalized-opacity.json`,
+`near-12902-translation-control.json` and the paired
 attachment figure in local `tarrey-paired-hdr`.
 
 The original particle lifetimes are 170.79–194.04 ticks by
