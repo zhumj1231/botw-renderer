@@ -587,7 +587,15 @@ diagnostic at 0.35. Positive gains refer to this registered input set.
 On 85916, the right crown crop x=[1120,1280), y=[180,270)
 improves from 18.9045 to 4.9833 RGB8 MAE, with signed red error
 from +35.6414 to −0.4487 codes. The same clear crop remains at
-14.4539. Snow-night error after removing the HUD regions
+14.4539. In 78333, restrict E12659's half-resolution PS14
+alpha to the right-crown crop and require all four pixels
+in each 2×2 block of the native G-buffer to be class 7 with
+the transmission bit. The 2,969 retained samples have a
+mean alpha of 0.9624, median 1, and 16.7% below 240/255.
+The low-alpha subset remains a candidate for a local test.
+The restriction establishes a class-level correspondence.
+It does not establish that the viewer renders the same leaf
+at every selected sample. Snow-night error after removing the HUD regions
 drops from 13.3800 to 7.8599. Snow-night changes extend beyond
 visible foliage. The A/B combines main-view foliage with
 cubemap foliage and doesn't isolate how much each contributed.
@@ -8367,6 +8375,61 @@ per component of the native prior values at these six samples.
 Start the next material comparison at the fresh terrain atlas
 inputs. The cause of the remaining weight difference requires
 the viewer's per-fragment depth and normal.
+
+###### MaterialCmb weight remap before object overlap
+
+In the native E5934/E4763 terrain shader, PS7 supplies the
+two material IDs. PS8.B supplies the initial weight `b`,
+including a parent sample when `Sem0.w > 0.5`. For the
+two sampled MaterialCmb blue values `c0` and `c1`, compute
+`h = b * (0.9*c1 + 0.05) / (0.9*mix(c0,c1,b) + 0.05)`.
+The shader uses `mix(h, b, saturate(Sem0.w + 8 - PS12[7].z))`
+as its final weight. It blends the PS9 albedos before applying
+object overlap. This is a separate blend from the prior-object
+depth-based weight above.
+
+Replace the native fragment export in separate replay arms.
+Store material IDs in RG8, source and final weights as
+two UNORM16 values in RGBA8, and each sampled PS9 color
+in the existing sRGB target. The stock round trip and restoration
+are bitwise equal across the checked attachments. Each arm
+checks that attachments outside its output are bitwise unchanged.
+Of the 612 registered points, 527 are shaded by the chosen
+terrain draw. On those points, there are 308 pairs of IDs (24,0)
+and 219 pairs of (24,11) in each lighting state. At (338,618),
+the recorded weight changes from 0.13857 to 0.30338 in daylight
+and from 0.13861 to 0.30106 at night.
+
+| Reconstruction of native fresh RGB8, 527 points | Day MAE | Night MAE |
+| --- | ---: | ---: |
+| Two PS9 samples and source weight | 3.052 | 3.056 |
+| Same samples and final weight | 0.478 | 0.485 |
+
+Re-encoding the already quantized PS9 samples leaves a maximum
+error of three codes in the final-weight arm. The isolated
+source-weight arm differs by up to 18 codes. The match
+verifies the effective blend and its contribution at these
+samples. It leaves the CPU construction of the PS7/PS8
+atlas and the exact source-coordinate correspondence open.
+
+On the viewer's overlap-on captures, apply only `h` inside
+each of the four existing .mate taps. Keep the original tap
+filter, material samples, overlap pass and all subsequent
+passes. In the same-capture replay, round trip and restoration
+agree bitwise before and after this change.
+
+| Display RGB8 MAE | 4188 stock → tap remap | 12902 stock → tap remap |
+| --- | ---: | ---: |
+| 612-pixel patch | 13.218 → 13.398 | 10.897 → 11.036 |
+| Adjacent holdout | 8.139 → 8.998 | 4.503 → 4.891 |
+| Full frame | 12.255 → 12.394 | 11.217 → 11.269 |
+
+The tap remap worsens both frames and the holdout. Keep the
+current renderer. Normalizing each tap and then filtering
+changes the effective material weights when the tap
+denominators vary. The original path selects two layers from
+a separate atlas, so the viewer's four independent texel
+pairs need their own attribution before using this formula.
 
 ###### Native local light contribution
 

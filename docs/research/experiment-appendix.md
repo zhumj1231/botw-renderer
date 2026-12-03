@@ -1325,6 +1325,13 @@ condition's broader terrain and foreground mismatch.
   disable their consumption at the terrain fragment's single depth
   fetch. This controls for frame history. The [readbacks and scores](wiiu-fixed-camera-baselines.md#live-object-to-terrain-material-blend)
   record the round-trip and restoration checks and an adjacent holdout.
+- [Native terrain material weight remap](../../captures/research-figures/tarrey-native-material-layer-remap.png)
+  shows two sampled albedos, the source and remapped weights, and
+  the corresponding fresh terrain colors. These inputs precede
+  object overlap. The [paired experiment](wiiu-fixed-camera-baselines.md#materialcmb-weight-remap-before-object-overlap)
+  compares the two weight images against the native fresh color.
+  It also preserves the viewer regression after applying the
+  formula separately to four terrain taps.
 - [Snow daylight ambient mean](../../captures/research-figures/snow-day-ambient-mean-only.png)
   changes only the scalar mean read by the viewer's Pre-Shading
   shader. The signed error-change panel uses orange for regression
