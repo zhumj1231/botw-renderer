@@ -167,7 +167,15 @@ fn sphere_specular(view_position: vec3<f32>, N: vec3<f32>, delta: vec3<f32>,
 @fragment
 fn local_light_fixture(in: FieldVertexOutput) -> LocalLightTest {
     let uv = in.position.xy / field_half_size();
-    let pixel = field_pixel(uv);
+    // The viewer keeps opaque object materials in the forward pass. Their
+    // normal prepass supplies the receiver used by the shared Diffuse target.
+    let object_receiver = in.code == 5u;
+    var pixel: FieldPixel;
+    if object_receiver {
+        pixel = object_pixel(uv);
+    } else {
+        pixel = field_pixel(uv);
+    }
     let receiver = pixel.pbr.world_position.xyz;
     let world_delta = receiver - local_light.light_world.xyz;
     let delta = direction_world_to_view(world_delta);
@@ -179,7 +187,7 @@ fn local_light_fixture(in: FieldVertexOutput) -> LocalLightTest {
     let size = vec2<i32>(textureDimensions(normals));
     let texel = clamp(vec2<i32>(uv * vec2<f32>(size)), vec2(0), size - vec2(1));
     let encoded_normal = textureLoad(normals, texel, 0);
-    let flags = u32(round(encoded_normal.a * 255.0));
+    let flags = select(u32(round(encoded_normal.a * 255.0)), 1u, object_receiver);
     let lookup = local_light.lookup_transform;
     let cosine = clamp(dot(N, -delta * inv_distance), -1.0, 1.0);
     let mapped = cosine * lookup.z + lookup.w;
@@ -207,9 +215,13 @@ fn local_light_fixture(in: FieldVertexOutput) -> LocalLightTest {
     let falloff = fade * fade;
     let primary = local_light.color_radius.rgb * weight;
     let rgb = gate * (falloff * (primary * 0.31830987334251404));
-    let specular = sphere_specular(pixel.frame.p, N, delta, inv_distance, ratio,
-                                   1.0 - encoded_normal.a, falloff);
-    let secondary = local_light.color_radius.rgb * (gate * specular);
+    // Normal prepass does not carry the forward material's gloss.
+    var secondary = vec3(0.0);
+    if !object_receiver {
+        let specular = sphere_specular(pixel.frame.p, N, delta, inv_distance, ratio,
+                                       1.0 - encoded_normal.a, falloff);
+        secondary = local_light.color_radius.rgb * (gate * specular);
+    }
     return LocalLightTest(vec4(min(rgb, vec3(32.0)), 0.0),
                           vec4(min(secondary, vec3(32.0)), 0.0));
 }

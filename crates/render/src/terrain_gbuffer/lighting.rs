@@ -67,6 +67,8 @@ impl Plugin for TerrainLightingPlugin {
         app.insert_resource(FieldPreshading {
             local_light_test: self.local_light_test,
             local_light_fixture,
+            local_light_object_receivers: std::env::var_os("BOTW_AUTHORED_LIGHT_OBJECT_RECEIVERS")
+                .is_some_and(|value| value == "1"),
             ..default()
         })
         .add_systems(PostUpdate, resize_preshading.after(CameraUpdateSystems));
@@ -98,6 +100,7 @@ pub(crate) struct FieldPreshading {
     size: UVec2,
     local_light_test: bool,
     local_light_fixture: bool,
+    local_light_object_receivers: bool,
     local_light_layer1: Option<Handle<Image>>,
 }
 
@@ -284,6 +287,7 @@ fn init_layouts(mut commands: Commands) {
         (
             (0, float()),
             (1, float()),
+            (14, float()),
             (17, uniform_buffer::<LocalLightParams>(false)),
             (18, texture_cube(TextureSampleType::Float { filterable: true })),
             (19, texture_2d(TextureSampleType::Float { filterable: true })),
@@ -560,6 +564,7 @@ fn prepare_lighting(
                     &BindGroupEntries::with_indices((
                         (0, &out.albedo.default_view),
                         (1, &out.normal.default_view),
+                        (14, scene_normals),
                         (17, uniform.binding().unwrap()),
                         (18, &ray.texture_view),
                         (19, &sphere.texture_view),
@@ -769,6 +774,7 @@ fn draw_lighting(
         } else if lights[0].1.is_some() {
             draw_authored_local_lights(
                 &mut render, pipeline, bindings, &out.half, lights, &[Some(layer0), Some(layer1)],
+                shared.local_light_object_receivers,
             );
         } else {
             for (inputs, _) in lights {
@@ -805,6 +811,7 @@ fn draw_authored_local_lights(
     classification: &CachedTexture,
     lights: &[(BindGroup, Option<Rect>)],
     colors: &[Option<RenderPassColorAttachment>],
+    object_receivers: bool,
 ) {
     let mut pass = render.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("field half authored sphere lights (two lobes)"),
@@ -821,7 +828,8 @@ fn draw_authored_local_lights(
     pass.set_bind_group(1, &view.binding_array, &[]);
     let size = classification.texture.size();
     let extent = Vec2::new(size.width as f32, size.height as f32);
-    let class = u32::from(FIELD_CLASS);
+    let first_class = u32::from(FIELD_CLASS);
+    let last_class = u32::from(if object_receivers { FIELD_OBJECT_CLASS } else { FIELD_CLASS });
     for (inputs, scissor) in lights {
         let rect = scissor.expect("authored local-light screen bounds");
         let min = (rect.min * extent).floor().as_uvec2();
@@ -829,7 +837,7 @@ fn draw_authored_local_lights(
         let size = max - min;
         pass.set_scissor_rect(min.x, min.y, size.x, size.y);
         pass.set_bind_group(2, inputs, &[]);
-        pass.draw(0..3, class..class + 1);
+        pass.draw(0..3, first_class..last_class + 1);
     }
 }
 

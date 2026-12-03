@@ -330,6 +330,70 @@ attachment reads at the queried viewer coordinates. Keep the
 raw readbacks as the authority for these class counts.
 [Main-view cloud phase A/B](../../captures/research-figures/wiiu-tarrey-cloud-phase-2315dfa.jpg).
 
+##### Authored sphere lights on forward opaque receivers
+
+Native albedo PixelHistory at (1120,96) and (1092,112)
+identifies the 1,149-index draw E3439 by day and E2291 at night.
+The independent asset has the matching wood primitive in
+`TwnObj_Village_IchikaraLamp_B_01`, instance 802051580.
+The native near-crop Diffuse layer grows by a median linear
+RGB of (2.346, 1.879, 0.936) by day and (2.294, 1.831, 0.916)
+at night after Pre-Shading. Direct per-draw layer-0 readback
+isolates the source. E12616/E10950 change 386/381 texels in
+the half-resolution rectangle x=[544,576), y=[32,64).
+Both centers match the baked `IC_Po_OrangeRamp_I_00` locator
+within 1 mm. In the captured pair the native center illuminates
+the near structure through LightPrePass.
+
+In the independent implementation, the additive sphere shader
+previously used a depth-equal class mask for terrain receivers.
+Set `BOTW_AUTHORED_LIGHT_OBJECT_RECEIVERS=1` along with
+`--authored-local-lights` to submit each scissored locator for
+ordinary opaque object classification as well. The extra class
+reuses the normal prepass and camera depth, then writes the primary
+lobe into the existing shared half-resolution Diffuse buffer. The
+forward shader consumes it through its existing depth/normal-guided
+footprint. The object receiver contributes no secondary lobe because
+its normal prepass has no gloss.
+
+| Same-build Vulkan RGB8 MAE | 4188 field only → objects | 12902 field only → objects |
+| --- | ---: | ---: |
+| Canopy and supports, below 40 m | 39.384 → 10.441 | 52.729 → 15.937 |
+| Whole mixed tile | 26.446 → 13.794 | 25.901 → 10.153 |
+| Far ridge in that tile | 16.493 → 16.763 | 5.652 → 6.225 |
+| Environment | 10.194 → 10.029 | 7.542 → 7.392 |
+
+Both field-only controls reproduce the earlier cloud-registered
+images pixel for pixel. The change recovers most of the local
+warm lighting. The far ridge slightly regresses and the daytime
+underside and nighttime highlights still show differences.
+Keep this path opt-in pending another scene with authored lights
+and a pass-level isolation of the residual. The test neither
+requires a lamp-specific shader nor imports native light attachments.
+
+Local `tarrey-canopy-4cb3cb1` holds the native writer and sphere
+reports, `canopy-receivers-ab.json`, Vulkan logs, and the full
+screenshots. The render crate test run passed 194 tests with
+four ignored. Replacing only Tarrey in the six-frame diagnostic
+with the final registered cloud and receiver arms brings Tarrey
+low-pass environment MAE from 7.862/7.500 to 7.354/5.274. The
+largest shared Tarrey tile is now the right edge at (1248,384),
+followed closely by the foreground at (288,672). The paired
+firebox tile is 9.175/10.430, previously 18.55/23.15 in the
+initial six-image run. This cumulative comparison includes the
+fire, cloud, night Fog01, and receiver changes. The other four
+images are reused from the earlier build in
+`updated-six-score.json`. Whole-pair acceptance is still 0/3.
+[Opaque receiver A/B](../../captures/research-figures/wiiu-tarrey-opaque-light-receiver-ab.png).
+
+The foreground tile x=[288,384), y=[672,720) misses visible
+paving and rock detail in both conditions. All 4,608 native
+pixels in the tile have RT0 class 4. In the earlier viewer
+composite captures only 13 day and 11 night pixels exceed a
+5 cm camera-depth difference. This favors inspecting the
+material/terrain blend and receiver data at matching depth.
+[Remaining Tarrey crops](../../captures/research-figures/wiiu-tarrey-after-opaque-receivers-regions.png).
+
 ##### Hillside right-slope short-grass color control
 
 Run the hillside pair with the cubemap terrain analyzer
