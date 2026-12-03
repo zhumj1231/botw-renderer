@@ -3129,6 +3129,71 @@ and raises the rain cliff ROI from 12.1516 to 20.7396 RGB8
 codes. Keep shared Pre-Shading for the next comparison.
 Local `hillside-preshade-controls.json` stores the image scores.
 
+##### Register cloud state for cubemap capture
+
+Set `BOTW_CLOUD_CAPTURE_CUBE=1` with the existing
+`--cloud-capture-state` fixture. The flag applies the
+registered cloud scalars and offsets to the cubemap dome
+after the live shadow parameters are published. The reduced
+main-view pass still applies the same state to its own copy.
+No cube faces, render targets, or geometry are imported.
+The scalar fixture comes from the original main-view cloud
+draws. Its applicability to the original cube-camera history
+can be checked directly on faces refreshed in the capture.
+
+The 78333 raw face 5 writer chain identifies native cloud
+draws at E1533 and E1537. Export them by setting
+`BOTW_CLOUD_ROUTE=cube` with
+`tools/research/export_wiiu_cloud_state.py`. The resulting
+JSON is byte-identical to the E15291/E15295 main-view
+fixture. This verifies both layers' decoded parameters on
+the face refreshed in this frame. Other faces can retain
+earlier history. The 85916 capture contains no 1,656-index
+cloud draw into a 64–256-pixel cubemap attachment, so its
+viewer registration remains a sensitivity test.
+
+Use the current no-turf hillside baselines. Toggle only the
+flag, in the same Vulkan release executable, with the same
+registered main-view clouds, Camera mask warmup, vegetation
+wind and terrain samplers. The rain control also retains the
+registered player haze and near-rain warmup.
+
+| Environment RGB8 MAE | Live cube clouds | Registered cube clouds |
+| --- | ---: | ---: |
+| 78333 clear | 8.584 | 8.531 |
+| 85916 rain | 5.015 | 4.966 |
+
+The clear 78333 RenderDoc comparison confirms byte-exact
+main-view reduced clouds at E23674 and byte-exact Shadow
+and Fog at E21537. Diffuse changes. On the archived upper
+cliff depth cohort, mean blue in Pre-Shading Diffuse moves
+from 0.11636 to 0.10280, versus 0.06527 in the original.
+Across all six 8×8 cube faces, the arithmetic mean
+blue-to-red ratio moves from 0.5060 to 0.4829, versus
+0.4096 in the original. This ratio cancels a uniform
+exposure scale. Neither metric compares texels in matched
+world directions. The same arithmetic ratio in viewer mip
+0 moves from 0.5301 to 0.5025, which demonstrates that a
+change is already present before filtering.
+
+The first native PS7 sample at E12655 uses LOD 3 for the
+64² source. The viewer helper uses LOD 5 for the 256²
+source. Both sample nominally 8² faces. A second native
+lookup uses `3 * (1 - 0.5 * normal.a)`; the earlier
+shared-input replay found it did not affect the measured
+Pre-Shading Diffuse cohort. Local
+`cube-cloud-ab-stage-scores.json` and
+`cube-cloud-ab-display.json` retain the data.
+
+Starting with registered cube clouds, disable cube feedback
+or use the diffuse-only terrain writer in separate standalone
+runs. The clear/rain environment scores become 8.516/4.947
+without feedback and 8.506/4.951 with diffuse-only terrain.
+These additional gains are small. The clear cliff crop
+changes from 14.631 to 14.650 and 14.657 respectively, so
+neither additional toggle materially closes that ROI. Keep
+the overrides opt-in for the cubemap producer investigation.
+
 #### Snowy daylight cloud phase priority
 
 Run `render_fixed_baselines.ps1 -Frame 142924` in

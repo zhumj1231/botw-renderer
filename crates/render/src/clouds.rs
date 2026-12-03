@@ -9,6 +9,8 @@
 //! the game's own dome meshes instead and drawn like its `cloud` shader,
 //! the same pattern standing in for its textures.
 
+use std::sync::LazyLock;
+
 use asset_format::env::{
     CloudLayer, CloudTextureNumbers, DensitySpot, PaletteCloud, SkyCloudLayer, SkyClouds, Sway,
 };
@@ -1254,6 +1256,7 @@ pub fn update_clouds(
     ),
     cameras: Query<(&GlobalTransform, Option<&bevy::camera::Exposure>), crate::camera::MainCamera>,
     state: SkyState,
+    capture_state: Option<Res<reduced::CloudCaptureState>>,
     (mut shadows, mut now): (ResMut<CloudShadows>, ResMut<CloudsNow>),
     mut domes: Query<(&mut Transform, &MeshMaterial3d<CloudMaterial>), With<CloudDome>>,
     mut materials: ResMut<Assets<CloudMaterial>>,
@@ -1383,6 +1386,14 @@ pub fn update_clouds(
     let towards = sky.main_light;
     if shadows.params.sun.truncate().angle_between(towards) > 0.1_f32.to_radians() {
         shadows.params.sun = towards.extend(0.0);
+    }
+    static REGISTER_CUBE_CLOUDS: LazyLock<bool> = LazyLock::new(|| {
+        std::env::var_os("BOTW_CLOUD_CAPTURE_CUBE").as_deref() == Some("1".as_ref())
+    });
+    // The reduced main view reapplies this same fixture to its own copy.
+    // Keep the live layers published to the cloud shadow projector above.
+    if *REGISTER_CUBE_CLOUDS && let Some(state) = capture_state {
+        state.apply(&mut material);
     }
     if materials.get(&handle) != Some(&material)
         && let Some(mut stored) = materials.get_mut(&handle)

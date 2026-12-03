@@ -2,6 +2,7 @@
 
 Run inside qrenderdoc with BOTW_CLOUD_CAPTURE, BOTW_CLOUD_FRAME, and
 BOTW_CLOUD_STATE_OUT set. Only the listed fixed-camera captures are supported.
+Set BOTW_CLOUD_ROUTE=cube to read the cube-face draws instead of the main view.
 """
 
 import json
@@ -16,6 +17,7 @@ import renderdoc as rd
 
 
 EVENTS = {78333: (15291, 15295), 85916: (13005, 13009)}
+CUBE_EVENTS = {78333: (1533, 1537)}
 ROW_COUNT = 19
 INDEX_COUNT = 1656
 
@@ -70,7 +72,7 @@ def layer_state(replay, event):
     }
 
 
-def export(capture_path, frame):
+def export(capture_path, events):
     capture = rd.OpenCaptureFile()
     replay = None
     try:
@@ -83,7 +85,7 @@ def export(capture_path, frame):
 
         actions = {action.eventId: action for action in actions_below(replay.GetRootActions())}
         result = {}
-        for name, event in zip(("upper", "lower"), EVENTS[frame]):
+        for name, event in zip(("upper", "lower"), events):
             action = actions.get(event)
             if not action or action.numIndices != INDEX_COUNT:
                 raise ValueError(f"expected a {INDEX_COUNT}-index cloud draw at E{event}")
@@ -99,11 +101,15 @@ def main():
     capture = os.environ["BOTW_CLOUD_CAPTURE"]
     frame = int(os.environ["BOTW_CLOUD_FRAME"])
     output = Path(os.environ["BOTW_CLOUD_STATE_OUT"])
-    if frame not in EVENTS:
-        raise ValueError(f"unsupported fixed-camera frame: {frame}")
+    route = os.environ.get("BOTW_CLOUD_ROUTE", "main")
+    if route not in ("main", "cube"):
+        raise ValueError(f"unknown cloud route: {route}")
+    events = (CUBE_EVENTS if route == "cube" else EVENTS).get(frame)
+    if events is None:
+        raise ValueError(f"unsupported fixed-camera frame for the {route} route: {frame}")
     if output.exists():
         raise ValueError(f"cloud state already exists: {output}")
-    result = export(capture, frame)
+    result = export(capture, events)
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, indent=2, allow_nan=False)

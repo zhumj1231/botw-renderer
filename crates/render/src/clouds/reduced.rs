@@ -156,7 +156,7 @@ impl CloudCaptureState {
         Ok(state)
     }
 
-    fn apply(&self, material: &mut CloudMaterial) {
+    pub(super) fn apply(&self, material: &mut CloudMaterial) {
         let layers = [
             (&self.upper, &mut material.params.upper, &mut material.light.upper),
             (&self.lower, &mut material.params.lower, &mut material.light.lower),
