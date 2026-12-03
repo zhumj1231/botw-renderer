@@ -518,12 +518,47 @@ and packed vertex bytes also match in these draws. The
 full 256-block prefix needs 258 candidates. DrawStone still
 needs independent per-cell submission and a live renderer pass.
 
+`cargo bake --only grass` now exports `grass/stone.ktx2`
+using the authored levels from Terrain.Tex1 and Terrain.Tex2.
+All 54 layer-level subresources in the KTX2 match native 4188
+E5132 PS slot 3 byte for byte. This checks the standard bake
+output in addition to the earlier mip 0 deswizzle experiment.
+
+The vtable slot at `+0xf4` resolves to `0x0390934c`. In the
+short-cell path, the caller forms a distance-dependent multiplier
+from the quantized distance at cell offset `+0x10`, with an
+override to 1 for input types 2 through 5. It multiplies that
+value by the result of `0x035af91c` at `0x03908474`. The
+`0x03908aec` call supplies the result in `f1` and sentinel
+`0xffff` in `r6` for whole-template mode. That mode submits
+`trunc(256 * ratio) * 60` indices for type 4 at `0x03909940`.
+The bin and prebuilt-list branches have separate code paths.
+The helper reads flags at cell `+0x08` and follows the pointer
+at `+0x0c` to a summary with terrain/material attributes.
+This identifies the input record and final count math.
+Reconstructing that summary from baked terrain and predicting
+the 35 observed counts remain open.
+
+The 4188 E5132 output merger binds slots 0, 1 and 3 with formats
+`R8G8_UNORM`, `R8G8B8A8_SRGB` and `R8G8B8A8_UNORM`.
+They are the same attachments as the main terrain draw E5934.
+The PS writes RT0 R = 4/255 and G = PS row 1.z, observed as
+96/255 for E5132. RT1 RGB is `Sem0.rgb * FlowerStoneAlb.rgb`
+with alpha 0, using the atlas layer from PS row 0.w. RT3 XYZ
+is the encoded view normal from `Sem2.xyz`. RT3 alpha contains
+`(4 * floor(dot(RT1_linear, vec3(0.298912, 0.586611, 0.114478))
+* PS_row2.w * 191.25) + 1) / 255` before UNORM conversion.
+The RGB in the texture sample register is overwritten before
+the RT0 export.
+
 For offline replay, the local `tarrey-stone-inputs-4be0592`
 directory contains `native-4188.json`, `native-12902.json`,
 `stone-height-quantization.json`,
 `independent-baked-stone-height.json`, `stone-atlas-parity.json`,
 and `rpx-stone-template-parity.json`. The 4188 holdout is in
-`rpx-stone-template-holdout.json`.
+`rpx-stone-template-holdout.json`. The source-to-KTX2 and
+attachment checks are in `stone-bake-mip-parity.json`
+and `stone-mrt-4188.json`.
 [Native stone counts by 3 m cell](../../captures/research-figures/wiiu-tarrey-drawstone-cells.png).
 
 ##### Hillside right-slope short-grass color control

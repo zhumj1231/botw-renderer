@@ -48,10 +48,15 @@ pub fn bake(roots: &ContentRoots, out: &Path) -> Result<(), String> {
         .to_ktx2()
         .map_err(|e| e.to_string())?;
     asset_format::write(&out.join(paths::GRASS_TUFT), &bytes).map_err(|e| e.to_string())?;
-    if let Some(cross) = load_texture_with_mips(roots, "FlowerCrossAlb")
-        .map_err(|e| format!("FlowerCrossAlb: {e}"))?
-    {
-        crate::sky::write_texture(&cross, &out.join(paths::GRASS_CROSS))?;
+    for (name, asset) in [
+        ("FlowerCrossAlb", paths::GRASS_CROSS),
+        ("FlowerStoneAlb", paths::GRASS_STONE),
+    ] {
+        if let Some(texture) =
+            load_texture_with_mips(roots, name).map_err(|e| format!("{name}: {e}"))?
+        {
+            crate::sky::write_texture(&texture, &out.join(asset))?;
+        }
     }
 
     let materials = load_terrain_model_materials(roots, GRASS_MODEL)

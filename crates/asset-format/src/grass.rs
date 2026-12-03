@@ -9,6 +9,7 @@
 //! grass/blade.ktx2          GrassAlb as the game stores it (level 0)
 //! grass/tuft.ktx2           GrassCrossAlb: RGBA8 sRGB, level 0 decoded,
 //!                           mips rebuilt keeping its alpha coverage
+//! grass/stone.ktx2          FlowerStoneAlb: six BC1 sRGB array layers
 //! grass/tera_grass.ron      TeraGrass
 //! grass/hidden/<quarter>.bin  HiddenQuarter, one per 500 m quarter tile
 //! ```

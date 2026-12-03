@@ -62,6 +62,19 @@ def packed_stones(seed, blocks):
     raise ValueError("insufficient unique stone roots")
 
 
+def audit_submission(at, table):
+    # The short-cell loop applies the density helper before the virtual draw.
+    assert at("2I", 0x03908474) == (0x4BCA74A9, 0xEF9C0072)
+    assert at("I", table + 0xF4)[0] == 0x0390934C
+    assert at("2I", 0x03908AC8) == (0x800A00F4, 0xFC20E090)
+    assert at("3I", 0x03908AE4) == (0x38C0FFFF, 0x7FA8EB78, 0x4E800421)
+    # The no-bin path truncates capacity * ratio, then scales by 3 * triangles.
+    assert at("2I", 0x039094E4) == (0xECC007F2, 0xFD20301E)
+    assert at("4I", 0x0390991C) == (0xA1880002, 0x7C09FA2E, 0x7D4A61D6, 0x1CCA0003)
+    assert at("I", 0x03909940)[0] == 0x4802008D
+    assert at("3I", 0x035B0140) == (0xC1A83F04, 0xC0083F00, 0xED6A0378)
+
+
 def audit(rpx, readbacks, packed_readbacks):
     sections = parse_sections(rpx.read_bytes())
 
@@ -74,6 +87,7 @@ def audit(rpx, readbacks, packed_readbacks):
     table = 0x103387C0
     assert at("I", table + 0xEC)[0] == 0x03911148
     assert at("3I", table + 0x104)[::2] == (0x0390DD44, 0x0390E2C8)
+    audit_submission(at, table)
     seed, capacity, stride, topology = at("4I", 0x10337F54 + 4 * 0x1C)
     vertices, triangles = at("2H", topology)
     assert (seed, capacity, stride, vertices, triangles) == (0x41234567, 256, 12, 12, 20)
@@ -118,6 +132,9 @@ def audit(rpx, readbacks, packed_readbacks):
         "triangles_per_block": triangles,
         "vertex_writer": "0x0390dd44",
         "index_writer": "0x0390e2c8",
+        "draw_method": "0x0390934c",
+        "whole_template_draw_call": "0x03909940",
+        "density_helper": "0x035af91c",
         "readbacks": checked,
         "packed_readbacks": packed_checked,
     }
