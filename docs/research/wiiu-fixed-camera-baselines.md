@@ -198,12 +198,102 @@ were found through the regular static/dynamic map loader.
 The baked object placement files currently omit `!Parameters`,
 so the initial state must be carried from the raw map to the
 runtime without guessing it from the model name or position.
-The bake currently admits placed actor users through
-`plays_container_always`. That filter must account for
-keys consumed by the actor-state route before an ELink-only
-rebake can supply this effect at runtime.
+The older bake admitted placed actor users through the
+`Always` container filter. Adding the actor-state route
+also requires admitting the users of its authored keys.
 The local `six-frame-registered-repeat` folder has both runs,
 `scores.json` and `paired-priority-crops.jpg`. Acceptance is 0/3.
+
+##### Authored placement starts the cooking fire
+
+The ELink bake now retains `InitBurnState=true` for modeled
+actors in the baked cells whose ELink user has a root
+`Chemical_Fire` key. It stores the actor name and placement
+HashId. On object spawn the renderer adds that key as a
+persistent effect and uses the actor's transform. Older
+`effects/elink.ron` files still load. For new initial state data,
+rebake `--only elink` if the effect file is already indexed.
+Otherwise use `--only effects,elink`. Neither step needs to
+rebake terrain or models. This path supports authored initial
+state. The original gameplay activation and extinguishing
+logic still needs a source-backed implementation.
+
+Frozen screenshots warm the placed fire with a seed derived
+from the placement and ELink call. The sample duration is
+the longest authored emitter lifetime, capped at 480 ticks.
+The Tarrey CookSet warms once for 45 ticks and produces 116
+particles in both conditions. This is a deterministic
+screenshot policy. The interactive path advances by scene time.
+The Distorted Alpha path is selected by the exact authored
+program hashes, switch values and texture availability.
+`BOTW_PARTICLE_DISTORTED_ALPHA=0` selects the generic shader
+for comparison. The depth-prepass requirement is unchanged.
+
+| Arm | Day fire-body RGB8 MAE | Night fire-body RGB8 MAE | Day ground RGB8 MAE | Night ground RGB8 MAE | Environment day / night |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original viewer ELink bake | 33.739 | 44.303 | 10.448 | 14.266 | 11.6675 / 10.2076 |
+| Initial state and generic shader | 23.061 | 30.441 | 7.947 | 10.480 | 11.4805 / 9.9878 |
+| Initial state and Distorted Alpha | 19.787 | 18.980 | 5.296 | 5.771 | 11.4127 / 9.8880 |
+
+These are same-build Vulkan shots with warm precipitation,
+observed moisture, clipmap height and the cube-terrain
+analyzer. They use no hand-authored CookSet fixture or
+position. The independent repeats of the Distorted Alpha arm
+are pixel-identical to the first render in both frames.
+Rebuilding with Distorted Alpha enabled by default and leaving
+the environment override unset gives the same fire crop in
+both frames. The full night image matches exactly. The day
+image differs at one pixel at (389,204), away from the fire.
+An additional night screenshot with the scene clock advancing
+shows the same authored fire without the frozen warmup.
+The largest paired low-pass residual now covers the skyline
+tile `[1056,1152) × [0,96)`, at 15.339/20.007 RGB8 codes.
+The fire shape, sparks, lower geometry and skyline still
+differ. The whole-pair acceptance remains 0/3.
+
+The local `tarrey-init-burn-16e9816` folder contains the compared
+shots, logs, verified old and updated ELink files, image scores,
+repeat score and comparison sheet. The ELink-only bake identifies
+additional FireWood and SignalFireWood actors with initial fire
+but reports four unbaked effect sets for those users. The
+on-screen validation here covers CookSet.
+
+##### Authored object light receivers with placement-driven fire
+
+Keep the new ELink bake and both fixed cameras. Enable the
+same 42 authored lights with the scene's occlusion bake in
+both arms. Toggle only `-AuthoredLightObjectReceivers`.
+The object receivers use the existing shared half-resolution
+Diffuse buffer. They improve both exposure conditions.
+
+| Display RGB8 MAE | 4188 field only → field + objects | 12902 field only → field + objects |
+| --- | ---: | ---: |
+| Top skyline x=[1056,1152), y=[0,96) | 16.284 → 9.403 | 20.654 → 12.417 |
+| Lamp canopy x=[1088,1152), y=[96,160) | 15.100 → 10.136 | 16.476 → 11.374 |
+| Environment | 11.4150 → 11.0555 | 9.8142 → 9.5646 |
+
+With both paths enabled, the largest residual common to the
+pair moves to the near foreground tile
+`[288,384) × [672,720)`, at low-pass MAE 10.012/9.408.
+The side-by-side shows incomplete paving and absent DrawStone.
+These runs omit the separate pavement overlap experiment
+and the measured-cell stone fixture. The receiver switch
+remains opt-in pending validation with visible authored lights
+in another scene. The local `skyline-light-receivers` directory
+contains both two-frame arms and the advancing-clock smoke
+test. Acceptance remains 0/3.
+
+With the object receivers and initial fire held on, adding
+`-TerrainObjectOverlap` alone changes the foreground tile's
+RGB8 MAE from 12.917 to 10.045 by day and 12.946 to 10.806
+at night. Environment MAE moves 11.0555 → 10.9043 and
+9.5646 → 9.4308. The overlap restores paving without the
+measured-cell stone fixture. With these three controls the
+two highest paired low-pass tiles are at (576,0) and (384,0).
+Their day/night scores are 9.749/9.402 and 12.753/9.387.
+The next pass isolation should distinguish the broad sky
+and cloud residual from the remaining stone coverage.
+See local `foreground-overlap/scores.json`.
 
 ##### Same-build visual residual ranking (2315dfa)
 

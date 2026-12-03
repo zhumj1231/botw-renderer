@@ -15,6 +15,7 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
+use bevy::time::Virtual;
 
 use super::draw::Extra;
 use super::draw::{
@@ -157,6 +158,7 @@ fn set_params(
 pub fn run_sets(
     mut commands: Commands,
     real: Res<Time>,
+    virtual_time: Res<Time<Virtual>>,
     settings: Res<super::EffectRenderSettings>,
     mut library: ResMut<EffectLibrary>,
     mut runtime: ResMut<EffectRuntime>,
@@ -168,6 +170,7 @@ pub fn run_sets(
         Option<&super::FieldHazePlusProbe>,
         Option<&CameraWeatherEffect>,
         Option<&super::EffectWarmTicks>,
+        Option<&super::InitiallyBurningEffect>,
     )>,
     draws: Query<&EmitterDraw>,
     mut uploads: ResMut<super::upload::EffectUploads>,
@@ -206,7 +209,7 @@ pub fn run_sets(
     uploads.0.clear();
     let env = stream_out_env(&mut runtime, grass_wind.as_deref(), frames);
     let (mut emitter_count, mut particle_count) = (0, 0);
-    for (entity, set, transform, run, field_haze_probe, camera_effect, warm_ticks) in &mut sets {
+    for (entity, set, transform, run, field_haze_probe, camera_effect, warm_ticks, burning) in &mut sets {
         let camera_precipitation =
             matches!(camera_effect, Some(CameraWeatherEffect::Precipitation));
         let warm_camera_effect = camera_effect.is_some() && warm_precipitation.is_some();
@@ -227,8 +230,11 @@ pub fn run_sets(
                 commands.entity(entity).despawn();
                 continue;
             };
-            let should_warm =
-                field_haze_probe.is_some_and(|probe| probe.warm) || warm_camera_effect;
+            // Frozen captures represent a scene already loaded at a fixed time.
+            let frozen_burn = burning.filter(|_| virtual_time.is_paused());
+            let should_warm = field_haze_probe.is_some_and(|probe| probe.warm)
+                || warm_camera_effect
+                || frozen_burn.is_some();
             let mask_warmup = (warm_camera_effect && set.set.as_ref() == "VolumeMaskAdd01test")
                 .then(camera_mask_warmup)
                 .flatten();
@@ -268,7 +274,9 @@ pub fn run_sets(
                 .emitters
                 .iter()
                 .any(|emitter| emitter.params.custom_switches[1] & 0x40 != 0);
-            let set_random = runtime.random.next();
+            let mut burn_random = frozen_burn.map(|burn| SeadRandom::new(burn.0));
+            let random = burn_random.as_mut().unwrap_or(&mut runtime.random);
+            let set_random = random.next();
             let mut params = set_params(set, field_haze_probe, camera_effect);
             if let Some((_, seed)) = mask_warmup {
                 params.initial_lcg_seed = Some(seed);
@@ -294,7 +302,7 @@ pub fn run_sets(
                 matrix,
                 params,
                 tables.clone(),
-                &mut runtime.random,
+                random,
                 set_random,
             );
             if let Some(warmup) = warmup {
@@ -720,7 +728,7 @@ fn gpu_for(
         && p.custom_switches == [0, 16]
         && p.vertex_program == "605aea28394d377780d2f82f938014e22ccc23fe"
         && p.pixel_program == "3df8378c3bc0363ba7331bd25525ea08ef8a6252"
-        && std::env::var_os("BOTW_PARTICLE_DISTORTED_ALPHA").as_deref() == Some("1".as_ref())
+        && std::env::var_os("BOTW_PARTICLE_DISTORTED_ALPHA").as_deref() != Some("0".as_ref())
     {
         draw.shape.w = 4;
     }

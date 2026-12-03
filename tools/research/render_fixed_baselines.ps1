@@ -159,7 +159,7 @@ try {
         if ($TarreyEffectProbe) {
             $isTarrey = $id -in 4188, 12902
             $env:BOTW_AUTHORED_EFFECT_PROBE = if ($isTarrey) { $TarreyEffectProbe } else { $null }
-            $env:BOTW_PARTICLE_DISTORTED_ALPHA = if ($isTarrey -and $DistortedParticleAlpha) { '1' } else { $null }
+            $env:BOTW_PARTICLE_DISTORTED_ALPHA = if ($isTarrey -and $DistortedParticleAlpha) { '1' } else { '0' }
             if ($isTarrey) {
                 $frameLabel += if ($DistortedParticleAlpha) { '-effect-distorted' } else { '-effect-generic' }
             }

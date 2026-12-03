@@ -14,12 +14,15 @@
 //! carries the condition its parent selects it by. Triggers name the
 //! entry they start.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 /// `effects/elink.ron`.
 pub const ELINK: &str = "effects/elink.ron";
+
+/// The fire key requested on an actor's own user when it is burning.
+pub const CHEMICAL_FIRE: &str = "Chemical_Fire";
 
 /// The ELink subset the renderer plays.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -29,9 +32,11 @@ pub struct ElinkDb {
     /// Effect-only actors on the map whose user plays a container by its
     /// key `Always` (the distant weather: `Rain_Distance` …), placed.
     pub placed: Vec<PlacedUser>,
-    /// Actors with models in the baked cells whose user plays a container
-    /// by `Always`: actor name → user.
+    /// Actors with models and supported keys in the baked cells: actor name → user.
     pub actor_users: BTreeMap<String, String>,
+    /// Placements whose map unit sets `InitBurnState`, by actor name and hash ID.
+    #[serde(default)]
+    pub initial_burning: BTreeMap<String, BTreeSet<u32>>,
 }
 
 /// A placed actor and the user it plays.

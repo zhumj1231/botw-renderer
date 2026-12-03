@@ -11,6 +11,8 @@
 //! source, every frame) and whose live parameters follow their curves.
 //! A trigger whose condition fails, or a switch that picks another child,
 //! fades what it started (`EffectSet::fading`).
+//! Modeled actors whose map placement starts burning play their user's
+//! Chemical_Fire key while the actor is resident.
 //!
 //! One-off plays: [`PlayElinkKey`] (a user's key once at a place); the
 //! lightning's requests become the `Chemical` user's keys (§5.1).
@@ -20,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use asset_format::elink::{
-    Asset, CallKind, Compare, Condition, ContainerKind, ElinkDb, Param, PlacedUser, PropertyRef,
+    Asset, CHEMICAL_FIRE, CallKind, Compare, Condition, ContainerKind, ElinkDb, Param, PlacedUser, PropertyRef,
     User, Value,
 };
 use asset_format::env::WEATHERS;
@@ -30,7 +32,8 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 
 use super::{
-    CameraWeatherEffect, EffectLibrary, EffectOwner, EffectSet, FieldHazePlusProbe, PlayerHazeSource,
+    CameraWeatherEffect, EffectLibrary, EffectOwner, EffectSet, FieldHazePlusProbe,
+    InitiallyBurningEffect, PlayerHazeSource,
 };
 use crate::camera::MainView;
 use crate::grass::buffer::SeadRandom;
@@ -500,6 +503,7 @@ struct Io<'a, 'w, 's> {
     source: Source,
     owner: Option<Entity>,
     field_haze: Option<FieldHazePlusProbe>,
+    initial_burn_seed: Option<u32>,
     commands: &'a mut Commands<'w, 's>,
     /// Effect sets that exist.
     existing: &'a HashSet<Entity>,
@@ -670,6 +674,9 @@ impl Io<'_, '_, '_> {
             ));
             if let Some(owner) = self.owner {
                 entity.insert(EffectOwner(owner));
+            }
+            if let Some(seed) = self.initial_burn_seed {
+                entity.insert(InitiallyBurningEffect(seed ^ (call as u32).rotate_left(16)));
             }
             if self.user_name == "Camera" && file == asset_format::effects::RESIDENT {
                 match asset.set.as_ref() {
@@ -863,6 +870,8 @@ enum RootKind {
     /// An always trigger or a key played all the time: made again when
     /// it ends (`AlwaysTriggerCtrl`).
     Loop(usize),
+    /// The actor's chemical fire is already active when the map loads.
+    InitialBurn { call: usize, seed: u32 },
     /// FieldEnvEffect is explicitly gated; it is not an always trigger.
     FieldHaze(usize),
     VolumeDust(usize),
@@ -991,6 +1000,7 @@ impl Instance {
             source: self.source,
             owner: self.owner,
             field_haze: self.field_haze,
+            initial_burn_seed: None,
             commands,
             existing,
             library,
@@ -1000,6 +1010,10 @@ impl Instance {
             fades,
         };
         for root in &mut self.roots {
+            io.initial_burn_seed = match root.kind {
+                RootKind::InitialBurn { seed, .. } => Some(seed),
+                _ => None,
+            };
             let wanted = match root.kind {
                 RootKind::Property(i) => {
                     let trigger = &user.property_triggers[i];
@@ -1011,7 +1025,7 @@ impl Instance {
                         _ => false,
                     }
                 }
-                RootKind::Loop(_) => true,
+                RootKind::Loop(_) | RootKind::InitialBurn { .. } => true,
                 RootKind::FieldHaze(_) => camera_effects.field_haze,
                 RootKind::VolumeDust(_) => camera_effects.volume_dust,
                 RootKind::VolumeFog(_) => camera_effects.volume_fog,
@@ -1020,6 +1034,7 @@ impl Instance {
             };
             let call = match root.kind {
                 RootKind::Property(i) => user.property_triggers[i].call,
+                RootKind::InitialBurn { call, .. } => call,
                 RootKind::Loop(c)
                 | RootKind::FieldHaze(c)
                 | RootKind::VolumeDust(c)
@@ -1303,10 +1318,10 @@ fn evaluate(
         }
     }
 
-    // Objects with models that play a container by `Always`.
+    // Modeled actors carry their Always roots and their placement's initial fire state.
     let mut seen = HashSet::new();
     for (entity, object, transform) in &objects {
-        let Some(user) = db.actor_users.get(&*object.0) else {
+        let Some(user_name) = db.actor_users.get(&*object.0) else {
             continue;
         };
         seen.insert(entity);
@@ -1314,10 +1329,25 @@ fn evaluate(
             instance.source = Source::at(transform);
             continue;
         }
-        let Some(always) = db.users.get(user).and_then(|u| u.key("Always")) else {
+        let Some(user) = db.users.get(user_name) else {
             continue;
         };
-        let mut instance = Instance::new(user, Source::at(transform), vec![RootKind::Loop(always)]);
+        let mut roots = Vec::new();
+        roots.extend(
+            user.key("Always")
+                .filter(|&call| matches!(user.calls[call].kind, CallKind::Container(_)))
+                .map(RootKind::Loop),
+        );
+        if db.initial_burning.get(&*object.0).is_some_and(|ids| ids.contains(&object.1)) {
+            roots.extend(user.key(CHEMICAL_FIRE).map(|call| RootKind::InitialBurn {
+                call,
+                seed: object.1,
+            }));
+        }
+        if roots.is_empty() {
+            continue;
+        }
+        let mut instance = Instance::new(user_name, Source::at(transform), roots);
         instance.owner = Some(entity);
         state.objects.insert(entity, instance);
     }

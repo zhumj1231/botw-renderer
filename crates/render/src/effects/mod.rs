@@ -185,6 +185,10 @@ struct AuthoredEffectProbe {
 #[derive(Component)]
 pub(super) struct EffectWarmTicks(i32);
 
+/// A persistent effect already active when the map loads.
+#[derive(Component)]
+pub(super) struct InitiallyBurningEffect(pub u32);
+
 pub(crate) fn install_authored_effect_probe(
     app: &mut App,
     path: &std::path::Path,

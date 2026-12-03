@@ -2,10 +2,9 @@
 //! evaluates — the camera's (`Camera`: rain, snow, thunder, wind,
 //! sandstorm, haze, volume masks), the chemical one's (`Chemical`:
 //! lightning), the player controller's (`Player_GameRom`, localized
-//! field haze), and those of the map's actors that play a container by their
-//! key `Always` (the distant weather: `Rain_Distance` …), with where those
-//! actors stand. Reads what the `effects` step wrote (which effect files
-//! are baked) and the ELink database itself.
+//! field haze), and those of the map's actors that play an `Always` container
+//! (such as distant weather) or start in the burning state. Reads placed
+//! actors, the effect index written by the `effects` step and the ELink database.
 //!
 //! The database is read here from its bytes (`botw_formats::xlink` stays
 //! as the original format parser has it and reads only call tables and parameters):
@@ -22,7 +21,7 @@ use std::sync::Arc;
 use asset_format::effects::{self as fx, EffectIndex};
 use asset_format::elink::{
     Asset, AssetParams, Call, CallKind, Compare, Condition, Container, ContainerKind, Curve,
-    ElinkDb, Param, PlacedUser, PropertyRef, PropertyTrigger, Spread, User, Value,
+    ElinkDb, Param, PlacedUser, PropertyRef, PropertyTrigger, Spread, User, Value, CHEMICAL_FIRE,
 };
 use asset_format::objects::{PlacedActors, all_cells};
 use asset_format::paths;
@@ -106,19 +105,30 @@ pub fn bake(roots: &ContentRoots, out: &Path) -> Result<(), String> {
         .collect();
     let looked_up = parallel(&names, |name| actor_user(&packs, name));
     let mut actor_users = BTreeMap::new();
+    let mut modeled_users = BTreeMap::new();
     for (name, found) in names.iter().zip(looked_up) {
         let (user, has_models) = found.map_err(|e| format!("actor {name}: {e}"))?;
-        if db.plays_container_always(&user)? {
+        if has_models {
+            modeled_users.insert(name.clone(), user.clone());
+        }
+        if db.has_root_call(&user, "Always", true)? {
             actor_users.insert(name.clone(), (user, has_models));
         }
     }
     let mut in_reach = BTreeSet::new();
+    let mut in_reach_ids = BTreeMap::<String, BTreeSet<u32>>::new();
     if let Ok(objects) =
         asset_format::read_ron::<asset_format::objects::ObjectIndex>(&out.join(paths::OBJECT_INDEX))
     {
         for cell in &objects.cells {
             let placed: PlacedActors = asset_format::read_ron(&out.join(paths::object_cell(cell)))
                 .map_err(|e| e.to_string())?;
+            for actor in &placed.actors {
+                in_reach_ids
+                    .entry(placed.name(actor).to_owned())
+                    .or_default()
+                    .insert(actor.hash_id);
+            }
             in_reach.extend(placed.names);
         }
     }
@@ -140,6 +150,29 @@ pub fn bake(roots: &ContentRoots, out: &Path) -> Result<(), String> {
         if *has_models && in_reach.contains(name) {
             out_db.actor_users.insert(name.clone(), user.clone());
         }
+    }
+    // Initial fire belongs to an individual placement, not every instance of
+    // an actor. Only keep placements present in the already baked cells.
+    for actor in &map_actors {
+        if actor.params.get("InitBurnState").map(String::as_str) != Some("true")
+            || !in_reach_ids
+                .get(&actor.name)
+                .is_some_and(|ids| ids.contains(&actor.hash_id))
+        {
+            continue;
+        }
+        let Some(user_name) = modeled_users.get(&actor.name) else {
+            continue;
+        };
+        if !db.has_root_call(user_name, CHEMICAL_FIRE, false)? {
+            continue;
+        }
+        out_db.actor_users.insert(actor.name.clone(), user_name.clone());
+        out_db
+            .initial_burning
+            .entry(actor.name.clone())
+            .or_default()
+            .insert(actor.hash_id);
     }
     let mut wanted: BTreeSet<String> = SYSTEM_USERS.iter().map(|s| s.to_string()).collect();
     wanted.extend(out_db.placed.iter().map(|p| p.user.clone()));
@@ -396,15 +429,17 @@ impl<'a> Db<'a> {
         }))
     }
 
-    /// Whether `user`'s top-level key `Always` is a container.
-    fn plays_container_always(&self, user: &str) -> Result<bool, String> {
+    /// Test the call header without decoding assets and conditions.
+    fn has_root_call(&self, user: &str, key: &str, container_only: bool) -> Result<bool, String> {
         let Some(l) = self.layout(user)? else {
             return Ok(false);
         };
         for i in 0..l.num_calls {
             let at = l.calls + 0x20 * i;
             let parent = self.r.u32(at + 12)? as i32;
-            if parent < 0 && self.r.u16(at + 6)? & 1 != 0 && self.name(self.r.u32(at)?)? == "Always"
+            if parent < 0
+                && (!container_only || self.r.u16(at + 6)? & 1 != 0)
+                && self.name(self.r.u32(at)?)? == key
             {
                 return Ok(true);
             }
