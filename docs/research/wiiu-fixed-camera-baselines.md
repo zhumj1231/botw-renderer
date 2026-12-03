@@ -498,18 +498,32 @@ descriptor at `0x10337fc4` specifies default seed `0x41234567`,
 capacity 256 blocks and stride 12 B per vertex. The virtual
 vertex and index writers are `0x0390dd44` and `0x0390e2c8`.
 The static index writer emits four rings of five triangles.
-[verify_drawstone_index_writer.py](../../tools/research/verify_drawstone_index_writer.py)
-takes the updated RPX followed by optional raw little-endian
-u16 index streams. It independently reproduces all 16,440
-indices from the six foreground draws. The seeded vertex
-writer and per-cell submitted count still require validation.
-The current renderer omits these stone draws.
+The shared template setup uses 25 RNG words per candidate,
+including the caller's initial selector draw. Center coordinates
+use Box–Muller samples, a scale of 1/6 and bias of 0.5 before
+UNORM8 packing. The remaining packed random fields use
+integer multiply-high. Duplicate packed roots on the wrapped
+128 × 128 occupancy grid are rejected after consuming their
+words. The verifier uses the fixed signed normal axis ordering
+observed in the captures. The executable builds that normal
+table at runtime, so its initializer is still unverified.
+
+[verify_drawstone_template.py](../../tools/research/verify_drawstone_template.py)
+takes the updated RPX, optional raw little-endian u16 index
+streams and optional `--packed` vertex readbacks. It reproduces
+all 16,440 indices and 39,456 vertex bytes from the six
+foreground draws. E5138, E5189 and E5195 are separate native
+4188 holdout draws of 71, 209 and 256 blocks. All indices
+and packed vertex bytes also match in these draws. The
+full 256-block prefix needs 258 candidates. DrawStone still
+needs independent per-cell submission and a live renderer pass.
 
 For offline replay, the local `tarrey-stone-inputs-4be0592`
 directory contains `native-4188.json`, `native-12902.json`,
 `stone-height-quantization.json`,
 `independent-baked-stone-height.json`, `stone-atlas-parity.json`,
-and `rpx-stone-index-parity.json`.
+and `rpx-stone-template-parity.json`. The 4188 holdout is in
+`rpx-stone-template-holdout.json`.
 [Native stone counts by 3 m cell](../../captures/research-figures/wiiu-tarrey-drawstone-cells.png).
 
 ##### Hillside right-slope short-grass color control
