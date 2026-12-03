@@ -555,6 +555,77 @@ Local evidence: `viewer-field-triangle-validation.json`,
 `left-snowbank-current`. This controls the geometric source
 only. Whole-pair acceptance remains 0/3.
 
+Near-only tessellation keeps the native inner patch footprint
+at 62.5 m and increases density only in intersecting LOD7/8 viewer
+quadrants. The other quadrants retain the usual grid. The frozen
+snow camera selects the same four quadrants of one LOD7 tile in
+both conditions. These four use 252 quads per tile edge; water
+height sampling remains on the control. The left tile low-pass MAE
+changes 7.683 → 9.104 at night and 6.048 → 4.597 by day.
+Environment MAE changes 4.094 → 4.529 and 5.571 → 5.709.
+The localized change reproduces the day benefit and preserves
+the night regression, so the prototype was removed. Reproduction
+is in local `inner-grid.patch`, `run-inner-grid-ab.ps1` and
+`mesh-overlap-ab.json`.
+
+To characterize additions at layer 5, subtract the wrapped
+layer-4 prediction from captured L5 M0, then rotate the diagnostic
+image to the camera window seam. More than one R16 code differs at
+182,230 texels in 4188, 420,931 in 78333 and 244,764 in 142924,
+out of 1,048,576 in each. Snow has large contiguous blocks
+where almost every texel agrees within one code, adjacent to
+regions with structured differences. All three have more than
+rounding noise. The local absolute atlas maps preserve the
+cohort and layout. They contain no update timing.
+
+In a 120 m square centered on the eye, a direct baked LOD7
+texel-center lookup and the native layer-4 upsample give the
+following L5 errors. The baked lookup uses independent assets.
+The upsample is a diagnostic using the captured native parent.
+
+| Frame | Native parent upsample MAE (R16 codes) | Baked LOD7 field MAE (R16 codes) |
+| --- | ---: | ---: |
+| 4188 | 10.717 | 3.079 |
+| 78333 | 2.581 | 1.613 |
+| 142924 | 2.348 | 7.068 |
+
+A single replacement with either source cannot explain the three
+holds. To recover the update policy, compare moving-camera captures
+that cross a layer-5 window boundary or trace the update's CPU-side
+tile selection. Local evidence is in
+`L5-parent-source-comparison.json` and the three
+`L5-parent-residual-*.png` heatmaps under `left-snowbank-current`.
+
+##### Next paired residual relative to the snowbank
+
+Using the current registered controls for diagnosis, the strongest
+shared low-pass tile across the three pairs is the right edge of
+Tarrey at `[1248,1280) × [384,480)`. It scores 11.04 / 9.62
+RGB8. The adjacent fence scores 9.07 / 9.35 and the firebox tile
+8.71 / 10.26. In older retained stage snapshots, 2,586 / 2,584
+right-edge pixels and 7,487 / 7,497 adjacent-fence pixels have class
+4 in the native field buffer and class 0 in the view's early field
+buffer. The viewer's forward objects can still write those pixels
+later. Read the actual last depth and HDR writers before attributing
+the gap to PBR material, lighting or missing coverage. These stage
+snapshots predate the latest combined Camera volume and fire control.
+See local `tarrey-right-residual.jpg`, `paired-right-retained-stages.json`
+and `paired-priority-after-inner-grid.json`.
+A 25-point native prefix trace at this right edge and fence finds
+the same ordered-index digests by day and night. Five digests
+match unique local baked primitives. At 18 points the last native
+field depth writer is the house `TwnObj_Village_IchikaraHouse_A_03`
+or nearby lamp `TwnObj_Village_IchikaraLamp_B_01`. The house
+writers are Fence_100 and the Base_10 / Base_Floor primitives,
+with wood materials HatenoFence_B and IchikaraHouse_G/D/C.
+In the right-edge tile specifically, 12 of the 15 grid points
+belong to Base_10 or Base_Floor, and three to terrain.
+The digest confirms the baked mesh identities.
+Current viewer material and lighting equivalence is open.
+The point grid, EIDs and material map are local in
+`right-edge-native-*/ownership.json` and
+`tarrey-right-glb-owners.json`.
+
 ##### Same-build visual residual ranking (2315dfa)
 
 All six presented images were rendered with Vulkan build `2315dfa`.
