@@ -148,6 +148,75 @@ before deciding visual acceptance. A supplied
 separately and can exclude it from the environmental diagnostics.
 The usual environment and full-frame results are still reported.
 
+##### Same-build visual residual ranking (2315dfa)
+
+All six presented images were rendered with Vulkan build `2315dfa`.
+The environment mask retains 649,800 pixels per frame. The optional
+`score_fixed_baselines.py --lowpass` report smooths the signed RGB8
+residual with a Gaussian of σ = 4 px, normalizes by the unmasked filter
+support, and drops pixels with support below 95%. It compares 96 px
+tiles with at least 70% retained coverage. Rank tiles by the lower of
+the two frame MAEs to find regions with appreciable error in both
+conditions. Isolated features can still dominate a tile. Inspect the
+source and viewer images to identify its contents before attributing
+the difference to a pass.
+
+| Frame | Environment MAE (RGB8) | Low-pass MAE (RGB8) | Exact RGB8 pixels | All channels within 4 codes |
+| --- | ---: | ---: | ---: | ---: |
+| Tarrey 4188 | 10.5395 | 7.862 | 0.0060% | 12.18% |
+| Tarrey 12902 | 9.6661 | 7.500 | 0.0248% | 10.21% |
+| Hillside 78333 | 8.5058 | 5.716 | 0.0503% | 29.73% |
+| Hillside 85916 | 4.9511 | 3.726 | 0.0592% | 23.56% |
+| Snow 133790 | 5.0462 | 4.362 | 0% | 22.98% |
+| Snow 142924 | 5.8083 | 4.299 | 0.1034% | 38.74% |
+
+The Tarrey tile at (960,384) includes the firebox and ground. Its
+low-pass MAE is 18.55 in daylight and 23.15 at night. The tile at
+(1056,96) covers sky and ridge near the tall lamp and gives 15.00
+and 15.05. The large hillside 78333 error at the right edge includes
+a moving actor outside the fixed exclusion rectangles. The snow
+comparison shows a sustained foreground turf coverage difference.
+[Six-frame contact sheet and residuals](../../captures/research-figures/wiiu-six-frame-lowpass-2315dfa.jpg).
+
+For Tarrey, use the 42-light occlusion bake and registered near
+FieldHaze birth phase (see the near-haze comparison below). Test
+distant FieldHaze with `BOTW_DISTANT_FIELD_HAZE=1` separately from
+`BOTW_HAZE_LIVE=0.35`. The final arm uses the registered Camera mask
+phase and fitted wind history from “Matching Camera mask particle
+state”. Near FieldHaze stays enabled in all four arms this time.
+The narrow sky tile is x=[1088,1152), y=[64,128). The wider sky and
+ridge rectangle is x=[960,1120), y=[90,180).
+
+| Tarrey arm | 4188 environment | 12902 environment | 4188 narrow sky | 12902 narrow sky | 4188 sky/ridge | 12902 sky/ridge |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control | 10.5395 | 9.6661 | 26.23 | 31.58 | 16.25 | 13.16 |
+| Distant FieldHaze | 10.5416 | 9.6651 | 26.23 | 31.58 | 16.25 | 13.16 |
+| Fog01 | 13.9694 | 8.1591 | 27.00 | 26.22 | 18.88 | 9.28 |
+| Fog01 with Camera mask registration | 12.8206 | 7.9404 | 25.26 | 25.91 | 17.15 | 9.17 |
+
+Distant FieldHaze submitted 240 indices per frame and left both
+target crops pixel-identical to control. Fog01 with mask registration
+improves the narrow sky crop in both frames while increasing the
+daylight scene error. The firebox tile changes by no more than
+1.15 RGB8 MAE across these arms. Keep the mask registration as a
+diagnostic. Further work on the sky should isolate the native
+Fog01 coverage and the sky color entering ReducedBuffer composite.
+
+For snow, keep the 04:00 and 09:05 inputs, registered cloud offset
+and wind, clipmap heights, live FieldHaze and native cascade
+projection. Add only `--snow-turf-probe`. It generated 11,964
+procedural blades across 197 tiles per frame. The foreground
+x=[245,559), y=[470,689) changes 5.894 → 5.723 at night and
+8.242 → 8.374 by day. Environment MAE changes 5.046 → 5.123 and
+5.808 → 5.879 respectively. Candidate coverage and selection
+remain open. Keep the probe opt-in.
+
+The local `six-frame-refresh-2315dfa` directory retains the exact
+inputs, executable hash, `registered-score-v1.json`,
+`paired-ab.json`, arm logs and full-resolution images. The
+registered fixture comparison still leaves whole-pair acceptance
+at 0/3.
+
 ##### Hillside right-slope short-grass color control
 
 Run the hillside pair with the cubemap terrain analyzer

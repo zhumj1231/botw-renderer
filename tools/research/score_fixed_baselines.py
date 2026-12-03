@@ -71,7 +71,52 @@ def worst_tiles(delta, environment):
     return tiles[:10]
 
 
-def score(reference, candidate, native_class=None):
+def lowpass_tiles(delta, environment):
+    # Normalize by valid support so excluded HUD or actor pixels do not bleed
+    # into their surroundings. Smooth signed RGB before taking the absolute
+    # error to distinguish broad shifts from alternating fine detail.
+    sigma = 4
+    radius = 3 * sigma
+    weights = np.exp(-0.5 * (np.arange(-radius, radius + 1) / sigma) ** 2)
+    weights = (weights / weights.sum()).astype(np.float32)
+    filtered = np.concatenate((delta * environment[..., None], environment[..., None]), axis=2)
+    filtered = filtered.astype(np.float32)
+    for axis in (0, 1):
+        along = np.moveaxis(filtered, axis, 0)
+        padded = np.pad(along, ((radius, radius), (0, 0), (0, 0)), mode='edge')
+        filtered = np.moveaxis(sum(weight * padded[i:i + len(along)]
+                                     for i, weight in enumerate(weights)), 0, axis)
+    support = filtered[..., 3]
+    valid_support = environment & (support >= 0.95)
+    residual = filtered[..., :3] / np.maximum(support[..., None], 1e-6)
+    height, width = environment.shape
+    tiles = []
+    for y0 in range(0, height, 96):
+        for x0 in range(0, width, 96):
+            x1, y1 = min(x0 + 96, width), min(y0 + 96, height)
+            region = np.s_[y0:y1, x0:x1]
+            mask = valid_support[region]
+            if mask.mean() >= 0.70:
+                tiles.append({'bounds_xyxy': [x0, y0, x1, y1],
+                              **metric(residual[region], mask)})
+    return {'sigma_pixels': sigma, 'tile_edge_pixels': 96,
+            'minimum_filter_support': 0.95, 'minimum_tile_coverage': 0.70,
+            **metric(residual, valid_support), 'tiles': tiles}
+
+
+def paired_lowpass_tiles(first, second):
+    second_by_bounds = {tuple(tile['bounds_xyxy']): tile for tile in second['tiles']}
+    shared = []
+    for tile in first['tiles']:
+        matching = second_by_bounds.get(tuple(tile['bounds_xyxy']))
+        if matching:
+            mae = [tile['mae_rgb8'], matching['mae_rgb8']]
+            shared.append({'bounds_xyxy': tile['bounds_xyxy'], 'frame_mae_rgb8': mae,
+                           'min_mae_rgb8': min(mae)})
+    return sorted(shared, key=lambda tile: tile['min_mae_rgb8'], reverse=True)[:10]
+
+
+def score(reference, candidate, native_class=None, *, lowpass=False):
     delta = candidate - reference
     hud = valid(HUD)
     actor = valid(ACTOR)
@@ -85,6 +130,8 @@ def score(reference, candidate, native_class=None):
               'environment':metric(delta,environment), 'crops':crops,
               'environment_pixel_agreement':pixel_agreement(delta,environment),
               'worst_64px_tiles':worst_tiles(delta,environment)}
+    if lowpass:
+        result['environment_lowpass'] = lowpass_tiles(delta, environment)
     if native_class is not None:
         # Wii U RT0 R8G8_UINT, with class in R. Class 8 is the opaque
         # character route. Hair, blended draws and HUD need separate review.
@@ -112,6 +159,8 @@ def main():
     parser.add_argument('--prefix',default='renderer-stock')
     parser.add_argument('--native-class',action='append',default=[],metavar='FRAME=RT0',
                         help='Add the native opaque-character diagnostic for this frame.')
+    parser.add_argument('--lowpass', action='store_true',
+                        help='Rank broad RGB residuals shared by both frames of each pair.')
     parser.add_argument('--output',type=Path,required=True)
     args = parser.parse_args()
     if args.output.exists():
@@ -135,12 +184,16 @@ def main():
         native_class_path = native_classes.get(frame)
         native_class = read_native_class(native_class_path) if native_class_path else None
         record = {'reference':str(refs[0]), 'viewer':str(viewer),
-                  **score(pixels(refs[0]),pixels(viewer),native_class)}
+                  **score(pixels(refs[0]),pixels(viewer),native_class,lowpass=args.lowpass)}
         if native_class_path:
             record['native_class8']['source'] = str(native_class_path)
         records[str(frame)] = record
     pair = {name:{'frames':list(ids),'environment_mean_rgb8':float(np.mean(
             [records[str(f)]['environment']['mae_rgb8'] for f in ids]))} for name,ids in PAIRS.items()}
+    if args.lowpass:
+        for entry in pair.values():
+            first, second = (records[str(frame)]['environment_lowpass'] for frame in entry['frames'])
+            entry['worst_paired_lowpass_tiles'] = paired_lowpass_tiles(first, second)
     result = {'schema':1, 'units':'RGB8 codes', 'difference':'viewer minus reference',
               'mask_bounds_xyxy_half_open':{'hud':HUD,'actor':ACTOR},
               'limitations':'Broad geometric exclusions, not semantic masks; no acceptance threshold.',
