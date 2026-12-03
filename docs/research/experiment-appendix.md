@@ -1325,6 +1325,11 @@ condition's broader terrain and foreground mismatch.
   disable their consumption at the terrain fragment's single depth
   fetch. This controls for frame history. The [readbacks and scores](wiiu-fixed-camera-baselines.md#live-object-to-terrain-material-blend)
   record the round-trip and restoration checks and an adjacent holdout.
+- [Hillside vertex radial normal](../../captures/research-figures/hillside-foliage-vertex-radial-ab.png)
+  shows the clear and rain crop with one lighting-path switch.
+  The signed error-change column preserves the areas helped
+  in clear and the regression in the rain. The [shared inputs and scores](wiiu-fixed-camera-baselines.md#vertex-radial-normal-in-the-independent-foliage-draw)
+  distinguish the live shader A/B from earlier native normal probes.
 - [Native terrain material weight remap](../../captures/research-figures/tarrey-native-material-layer-remap.png)
   shows two sampled albedos, the source and remapped weights, and
   the corresponding fresh terrain colors. These inputs precede

@@ -603,6 +603,35 @@ Full images retain the HUD and player in the native reference.
 Local evidence is `leaf-weather-after/scored.json` and
 `captures/research-figures/hillside-live-foliage-weather.png`.
 
+##### Vertex radial normal in the independent foliage draw
+
+`BOTW_FOLIAGE_RADIAL_NORMAL=1` passes a radial vector from
+the wind-deformed vertex to the fragment. It uses the baked
+crown center and the original scale from `const_vector0.w`.
+The non-bindless forward shader for this material family
+reconstructs the tangent frame after interpolation. The
+normal-map sample then uses that frame before leaf lighting.
+The experiment leaves the normal prepass and the other
+vertex/material variants on their prior paths.
+
+Both arms render with the same built executable and authored
+wind, weather visibility, cloud capture state, terrain height
+clipmap and Camera VolumeMask setting. The stock crop scores
+reproduce the prior weather-visibility comparison.
+
+| Display RGB8 MAE | 78333 stock → vertex radial | 85916 stock → vertex radial |
+| --- | ---: | ---: |
+| Right crown `[1120,1280) × [180,270)` | 14.454 → 13.725 | 4.983 → 5.582 |
+| Full frame | 11.205 → 11.133 | 8.057 → 8.097 |
+
+Both Vulkan draws complete. The crown changes by more than two
+codes on 8,617 clear and 3,906 rain pixels. Keep the experiment
+opt-in. The per-vertex varying and final mapped normal still
+need comparison against native readbacks. A visual change
+alone does not establish the native normal-map convention or
+the remaining visibility contribution.
+[Local A/B with error-change maps](../../captures/research-figures/hillside-foliage-vertex-radial-ab.png).
+
 #### Composed snow environment and turf holdout
 
 In the same release build, combine the registered steady-state field
@@ -8430,6 +8459,78 @@ changes the effective material weights when the tap
 denominators vary. The original path selects two layers from
 a separate atlas, so the viewer's four independent texel
 pairs need their own attribution before using this formula.
+
+###### Atlas data and authored BC1 mips
+
+Native PS7 and PS8 each bind a 512², eight-slice RGBA8
+atlas. The two draws read identical slice-7 bytes in day
+and night. PS7 uses point filtering and PS8 uses linear
+minification/magnification. Neither selected atlas has
+a reported GPU write before its consumer.
+
+Compare slice 7 at `[256,512) × [0,256)` with the
+`MATE` section of baked tile `5800006D7D.tile`.
+All 131,072 PS7 R/G bytes match the two material IDs
+and all 65,536 PS8 B bytes match the blend field.
+The viewer's three marked samples use the same LOD8
+tile at grid (191,102), with a 62.5 m edge, and choose
+IDs (24,11) in each of their four taps. The native atlas
+coordinates and CPU sampling reproduce the measured
+source weights within 5.3e−5 at these samples. The
+viewer coordinates lie roughly 0.47 and 0.45 source
+texels farther along X and Z. Applying the current
+half-texel and scale hypothesis leaves about 0.05–0.08
+texels of signed residual. The tested portion proves a
+source correspondence; tile borders and other LODs
+still need their own validation.
+
+Sample one material pair instead of four in a second
+viewer replay. Choose the IDs with point sampling,
+interpolate the blend field, then apply the MaterialCmb
+remap once. On the existing tile coordinates, this arm
+has the same patch scores as the per-tap remap above
+to the reported precision. The three checked pixels
+choose the same material IDs in every tap, which
+reduces the leverage of changing the ID sampling order
+inside that patch.
+
+The material table values for IDs 0, 11 and 24 match
+the baked UV scale and texture layer. At E5934, native
+PS9 samples the 1024² BC1 sRGB `MaterialAlb` array
+with linear filtering, point mip selection and no
+anisotropy. PS10 samples the 512² linear BC1
+`MaterialCmb` with 2× anisotropy. The previous bake
+reconstructed all smaller MaterialAlb mips from level
+0. The Tarrey asset overlay also held an older
+MaterialCmb array.
+
+A targeted `bake --only terrain-textures` now reads
+MaterialAlb and MaterialCmb level 0 from Terrain.Tex1
+and their authored levels from Terrain.Tex2 in TitleBG.
+The old MaterialAlb reconstruction remains the
+fallback when the authored chain is missing or incomplete.
+For layers 0, 11 and 24, the new KTX2 payloads match
+33/33 PS9 and 30/30 PS10 subresources byte for byte at
+E5934. The earlier overlay matched 3/33 and 4/30.
+The matched terrain texture bake in this run took
+0.5 seconds, compared with 4.2 seconds with MaterialAlb
+mip regeneration.
+
+Keep the same terrain, objects, lighting and overlap
+variant in the Vulkan runs. Replace only MaterialCmb
+first, then also MaterialAlb. Both arms still use the
+same viewer sampler settings.
+
+| Display RGB8 MAE | 4188 stale / Cmb / both | 12902 stale / Cmb / both |
+| --- | ---: | ---: |
+| 612-pixel patch | 13.218 / 13.219 / 13.216 | 10.897 / 10.896 / 10.895 |
+| Full frame | 12.255 / 12.255 / 12.259 | 11.193 / 11.193 / 11.193 |
+
+The corrected assets remove a verified input mismatch.
+Their visual effect at this camera is small with the
+current sampler state. These are independent runs, and
+the night control differs slightly from the earlier
+same-capture ablation outside the patch.
 
 ###### Native local light contribution
 

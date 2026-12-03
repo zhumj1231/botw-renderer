@@ -213,6 +213,17 @@ impl MaterialExtension for ObjectShading {
             descriptor.vertex.shader = SHADER;
             descriptor.vertex.entry_point = Some("wind_vertex".into());
             descriptor.vertex.shader_defs.push("OBJECT_WIND_VERTEX".into());
+            if !prepass
+                && std::env::var_os("BOTW_FOLIAGE_RADIAL_NORMAL").as_deref() == Some("1".as_ref())
+            {
+                descriptor
+                    .vertex
+                    .shader_defs
+                    .push("CROWN_RADIAL_EXPERIMENT".into());
+                if let Some(fragment) = &mut descriptor.fragment {
+                    fragment.shader_defs.push("CROWN_RADIAL_EXPERIMENT".into());
+                }
+            }
         }
         if prepass
             && key

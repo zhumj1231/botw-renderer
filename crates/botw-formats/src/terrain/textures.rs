@@ -1,8 +1,8 @@
 //! The terrain's material textures, ready for a GPU texture array.
 //!
 //! `Model/Terrain.Tex1.sbfres` holds `MaterialAlb`: 83 layers of 1024×1024
-//! BC1 (sRGB) albedo, mip level 0 only (the dump has no smaller levels for
-//! it, so they are rebuilt). Its user data lists the 88 terrain materials:
+//! BC1 (sRGB) albedo. Its smaller authored levels are in `Terrain.Tex2`,
+//! when available; otherwise they are rebuilt. Its user data lists 88 materials:
 //! `file` (texture name), `array_index` (the layer). `.mate` samples index
 //! these materials; `MainField.tscb` gives each material's UV scale.
 //!
@@ -117,9 +117,27 @@ impl TerrainTextures {
             .map(|s| s.parse().unwrap_or(0))
             .collect();
         let material_names = list("file");
-        let albedo = build_array(&texture, texture.surface.depth)?;
+        let mip_bytes = title_bg_file(roots, TERRAIN_TEX2)?;
+        let mip_bfres = mip_bytes.as_deref().map(Bfres::parse).transpose()?;
+        let alb_mips = match &mip_bfres {
+            Some(bfres) => bfres.texture("MaterialAlb")?,
+            None => None,
+        };
+        let albedo = match alb_mips.as_ref().filter(|mips| complete_bc1_mips(&texture, mips)) {
+            Some(mips) => match assemble_texture(&texture, Some(mips)) {
+                Ok(image) => array_from_image(&image)?,
+                Err(_) => build_array(&texture, texture.surface.depth)?,
+            },
+            None => build_array(&texture, texture.surface.depth)?,
+        };
         let normals = match bfres.texture("MaterialCmb")? {
-            Some(normals) => Some(with_terrain_mips(roots, "MaterialCmb", &normals)?),
+            Some(normals) => {
+                let mips = match &mip_bfres {
+                    Some(bfres) => bfres.texture("MaterialCmb")?,
+                    None => None,
+                };
+                Some(assemble_texture(&normals, mips.as_ref())?)
+            }
             None => None,
         };
         Ok(Self {
@@ -129,6 +147,53 @@ impl TerrainTextures {
             material_names,
         })
     }
+}
+
+/// Deswizzling pads missing bytes with zero, so reject truncated authored chains.
+fn complete_bc1_mips(base: &Texture, mips: &Texture) -> bool {
+    let s = &base.surface;
+    let full_levels = 32 - s.width.max(s.height).leading_zeros();
+    if s.mip_count != full_levels || mips.surface.mip_count != s.mip_count
+        || mips.surface.width != s.width || mips.surface.height != s.height
+        || mips.surface.depth != s.depth || mips.surface.format != s.format
+        || !matches!(s.format(), crate::bfres::gx2::Format::Bc1 { .. })
+    {
+        return false;
+    }
+    (1..s.mip_count).all(|level| {
+        crate::bfres::gx2::level(s, level).is_some_and(|layout| {
+            layout
+                .slice_bytes(64)
+                .checked_mul(layout.slices as usize)
+                .and_then(|len| layout.offset.checked_add(len))
+                .is_some_and(|end| end <= mips.at_image_pointer_mips.len())
+        })
+    })
+}
+
+/// Preserve TextureArray's layer-major layout while using authored mip-major input.
+fn array_from_image(image: &TextureImage) -> Result<TextureArray> {
+    let srgb = match image.format {
+        crate::bfres::gx2::Format::Bc1 { srgb } => srgb,
+        _ => return Err(FormatError::Invalid("terrain textures: expected BC1")),
+    };
+    let mut data = Vec::with_capacity(image.data.len());
+    for layer in 0..image.layers {
+        for level in 0..image.mip_levels {
+            let slice = image
+                .layer_data(level, layer)
+                .ok_or(FormatError::Invalid("terrain textures: truncated mip"))?;
+            data.extend_from_slice(slice);
+        }
+    }
+    Ok(TextureArray {
+        width: image.width,
+        height: image.height,
+        layers: image.layers,
+        mip_levels: image.mip_levels,
+        srgb,
+        data,
+    })
 }
 
 /// Untiles every slice of a BC1 array texture's level 0 and rebuilds the

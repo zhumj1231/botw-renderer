@@ -129,6 +129,35 @@ struct ObjectIndices {
 #endif
 
 #ifdef OBJECT_WIND_VERTEX
+#ifdef CROWN_RADIAL_EXPERIMENT
+#ifndef BINDLESS
+// Match Bevy's forward ABI and add the interpolated native radial vector.
+struct CrownVertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+#ifdef VERTEX_UVS_A
+    @location(2) uv: vec2<f32>,
+#endif
+#ifdef VERTEX_UVS_B
+    @location(3) uv_b: vec2<f32>,
+#endif
+#ifdef VERTEX_TANGENTS
+    @location(4) world_tangent: vec4<f32>,
+#endif
+#ifdef VERTEX_COLORS
+    @location(5) color: vec4<f32>,
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    @location(6) @interpolate(flat) instance_index: u32,
+#endif
+#ifdef VISIBILITY_RANGE_DITHER
+    @location(7) @interpolate(flat) visibility_range_dither: i32,
+#endif
+    @location(8) radial: vec3<f32>,
+}
+#endif
+#endif
 // Wii U channel 41. The normal-lock, coreinfo, lie and height
 // variants use different vertex programs and do not reach here.
 fn apply_object_wind(position: vec3<f32>, model_row0: vec2<f32>, weight: f32) -> vec3<f32> {
@@ -157,7 +186,15 @@ fn apply_object_wind(position: vec3<f32>, model_row0: vec2<f32>, weight: f32) ->
 }
 
 @vertex
+#ifdef CROWN_RADIAL_EXPERIMENT
+#ifndef BINDLESS
+fn wind_vertex(vertex: Vertex, @location(10) wind_weight: f32) -> CrownVertexOutput {
+#else
 fn wind_vertex(vertex: Vertex, @location(10) wind_weight: f32) -> VertexOutput {
+#endif
+#else
+fn wind_vertex(vertex: Vertex, @location(10) wind_weight: f32) -> VertexOutput {
+#endif
     let instance = vertex.instance_index;
     let model = mesh_functions::get_world_from_local(instance);
     let rest = mesh_functions::mesh_position_local_to_world(model, vec4(vertex.position, 1.0));
@@ -205,7 +242,39 @@ fn wind_vertex(vertex: Vertex, @location(10) wind_weight: f32) -> VertexOutput {
 #ifdef VISIBILITY_RANGE_DITHER
     out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(instance, model[3]);
 #endif
+#ifdef CROWN_RADIAL_EXPERIMENT
+#ifndef BINDLESS
+    var crown: CrownVertexOutput;
+    crown.position = out.position;
+    crown.world_position = out.world_position;
+    crown.world_normal = out.world_normal;
+#ifdef VERTEX_UVS_A
+    crown.uv = out.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    crown.uv_b = out.uv_b;
+#endif
+#ifdef VERTEX_TANGENTS
+    crown.world_tangent = out.world_tangent;
+#endif
+#ifdef VERTEX_COLORS
+    crown.color = out.color;
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    crown.instance_index = out.instance_index;
+#endif
+#ifdef VISIBILITY_RANGE_DITHER
+    crown.visibility_range_dither = out.visibility_range_dither;
+#endif
+    let delta = position - (model * vec4(params.crown.xyz, 1.0)).xyz;
+    crown.radial = select(vec3(0.0), normalize(delta) * (2.0 * params.crown.w), dot(delta, delta) > 1e-8);
+    return crown;
+#else
     return out;
+#endif
+#else
+    return out;
+#endif
 }
 #endif
 
@@ -395,7 +464,7 @@ fn surface_maps(in: VertexOutput, params: ObjectParams, shared_gloss: f32) -> ve
 // A leaf as the game's G-buffer holds it (`uking_mat` 8061,
 // docs/research/wiiu-field-shading.md, "Foliage"): its normal, and its
 // albedo brightened where it is lit through from behind and by its sheen.
-fn leaf_surface(in: VertexOutput, pbr: PbrInput, params: ObjectParams, frame: Frame, translucency: f32) -> FieldSurface {
+fn leaf_surface(in: VertexOutput, pbr: PbrInput, params: ObjectParams, frame: Frame, translucency: f32, radial_applied: bool) -> FieldSurface {
     var n = pbr.N;
     // Light left inside the crown (1 but deep inside).
     var reach = 1.0;
@@ -405,7 +474,7 @@ fn leaf_surface(in: VertexOutput, pbr: PbrInput, params: ObjectParams, frame: Fr
         let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
         let centre = (world_from_local * vec4<f32>(params.crown.xyz, 1.0)).xyz;
         let outward = in.world_position.xyz - centre;
-        if dot(outward, outward) > 1e-4 {
+        if !radial_applied && dot(outward, outward) > 1e-4 {
             n = normalize(mix(n, normalize(outward), params.leaf.z));
         }
         // …and darkens towards its core, where little light gets in.
@@ -440,6 +509,11 @@ fn leaf_surface(in: VertexOutput, pbr: PbrInput, params: ObjectParams, frame: Fr
 fn fragment(
     in: VertexOutput,
     @builtin(front_facing) is_front: bool,
+#ifdef CROWN_RADIAL_EXPERIMENT
+#ifndef BINDLESS
+    @location(8) crown_radial: vec3<f32>,
+#endif
+#endif
 ) -> FragmentOutput {
     if dissolved(in) {
         discard;
@@ -454,6 +528,28 @@ fn fragment(
     let normal_gloss = object_normal_gloss(in, params, pbr_input.world_normal,
         pbr_input.material.uv_transform, mapped_normal(in, is_front, pbr_input));
     pbr_input.N = normal_gloss.xyz;
+    var radial_applied = false;
+#ifdef CROWN_RADIAL_EXPERIMENT
+#ifndef BINDLESS
+#ifdef VERTEX_UVS_A
+#ifdef VERTEX_TANGENTS
+#ifdef STANDARD_MATERIAL_NORMAL_MAP
+    let crown_uv = (pbr_input.material.uv_transform * vec3(in.uv, 1.0)).xy;
+    let crown_map = textureSample(pbr_bindings::normal_map_texture, pbr_bindings::normal_map_sampler, crown_uv).rg;
+    if params.leaf.x > 0.5 && params.leaf.z > 0.0 && params.crown.w > 0.0 {
+        let qxy = (255.0 * crown_map - vec2(128.0)) / 127.0;
+        let qz = sqrt(1.0 - saturate(dot(qxy, qxy)));
+        let n = normalize(crown_radial + in.world_normal);
+        let b = cross(n, in.world_tangent.xyz);
+        let t = cross(b, n);
+        pbr_input.N = normalize(n * qz + t * qxy.x + b * (in.world_tangent.w * qxy.y));
+        radial_applied = true;
+    }
+#endif
+#endif
+#endif
+#endif
+#endif
 #ifdef VERTEX_UVS_B
 #ifdef VERTEX_COLORS
 #ifndef BINDLESS
@@ -523,7 +619,7 @@ fn fragment(
     if params.leaf.x > 0.5 {
         // Foliage (`field_leaf`): no metal, gloss or normal.w flag, so no
         // ambient occlusion or rim light.
-        surface = leaf_surface(in, pbr_input, params, frame, maps.y);
+        surface = leaf_surface(in, pbr_input, params, frame, maps.y, radial_applied);
 #ifdef FIELD_FOLIAGE_EXPAND
 #ifndef BINDLESS
         let size = vec2<i32>(textureDimensions(field_expand));
