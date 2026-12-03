@@ -535,9 +535,19 @@ value by the result of `0x035af91c` at `0x03908474`. The
 The bin and prebuilt-list branches have separate code paths.
 The helper reads flags at cell `+0x08` and follows the pointer
 at `+0x0c` to a summary with terrain/material attributes.
-This identifies the input record and final count math.
-Reconstructing that summary from baked terrain and predicting
-the 35 observed counts remain open.
+The Stone constructor at `0x036dff58` installs the vtable
+at `0x036e00ac` and the registry loop stores that object in
+slot `0x84`. Selector 11 chooses that slot and passes case 2
+to the density helper. Case 2 reads the signed selector at
+summary `+0x36` and looks up a record via `0x035c6a2c`. It
+multiplies the UNORM8 coverage at summary `+0x26` by a lerp
+between the selected record's `+0x15c` and `+0x16c` floats.
+The lerp input is a clamped affine transform of a further
+summary byte selected by the record. The short-cell distance
+multiplier is forced to 1 for case 2 after its initial gate.
+The shader atlas layer is separate from this CPU selector.
+Reconstructing those summary bytes from world data and
+predicting all 35 counts remain open.
 
 The 4188 E5132 output merger binds slots 0, 1 and 3 with formats
 `R8G8_UNORM`, `R8G8B8A8_SRGB` and `R8G8B8A8_UNORM`.
@@ -559,6 +569,38 @@ and `rpx-stone-template-parity.json`. The 4188 holdout is in
 `rpx-stone-template-holdout.json`. The source-to-KTX2 and
 attachment checks are in `stone-bake-mip-parity.json`
 and `stone-mrt-4188.json`.
+
+##### DrawStone in the independent G-buffer
+
+`--stone-fixture <json> --terrain-deferred` enables SI-GRS-13
+for fixed-camera comparison. The JSON contains per-cell origin,
+submitted count and material parameters. The renderer generates
+the index and packed-vertex template itself, reconstructs the
+height and surface direction from the baked terrain on a
+0.375 m lattice and reads the baked `grass/stone.ktx2`.
+The native sampler is wrap, bilinear, nearest mip and no bias.
+The renderer uses that sampler and the native class-4 MRT
+payload. The Rust template and index checksums match the
+full 256-block native readback. No captured geometry, texture,
+depth or G-buffer is needed to render the comparison.
+
+The same-build Vulkan on/off run uses the registered Tarrey
+day and night inputs and terrain-paving overlap. It restores
+the foreground stones in both conditions:
+
+| Display RGB8 MAE | 4188 off → on | 12902 off → on |
+| --- | ---: | ---: |
+| Foreground tile x=[288,384), y=[672,720) | 11.558 → 10.330 | 10.721 → 9.256 |
+| Foreground x=[225,440), y=[604,720) | 11.362 → 9.981 | 9.328 → 7.720 |
+| Environment | 9.936 → 9.872 | 7.224 → 7.142 |
+
+The `stone-live` folder under the local batch directory holds
+`cells-4188.json`, `cells-12902.json`, `render-stone-ab.ps1`
+and `drawstone-ab-scores.json`. Color and stone silhouette
+differences remain in the crop. This is a geometry and shading
+control with registered submission. Whole-pair acceptance is
+0/3.
+[Native, off, on and difference crops](../../captures/research-figures/wiiu-tarrey-drawstone-ab.png).
 [Native stone counts by 3 m cell](../../captures/research-figures/wiiu-tarrey-drawstone-cells.png).
 
 ##### Hillside right-slope short-grass color control

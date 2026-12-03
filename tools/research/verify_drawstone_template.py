@@ -63,6 +63,15 @@ def packed_stones(seed, blocks):
 
 
 def audit_submission(at, table):
+    # The Stone constructor installs its type-4 vtable in registry slot 0x84.
+    # The selector-11 branch loads that object and passes helper case 2.
+    assert at("I", 0x036DF5F8)[0] == 0x3FC01034
+    assert at("I", 0x036DF634)[0] == 0x3BDE87C0
+    assert at("I", 0x036E00AC)[0] == 0x93D10020
+    assert at("4I", 0x036E015C) == (0x3A730001, 0x92390000, 0x358CFFFF, 0x3B390004)
+    assert at("I", 0x03906D34)[0] == 0x48000110
+    assert at("6I", 0x03906E60) == (0x3BC00084, 0x91810034, 0x39800002,
+                                    0x2C1D0009, 0x3BE0000E, 0x91810038)
     # The short-cell loop applies the density helper before the virtual draw.
     assert at("2I", 0x03908474) == (0x4BCA74A9, 0xEF9C0072)
     assert at("I", table + 0xF4)[0] == 0x0390934C
@@ -72,6 +81,8 @@ def audit_submission(at, table):
     assert at("2I", 0x039094E4) == (0xECC007F2, 0xFD20301E)
     assert at("4I", 0x0390991C) == (0xA1880002, 0x7C09FA2E, 0x7D4A61D6, 0x1CCA0003)
     assert at("I", 0x03909940)[0] == 0x4802008D
+    assert at("3I", 0x035AF9F0) == (0x889B0036, 0x7C840774, 0x48017035)
+    assert at("3I", 0x035AFA14) == (0x895B0026, 0xC0C3015C, 0xC103016C)
     assert at("3I", 0x035B0140) == (0xC1A83F04, 0xC0083F00, 0xED6A0378)
 
 
@@ -135,6 +146,8 @@ def audit(rpx, readbacks, packed_readbacks):
         "draw_method": "0x0390934c",
         "whole_template_draw_call": "0x03909940",
         "density_helper": "0x035af91c",
+        "density_helper_case": 2,
+        "field_draw_selector": 11,
         "readbacks": checked,
         "packed_readbacks": packed_checked,
     }

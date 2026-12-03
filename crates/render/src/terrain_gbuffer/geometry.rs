@@ -27,6 +27,7 @@ use bevy::render::view::{
 };
 use bevy::shader::ShaderDefVal;
 
+use crate::grass::stone::{self, StoneGeometry};
 use crate::grass::turf::{self, TurfGeometry};
 use crate::grass::{
     self, CARD_SHADER, CROSS_CARD_SHADER, CrossCardGeometry, GrassCardChunk, GrassChunk,
@@ -46,6 +47,7 @@ pub(super) struct TerrainMeshes(HashMap<MainEntity, (AssetId<Mesh>, Vec3, FieldK
 pub(super) enum FieldKind {
     Terrain,
     CrossCard,
+    Stone,
     Turf,
     LiveBlade,
     LiveCard,
@@ -69,11 +71,13 @@ pub(super) fn extract_meshes(
                 &GlobalTransform,
                 Has<CrossCardGeometry>,
                 Has<TurfGeometry>,
+                Has<StoneGeometry>,
             ),
             Or<(
                 With<TerrainTile>,
                 With<CrossCardGeometry>,
                 With<TurfGeometry>,
+                With<StoneGeometry>,
             )>,
         >,
     >,
@@ -87,18 +91,22 @@ pub(super) fn extract_meshes(
     >,
 ) {
     meshes.0.clear();
-    meshes
-        .0
-        .extend(tiles.iter().map(|(entity, mesh, transform, cross, turf)| {
-            let kind = if turf {
-                FieldKind::Turf
-            } else if cross {
-                FieldKind::CrossCard
-            } else {
-                FieldKind::Terrain
-            };
-            (entity.into(), (mesh.id(), transform.translation(), kind))
-        }));
+    meshes.0.extend(
+        tiles
+            .iter()
+            .map(|(entity, mesh, transform, cross, turf, stone)| {
+                let kind = if stone {
+                    FieldKind::Stone
+                } else if turf {
+                    FieldKind::Turf
+                } else if cross {
+                    FieldKind::CrossCard
+                } else {
+                    FieldKind::Terrain
+                };
+                (entity.into(), (mesh.id(), transform.translation(), kind))
+            }),
+    );
     if live_grass.is_some() {
         meshes
             .0
@@ -166,6 +174,11 @@ impl SpecializedMeshPipeline for FieldGeometry {
                 attributes.push(Mesh::ATTRIBUTE_UV_0.at_shader_location(4));
                 (&turf::SHADER, "BOTW_TURF_GBUFFER", None)
             }
+            FieldKind::Stone => {
+                attributes.push(Mesh::ATTRIBUTE_UV_0.at_shader_location(4));
+                attributes.push(Mesh::ATTRIBUTE_TANGENT.at_shader_location(5));
+                (&stone::SHADER, "BOTW_STONE_GBUFFER", Some(Face::Back))
+            }
             FieldKind::LiveBlade | FieldKind::LiveCard => {
                 attributes[2] = Mesh::ATTRIBUTE_UV_0.at_shader_location(2);
                 attributes.push(Mesh::ATTRIBUTE_UV_1.at_shader_location(3));
@@ -205,6 +218,7 @@ impl SpecializedMeshPipeline for FieldGeometry {
             label: Some(
                 match kind {
                     FieldKind::Turf => "field_gbuffer_turf",
+                    FieldKind::Stone => "field_gbuffer_stone",
                     FieldKind::LiveBlade => "field_gbuffer_grass_blade",
                     FieldKind::LiveCard => "field_gbuffer_grass_card",
                     _ => "field_gbuffer_geometry",
@@ -345,16 +359,16 @@ pub(super) fn draw_geometry(
         ) else {
             continue;
         };
-        let Ok(pipeline) =
-            batch
-                .pipelines
-                .specialize(
-                    &cache,
-                    &field,
-                    (layout.clone(), kind, prior.is_some() && kind == FieldKind::Terrain),
-                    &mesh.layout,
-                )
-        else {
+        let Ok(pipeline) = batch.pipelines.specialize(
+            &cache,
+            &field,
+            (
+                layout.clone(),
+                kind,
+                prior.is_some() && kind == FieldKind::Terrain,
+            ),
+            &mesh.layout,
+        ) else {
             continue;
         };
         let Some(pipeline) = cache.get_render_pipeline(pipeline) else {

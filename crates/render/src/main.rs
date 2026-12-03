@@ -85,6 +85,7 @@ usage: render [options]
   --native-shadow-projection build all three cascades from the camera and main light
   --cross-card-fixture <json>   draw generated ground-cover cards for a fixed-camera test
   --turf-fixture <json>         draw procedural turf on measured tiles with --terrain-deferred
+  --stone-fixture <json>        draw procedural DrawStone on measured cells with --terrain-deferred
   --snow-turf-probe            generate near-camera turf from baked snow material
   --grass-turf-probe           generate near-camera turf from baked grass coverage
   --cloud-shadow-offset u,v   initial cloud projector offset in texture repeats
@@ -176,6 +177,7 @@ struct Args {
     native_shadow_projection: Option<shadow_fixture::NativeProjection>,
     cross_card_fixture: Option<PathBuf>,
     turf_fixture: Option<PathBuf>,
+    stone_fixture: Option<PathBuf>,
     snow_turf_probe: bool,
     grass_turf_probe: bool,
     cloud_shadow_offset: Option<Vec2>,
@@ -226,6 +228,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         native_shadow_projection: None,
         cross_card_fixture: None,
         turf_fixture: None,
+        stone_fixture: None,
         snow_turf_probe: false,
         grass_turf_probe: false,
         cloud_shadow_offset: None,
@@ -352,6 +355,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             }
             "--cross-card-fixture" => args.cross_card_fixture = Some(value()?.into()),
             "--turf-fixture" => args.turf_fixture = Some(value()?.into()),
+            "--stone-fixture" => args.stone_fixture = Some(value()?.into()),
             "--snow-turf-probe" => args.snow_turf_probe = true,
             "--grass-turf-probe" => args.grass_turf_probe = true,
             "--cloud-capture-state" => args.cloud_capture_state = Some(value()?.into()),
@@ -506,6 +510,11 @@ fn parse_args() -> Result<Option<Args>, String> {
         && !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
     {
         return Err("--turf-fixture requires --terrain-deferred".into());
+    }
+    if args.stone_fixture.is_some()
+        && !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
+    {
+        return Err("--stone-fixture requires --terrain-deferred".into());
     }
     if args.snow_turf_probe || args.grass_turf_probe {
         if args.turf_fixture.is_some() || (args.snow_turf_probe && args.grass_turf_probe) {
@@ -733,6 +742,17 @@ fn main() -> AppExit {
     } else {
         None
     };
+    let stone_fixture = if let Some(path) = &args.stone_fixture {
+        match grass::stone::StoneFixture::read(path, &args.assets, &sampler) {
+            Ok(fixture) => Some(fixture),
+            Err(error) => {
+                eprintln!("error: stone fixture {}: {error}", path.display());
+                return AppExit::error();
+            }
+        }
+    } else {
+        None
+    };
     let turf_fixture = if let Some(path) = &args.turf_fixture {
         match grass::turf::TurfFixture::read(path, &sampler) {
             Ok(fixture) => Some(fixture),
@@ -954,6 +974,9 @@ fn main() -> AppExit {
         fixture.install(&mut app);
     }
     if let Some(fixture) = turf_fixture {
+        fixture.install(&mut app);
+    }
+    if let Some(fixture) = stone_fixture {
         fixture.install(&mut app);
     }
     if let Some(path) = args.locational_light_audit.clone() {
