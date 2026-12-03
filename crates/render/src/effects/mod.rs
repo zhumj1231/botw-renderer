@@ -168,7 +168,7 @@ impl EffectSet {
 }
 
 /// A fixed-camera control that plays an authored set through the live effect
-/// runtime. The fixture supplies placement and age only.
+/// runtime. The fixture can supply the ELink multipliers independently.
 #[derive(serde::Deserialize)]
 struct AuthoredEffectProbe {
     file: String,
@@ -177,6 +177,9 @@ struct AuthoredEffectProbe {
     #[serde(default)]
     rotation_radians: [f32; 3],
     warm_ticks: u16,
+    emission_rate: Option<f32>,
+    alpha: Option<f32>,
+    life_scale: Option<f32>,
 }
 
 #[derive(Component)]
@@ -203,12 +206,28 @@ pub(crate) fn install_authored_effect_probe(
             path.display()
         ));
     }
+    let [emission_rate, alpha, life_scale] =
+        [probe.emission_rate, probe.alpha, probe.life_scale].map(|value| value.unwrap_or(1.0));
+    if ![emission_rate, alpha, life_scale]
+        .into_iter()
+        .all(|value| (0.0..=1.0).contains(&value))
+    {
+        return Err(format!(
+            "{}: effect probe emission_rate, alpha and life_scale must be in 0..=1",
+            path.display()
+        ));
+    }
     let [x, y, z] = probe.rotation_radians;
     let transform = Transform::from_translation(Vec3::from(probe.translation))
         .with_rotation(Quat::from_euler(EulerRot::ZYX, z, y, x));
     app.add_systems(Startup, move |mut commands: Commands| {
         commands.spawn((
-            EffectSet::new(&probe.file, &probe.set),
+            EffectSet {
+                emission_rate,
+                alpha,
+                life_scale,
+                ..EffectSet::new(&probe.file, &probe.set)
+            },
             transform,
             EffectWarmTicks(i32::from(probe.warm_ticks)),
             Visibility::Inherited,

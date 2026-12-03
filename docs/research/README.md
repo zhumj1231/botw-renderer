@@ -279,7 +279,10 @@ A separate [snow effect A/B](wiiu-fixed-camera-baselines.md#same-build-snow-effe
 isolates live FieldHaze and the YFog palette after registration.
 The [native 142924 Pixel History trace](wiiu-fixed-camera-baselines.md#sparse-daylight-particles-in-the-native-hdr-target)
 identifies the late particle draw responsible for six sampled
-bright specks. Its independent playback remains open.
+bright specks as `Test_Env_Snow`, which the player ELink
+selects on snowy surfaces in sufficient wind. The independent
+playback is visible but slightly increases final-image MAE
+with the initial diagnostic parameters.
 
 [Local stock contact sheet](../../captures/research-figures/six-frame-stock-20261203.png),
 [local registered contact sheet](../../captures/research-figures/six-frame-registered-20261203.png).

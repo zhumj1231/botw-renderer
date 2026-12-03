@@ -162,6 +162,12 @@ program using the matching Cemu dictionary, and verifies the GX2 bytes
 against SHA-256 candidates. The vertex reader skips the preceding fetch
 shader payload. The JSON contains metadata and match aliases.
 
+For byte extraction alone, supply `--stage`, the full
+`--shader-key` and a fresh local `--extract-target` path.
+Archive directories are optional in this mode. The extractor
+requires a unique exact cache record, and an empty archive
+alias list in its report carries no attribution.
+
 The tested JP cache contains 1,516 vertex and 942 pixel shader records.
 Across these four archives, 71 cache records match 65 distinct GX2 pixel
 program byte sequences. In `agl_technique_lght_lpp`, the only exact hit in

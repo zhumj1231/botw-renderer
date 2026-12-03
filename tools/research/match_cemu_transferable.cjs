@@ -86,8 +86,8 @@ if (keyIndex !== -1) {
     assert(/^[0-9a-f]{32}$/.test(targetKey), 'Expected Cemu base and auxiliary shader hashes');
 }
 assert(!extractPath || targetKey, '--extract-target requires a full --shader-key');
-assert(cachePath && serializerPath && archives.length,
-    'Usage: node match_cemu_transferable.cjs CACHE ShaderSerializer.cpp ARCHIVE_DIRECTORY...');
+assert(cachePath && serializerPath && (archives.length || extractPath),
+    'Supply archive directories for matching or --shader-key and --extract-target for extraction');
 const dictionary = dictionaryFromSource(fs.readFileSync(serializerPath, 'utf8'));
 const candidates = new Map();
 for (const dir of archives) {
@@ -99,7 +99,9 @@ for (const dir of archives) {
         candidates.get(hash).push({ archive: path.basename(dir), name, binary });
     }
 }
-assert(candidates.size > 0, 'No extracted shader code files found for the selected stage');
+if (archives.length) {
+    assert(candidates.size > 0, 'No extracted shader code files found for the selected stage');
+}
 
 const entryTypes = {};
 const matches = [];

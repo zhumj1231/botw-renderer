@@ -2885,6 +2885,32 @@ The prior LUT comparison yields inter-path RGB MAE
 Local evidence is `sky-78333-audit` and
 `six-frame-hillside-moisture-ab`.
 
+Select the viewer's sky dome by the 6,624 indices of
+`Sphere::uv(48, 24)`, the LookTexture binding and the
+1280×720 RGBA16F output. This gives E24163 in both
+viewer captures and the same fragment program hash.
+The observed arm's bound `SkyHaze` coefficients match
+the four native E6933 coefficients at float precision.
+Viewer fog RGB is (0.48225, 0.42650, 0.22225);
+native is (0.50099, 0.43788, 0.22804). Viewer light
+direction is (0.97917, 0.13659, −0.15025) versus
+native (0.97623, 0.14579, −0.16037).
+
+Compare readbacks at the end of these two dome draws
+on `[200,1000) × [80,166)`. Keep pixels with three
+positive channels in both images (68,761 pixels).
+Compare linear values directly, with no fitted gain.
+The observed arm's MAE is (0.00543, 0.00731, 0.01720)
+in linear HDR units, versus (0.03321, 0.01462, 0.03190)
+with live moisture. Observed moisture improves all
+three channels at the dome draw even though it worsens
+the later displayed sky error. Trace the cloud layer,
+late composition and tone mapping in sequence. The
+readbacks constrain the dome stage without identifying
+which later operation accounts for the final difference.
+Local `hillside-sky-current-moisture-captures` contains
+the two `sky-v3.json` reports and raw readbacks.
+
 #### Snowy daylight cloud phase priority
 
 Run `render_fixed_baselines.ps1 -Frame 142924` in
@@ -2997,6 +3023,22 @@ bounds against observed submission. They leave the
 native bin-mask producer and the complete wind/height
 bounds open.
 
+Use zero false negatives as a hard gate on this same
+128-bin sample. In the all-six-plane test, a fixed 250 m
+height retains 34 submitted and 1 omitted bin. Using
+the measured height-summary extrema retains 59 and 7.
+Inflating those bounds in X, Y and Z by 0.69 m retains
+65 and 29. The inflation is derived for the measured
+Shader configuration. Normalized length peaks at 0.6 m
+with the 0.2 m scale and the factor of three. The 1.1
+distance factor gives at most 0.66 m of tip displacement.
+Add the measured 0.03 m lateral bound. The uninflated
+neighborhood still needs proof that it covers every
+possible filtered height sample. Keep bins with unknown
+support or a missing motion bound. Local
+`turf-bin-envelope-hardgate.py` and its JSON record the
+height-only and horizontal-only controls too.
+
 The local run outputs are `six-frame-snow-haze-ab`,
 `six-frame-snow-yfog-ab`, `six-frame-snow-turf-ab`
 and `turf-bin-3d-cpu.json`.
@@ -3013,22 +3055,141 @@ about 0.34 to 5.125–45 in linear HDR units before tone mapping.
 E13238 changes the underlying colors by about 0.02.
 
 E13266 draws six indices with 260 instances. The Cemu
-fragment and vertex shader keys start `9f60ad8f915965c3` and
-`a6e8708e4c606557`. PS0 and PS4 bind
+vertex and fragment shader keys are
+`9f60ad8f915965c3_0000000000000000` and
+`a6e8708e4c606557_00000000000000e1`. PS0 and PS4 bind
 `tex_202f2000_fmt0034` and `tex_f4e91800_fmt0806`.
-The snowy 123839 reference E10370 binds the same PS0
-texture name and a depth texture at PS4. Its three-index
-instanced draw also samples a cubemap at PS10. The two
-events differ in shader permutations and geometry. The
-Pixel History evidence establishes the source of the sparse
-daytime highlights. Matching E13266 to an authored emitter
-and its runtime activation remains open.
+Export their full shader keys and raw PS0 payloads with RenderDoc.
+The 64×64 BC4_UNORM PS0 matches all seven authored
+`GameResident/6def0460.ktx2` mips byte for byte in both
+142924 E13266 and 123839 E10370. The second draw has
+three indices per instance and samples the cubemap at PS10.
+The texture alone cannot distinguish their emitters.
+
+Extract both GX2 stages by their full keys from the Cemu
+FileCache v3 transferable cache. Match SHA-1 against the
+Wii U JP v208 `Pack/Bootup.pack` entry
+`Effect/GameResident.sesetlist`. E13266 matches VS 540
+(`fba60c9213a1d906e6ccc398dd0986b28e8adce4`) and PS 300
+(`60003dde7e45651eee5cd69702e1778693943021`), both selected
+by `Test_Env_Snow/Emitter1_Copy1_Copy1`. The same binaries
+are VS 536 and PS 297 in the base archive. E10370 matches
+VS 61 and PS 53, selected together by
+`FieldSnowHeavy/Flake_Near`.
+
+In the authored ELink tree `Player_GameRom/MaterialEnv`,
+`濃度:雨 < 0.1`, local `受ける風の強さ > 0.5` and
+`プレイヤー滞空時間 < 5` lead to the material switch.
+Its `近傍マテリアル` values `Snow` and `HeavySnow` both
+select `Test_Env_Snow`. World wind speed drives alpha
+from 0 to 1 over 0–1.5 and emission from 0 to 1
+over 0–5.5, staying at 1 through 15. The local wind
+value scales lifetime from 0.65 at 3 to 1 at 15.
+Matrix mode 4 translates the effect by its source in
+world axes. The native writers of the local wind
+and nearby-material inputs still need confirmation.
+The independent player controller currently runs
+`FieldEnvEffect_Plus` without this `MaterialEnv` trigger.
 
 Local `snow142924-native-snow-draw-trace/pixel-history-report.json`
 records the six coordinates, before/after RGB and stage bindings.
 An earlier candidate list required a three-index mesh and
 excluded this writer. Start from changes to the target pixel
 when permutations can use different mesh topology.
+Local `flake-textures.json` in the same directory records
+both draw keys and all mip hashes.
+
+Replay E13266 with `capture_rain_billboards.py` to export
+the 260 six-index quads. All have PostVS records. At the
+native 1280×720 viewport, 166 have their projected centers
+on screen and four positive clip-W values. Their median
+axis-aligned extent is 2.02×2.01 px. This is a geometry
+measure before depth testing, alpha testing and bloom.
+
+For an independent diagnostic, bake the JP base and update
+with `bake --only effects` in a separate asset directory.
+Run the 142924 camera at 09:05, `bluesky`, and moisture 60.
+Keep the registered cloud projector and the same FieldHaze
+and YFog settings in both arms. On the treatment arm, set
+`BOTW_AUTHORED_EFFECT_PROBE` to a placement-only fixture for
+`GameResident/Test_Env_Snow` at the registered player-source
+position, identity rotation, and 120 warmup ticks.
+No sampled particle geometry enters the viewer.
+
+The two off runs reproduce each other pixel for pixel.
+On the environment mask, adding the live set changes
+4,272 pixels by over five mean absolute RGB8 codes and
+raises reference MAE from 5.759 to 5.838. The region
+`[610,968) × [205,363)` goes from 4.024 to 4.106.
+This prototype confirms live playback at fixed weather.
+The treatment also changes a broad sky area, so the final
+image difference cannot be interpreted as a flake mask.
+Compare the billboard positions, linear HDR before and
+after the draw, and downstream bloom separately before
+implementing automatic activation. The local runs are
+`snow142924-windblown-ab/off-1`, `on`, and `off-2`.
+
+The on-arm capture E15521 samples the byte-identical BC4
+mip and submits 3,072 indices to a 1280×720 RGBA16F target.
+Of its 512 quad slots, 280 have a projected nonzero-area
+quad fully inside the viewport. Exclude the viewer's
+inactive vertex sentinel `(0,0,2,1)`. Native E13266 has
+166 under the same visibility checks. At clip W in
+[5,10), native and viewer median width/height ratios
+are 1.001 and 0.587 (37 and 223 quads). At [10,20) they
+are 0.999 and 0.765 (119 and 46 quads). The within-bin
+depth and position distributions can still differ.
+
+Read the previous actual viewer draw E15516, then E15521.
+Replace the E15521 fragment Shader with a discard variant.
+The prior HDR bytes stay identical through replacement.
+The E15521 output changes, and removing the replacement
+restores both readbacks byte for byte. Reading E15520
+without checking the action boundary produced a false
+zero delta.
+
+For the native versus viewer draw, respectively, the
+linear HDR pixel support is 214 versus 740 pixels.
+The 90th percentile of the maximum absolute RGB channel
+delta on that support is 13.518 versus 2.865. The
+per-channel sums are (741.63, 806.77, 909.81) versus
+(561.84, 772.38, 964.93). The broader viewer coverage
+and smaller individual contributions persist even
+though their integrated blue deltas are close. Use
+the recorded draw data to inspect coverage, material
+alpha and billboard basis separately. Local evidence
+includes `viewer-dropout/dropout.json` and
+`matched-depth-billboard-aspect.json`.
+
+In a CPU projection control, divide each quad's clip XY
+by its mean clip W. Reusing the measured camera and the
+same eligible quads holds the perspective denominator
+constant within each quad. Viewer median aspect moves
+from 0.587 to 0.599 in [5,10) and stays at 0.765 in
+[10,20). The large shape difference survives. Inspect
+pre-projection size and basis for a matched sample.
+Local `fixed-w-aspect.json` records all bins.
+
+In the authored-effect fixture supply `emission_rate: 0.5`
+to halve emission for this diagnostic. Keep the authored
+alpha and lifetime. The absent fields `emission_rate`,
+`alpha` and `life_scale` initialize to 1. The earlier
+off and authored screenshots each reproduce pixel
+for pixel with the new executable.
+
+| 142924 arm | Environment RGB8 MAE | Speck-field RGB8 MAE | Environment pixels with draw-on display delta >5 RGB8 codes |
+| --- | ---: | ---: | ---: |
+| Off | 5.759 | 4.024 | 0 |
+| Authored rate | 5.838 | 4.106 | 4,272 |
+| Half authored rate | 5.702 | 4.052 | 4,065 |
+
+The reduced rate improves the environment score while
+retaining a slightly larger error in the speck field
+than the off arm. The half-rate test is a sensitivity
+control. Use measured ELink state before picking the
+runtime rate. Local reproduction is
+`snow142924-windblown-ab/run-emission-control.ps1`
+and `emission-controls/scores.json`.
 
 Run `validate_snow_cloud_projector.py` with
 `BOTW_SNOW_PHASE_HOLDOUT=1` to read native E11964

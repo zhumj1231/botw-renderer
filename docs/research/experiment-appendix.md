@@ -1355,6 +1355,15 @@ condition's broader terrain and foreground mismatch.
   panels reveal an improvement around the veil.
   The [emitter conditions and scores](wiiu-fixed-camera-baselines.md#same-build-snow-effects-with-live-geometry)
   include the YFog and grass controls.
+- [Snow-day windblown flakes](../../captures/research-figures/snow-day-windblown-effect-ab.png)
+  compares a fixed clear-weather pose with and without the
+  recovered `Test_Env_Snow` emitter. Fine points on the dark
+  rock are visible in the live arm. The display delta also shows
+  broader changes around the left trees, so use separate HDR
+  readbacks before treating that delta as a particle mask.
+  The [native draw and live control](wiiu-fixed-camera-baselines.md#sparse-daylight-particles-in-the-native-hdr-target)
+  trace the effect through Pixel History, two GX2 stages and
+  its ELink switch.
 - [Snow daylight ambient mean](../../captures/research-figures/snow-day-ambient-mean-only.png)
   changes only the scalar mean read by the viewer's Pre-Shading
   shader. The signed error-change panel uses orange for regression

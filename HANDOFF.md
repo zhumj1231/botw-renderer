@@ -36,17 +36,21 @@ but raises both final-image errors. Keep it optional.
 
 - **Snow night/day** is the closest pair. The [shared FieldHaze and YFog control](docs/research/wiiu-fixed-camera-baselines.md#same-build-snow-effects-with-live-geometry)
   gives 4.785 and 5.959 RGB8 environment MAE. The [daylight particle trace](docs/research/wiiu-fixed-camera-baselines.md#sparse-daylight-particles-in-the-native-hdr-target)
-  finds E13266 by Pixel History. Use the transferable-cache matcher to
-  recover the original GX2 program hashes and compare PS0 texel
-  content against the baked emitter. Preserve sky state when testing
-  emission and keep the native grass coverage as a separate control.
+  finds E13266 by Pixel History. Both GX2 programs and all seven
+  flake texture mips identify `Test_Env_Snow`. The player ELink
+  starts it through `MaterialEnv` based on nearby snow, wind, low
+  precipitation and airtime. The first independent fixed-weather
+  playback draws the flakes and slightly raises display MAE.
+  Compare the on-screen quads and linear HDR. Keep native grass
+  coverage as a separate control.
 - **Hillside clear/rain** has a measured moisture tradeoff. Native
   78333 shares the same coefficient in sky E6933 and Pre-Shading.
   Two new viewer captures reproduce the two earlier 78333 PNGs
-  pixel for pixel. The bounded viewer sky export timed out before
-  producing a report. On resume, use a fixed sky event or indexed
-  dome draw to keep the replay narrow. Then compare view direction,
-  LUT and linear HDR before changing post-processing.
+  pixel for pixel. The 6,624-index dome selector identifies viewer
+  E24163. The observed moisture matches the original sky coefficients
+  and improves the linear dome comparison in every RGB channel.
+  The final display goes in the opposite direction. Check the cloud
+  and later composition passes before changing the sky shader.
 - **Tarrey day/night** has an independent terrain/object blend with
   shader readbacks. The foreground terrain color and night local
   lighting remain separate visible residuals. Test them on both views.
