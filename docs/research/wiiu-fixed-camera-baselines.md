@@ -148,6 +148,63 @@ before deciding visual acceptance. A supplied
 separately and can exclude it from the environmental diagnostics.
 The usual environment and full-frame results are still reported.
 
+##### Repeatable residual ranking (2371439)
+
+Run `run-foliage-weather-baselines.ps1` twice with the same
+Vulkan executable and `BOTW_FOLIAGE_EXPAND_LIGHT=1`, using
+nearest foliage sampling in both runs. The runner uses
+registered winds, observed moisture, warmed precipitation,
+clipmap height, the cube-terrain analyzer and cube face 0.
+Hillside also uses the registered cloud state. This control
+has no CookSet effect fixture, measured stone cells or
+registered turf submission.
+
+| Frame | Environment MAE (RGB8) | Exact RGB8 pixels | All channels within 4 codes | Changed pixels between repeats |
+| --- | ---: | ---: | ---: | ---: |
+| Tarrey 4188 | 11.6948 | 0.0162% | 8.9258% | 1 |
+| Tarrey 12902 | 10.2724 | 0.0152% | 8.3886% | 0 |
+| Hillside 78333 | 8.6444 | 0.0813% | 27.9752% | 0 |
+| Hillside 85916 | 5.8103 | 0.0283% | 16.7050% | 0 |
+| Snow 133790 | 7.8647 | 0.0011% | 15.2101% | 0 |
+| Snow 142924 | 8.2551 | 0.0529% | 28.8793% | 0 |
+
+The only different pixel lies outside the environment mask.
+On the paired low-pass ranking, the Tarrey firebox crop
+`[960,1056) × [384,480)` scores 21.659/27.807 MAE.
+Both reference crops have flames. Both viewer crops have
+the firebox geometry and lack the flame. The paired hillside
+tile at (384,480) scores 8.401/9.933 and shows local grass and
+ground detail. The snow tile at the extreme right scores
+9.254/9.264. A wider snow rock/fog tile at (864,288) scores
+8.437/9.136. These are different residuals from the 142924
+conifer sampling crop.
+
+The existing registered flame already reduces its local error.
+The next transferable change is the actor-state-to-ELink
+lifecycle so an authored loop can start, follow and fade
+outside a fixed capture fixture. The existing renderer runs
+`Always` actor effects and emits one-shot keys. It has no
+owner-scoped route for the persistent chemical key. The
+current Tarrey locator bake also lacks the CookSet ELink user.
+The JP v208 CookSet ActorLink gives both `ChemicalUser` and
+`ElinkUser` as `Item_CookSet`. The original ELink call table
+contains a root asset `Chemical_Fire` with runtime name
+`Chemical_Fire_CookSet`. The raw table entry does not specify
+when the actor's chemical state starts or stops the effect.
+The original I-3 map contains the two nearby CookSet actors
+with `!Parameters.InitBurnState=true`, including the target
+at approximately (3946.7, 233.7, −1603.2). Both placements
+were found through the regular static/dynamic map loader.
+The baked object placement files currently omit `!Parameters`,
+so the initial state must be carried from the raw map to the
+runtime without guessing it from the model name or position.
+The bake currently admits placed actor users through
+`plays_container_always`. That filter must account for
+keys consumed by the actor-state route before an ELink-only
+rebake can supply this effect at runtime.
+The local `six-frame-registered-repeat` folder has both runs,
+`scores.json` and `paired-priority-crops.jpg`. Acceptance is 0/3.
+
 ##### Same-build visual residual ranking (2315dfa)
 
 All six presented images were rendered with Vulkan build `2315dfa`.
@@ -652,13 +709,41 @@ For the density input, the writer calls `0x0370b43c` on the
 same world XZ divided by 96 m. The shared 32 × 32 map is
 filled by octave accumulation at `0x0370b2a8`. It is sampled
 at nearest points, with rotations 0, 1, 2 and 2 for summary
-bytes `+0x38..+0x3b`. Case 2 selects among those bytes using
-`density_type`. The generator's unique direct caller
+bytes `+0x38..+0x3b`. Case 2 uses the profile's
+`distribution_type` as the byte index and returns
+`density_type` separately. The JP v208 parameter constructor
+registers the names at `0x035c4694` and `0x035c46d0`.
+The generator's unique direct caller
 `0x035ae5fc` sets two octaves, initial amplitude 0.5 and an
 octave amplitude multiplier of 0.3. Its noise state initializer
-uses seed `0x23456789` at `0x0370adac`. Reproducing the map
-samples and the summary byte quantization, then passing the
-exact per-cell count check, remain open.
+uses seed `0x23456789` at `0x0370adac`. It takes the high 23
+bits from each `sead::Random` output, scales the unit float by
+255 and truncates to build the 32 × 32 byte lattice. The float
+map accumulates two periodic bilinear lattice samples. In lattice
+units the coordinates are `(x + 16, z + 16)` and
+`(x/2 + 8, z/2 + 8)` for an output grid index `(x,z)`.
+The consumer indexes the map with the first rotated world
+coordinate as row and the second as column. The summary multiplies
+by 255 and truncates. Constructor stores at `0x035ae630` and
+`0x035ae648` establish the case-2 density transform:
+`t = clamp(fma(noise_byte / 255, 4.16, -1.35), 0, 1)`.
+It interpolates the profile's min and max using `t`, then
+multiplies by the independent coverage term.
+
+The local control `reproduce-stone-density.py` generated the
+procedural map. The direct center lookup with full coverage matched
+7/35 native draw counts, with mean absolute error 37.23 template
+blocks. Neither corner phase nor transposed lookup resolved the
+counts (`density-affine-controls.json`). Applying coverage from
+the baked center MATE sample matched 8/35 counts and increased
+the mean absolute error to 38.20 blocks
+(`density-coverage-control.json`). In E5126 that sample yields
+coverage byte 152. Even at maximum profile density it caps the draw
+at 42 blocks, while the original draws 66. This supplies a
+counterexample to using that baked sample directly for coverage.
+The live renderer still takes the measured count. Follow the
+world XZ and material readout used by the cell summary before
+replacing the fixture count.
 Whole-pair acceptance remains 0/3.
 [Native stone counts by 3 m cell](../../captures/research-figures/wiiu-tarrey-drawstone-cells.png).
 
@@ -8349,6 +8434,82 @@ procedural wind, and lighting. See
 and [Tiago Sousa's vegetation rendering chapter](https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-16-vegetation-procedural-animation-and-shading-crysis).
 The local stage reads and commands are in
 `snow-conifer-composed-turf`.
+
+###### Expand.R sampling and same-settings screenshot repeats
+
+In the native 142924 replay, Expand writes RGBA8 640 × 368
+(`tex_f528a800_fmt001a`, RenderDoc resource 1551184).
+E11154, E11272 and E11317 copy it into the active 640 × 360
+texture (1551245). E11341 samples the generation written
+at E11309 and copied at E11317. PS 108 at E11341 reads it as
+`textureUnitPS14` (Vulkan binding 9). The combined sampler
+uses linear minification and magnification, clamp-to-edge U/V,
+zero LOD bias and a one-mip texture. The fragment instruction
+samples the interpolated `passParameterSem0.xy` directly
+and reads R and A. This is a half-resolution Pre-Shading read.
+The local `native-expand-sampler-followup-142924.json` records
+the binding, sampler and copy lineage.
+
+E11341 uses a full-screen triangle, viewport (0, 360, 640, −360)
+and active scissor 640 × 360. Post-VS tuples (clip XY, Sem0 XY)
+are (−1, 1; 0, 0), (−1, −3; 0, 2) and (3, 1; 2, 0), each
+with clip W = 1. So Sem0 equals fragment position divided
+by (640, 360) across the active viewport. At (320.5, 180.5),
+the texel-space sample position after subtracting 0.5 is
+(320, 180). Within floating-point precision, the same-resolution
+linear read selects the center texel, with no meaningful weight
+on the neighbors. The viewer's integer fetch at half resolution
+has the same footprint. The post-VS readback and raster state
+are recorded in `native-expand-coordinate-142924.json`.
+
+On 142924, switch only the viewer's forward foliage visibility
+read from nearest to explicit texel-center bilinear. Continue
+reading Expand.G (class) and A at the nearest sample. Both Vulkan
+shots use the same clock, wind, turf fixture, pose and renderer
+build. The 4,588-pixel cohort is taken from the archived depth
+match and held fixed for scoring.
+
+| 142924 metric | Nearest | Bilinear |
+| --- | ---: | ---: |
+| Depth-matched class-7 RGB8 MAE | 10.2193 | 9.9478 |
+| HUD-excluded upper-left ROI RGB8 MAE | 5.7890 | 5.7333 |
+| Standard environment RGB8 MAE | 5.4515 | 5.4564 |
+| Standard environment exact RGB8 pixels | 0.08818% | 0.08880% |
+| Standard environment all channels within four codes | 39.8155% | 39.8238% |
+
+Bilinear changes 16,337 displayed pixels and 1,669 in the depth
+cohort. In that cohort mean signed RGB8 changes from
+(+12.805, +4.848, +2.984) to (+13.268, +5.242, +3.258).
+The local MAE benefit is small and the mean bias increases.
+This arm samples in full-resolution forward foliage and
+therefore tests a different placement of the linear read.
+Native half-resolution Pre-Shading and the later full-resolution
+reconstruction need separate comparisons.
+
+The snow-night and clear-hillside holdouts initially appeared to
+improve by much more. A repeat with the original nearest setting
+shows a whole-frame change, making those A/B deltas unsuitable
+for attribution. The three variants are from the same binary.
+
+| Frame | First nearest vs repeated nearest RGB8 MAE | Repeated nearest vs bilinear RGB8 MAE |
+| --- | ---: | ---: |
+| 133790 | 13.2845 (921,600 changed pixels) | 0.00080 (1,886 changed pixels) |
+| 78333 | 1.8794 (636,934 changed pixels) | 0 (identical) |
+
+The 85916 nearest and bilinear images differ at one displayed
+pixel. The experiment keeps the previous default sampling.
+Three further 133790 runs with the cube-terrain analyzer enabled
+produce the same PNG as the repeated nearest run (environment
+MAE 7.8647). Three runs without the analyzer also agree byte for
+byte within their group (environment MAE 12.3567). This shows
+the analyzer's effect on the stable output and does not reproduce
+the intermittent first-run state under either setting.
+Use `score_fixed_baselines.py --repeat-viewer FRAME=PNG` with
+same-build, same-settings repeats to measure startup drift
+alongside the native score. The earlier rain brightness split
+used a different setup. Whether these repeats share its cause
+is open. Local A/B inputs, patch, outputs and
+`repeat-cli-audit.json` are in `snow-142924-expand-filter-2371439`.
 
 
 ##### Wind startup and six-frame holdout

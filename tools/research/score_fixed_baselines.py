@@ -152,6 +152,33 @@ def read_native_class(path):
         raise ValueError(f'{path}: expected active 1280x720 R8G8_UINT RT0')
     return raw.reshape(720,1280,2)[...,0]
 
+def compare_viewer_repeat(viewer, repeat):
+    delta = repeat - viewer
+    changed = np.any(delta != 0, axis=2)
+    environment = valid(HUD) & valid(ACTOR)
+    return {
+        'difference': 'repeat minus viewer',
+        'full_mae_rgb8': float(np.abs(delta).mean()),
+        'full_changed_pixels': int(changed.sum()),
+        'environment_mae_rgb8': metric(delta, environment)['mae_rgb8'],
+        'environment_pixel_agreement': pixel_agreement(delta, environment),
+    }
+
+
+def frame_paths(parser, values, option, file_type):
+    paths = {}
+    for spec in values:
+        key, separator, path = spec.partition('=')
+        try:
+            frame = int(key)
+        except ValueError:
+            parser.error(f'expected {option} FRAME={file_type}, got {spec}')
+        if not separator or not path or frame not in FRAMES or frame in paths:
+            parser.error(f'expected one {option} FRAME={file_type} per known frame, got {spec}')
+        paths[frame] = Path(path)
+    return paths
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('reference_parent',type=Path)
@@ -159,22 +186,16 @@ def main():
     parser.add_argument('--prefix',default='renderer-stock')
     parser.add_argument('--native-class',action='append',default=[],metavar='FRAME=RT0',
                         help='Add the native opaque-character diagnostic for this frame.')
+    parser.add_argument('--repeat-viewer',action='append',default=[],metavar='FRAME=PNG',
+                        help='Compare a repeat using the same viewer build and settings.')
     parser.add_argument('--lowpass', action='store_true',
                         help='Rank broad RGB residuals shared by both frames of each pair.')
     parser.add_argument('--output',type=Path,required=True)
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(f'refusing to overwrite {args.output}')
-    native_classes = {}
-    for spec in args.native_class:
-        key, separator, path = spec.partition('=')
-        try:
-            frame = int(key)
-        except ValueError:
-            parser.error(f'expected --native-class FRAME=RT0, got {spec}')
-        if not separator or not path or frame not in FRAMES or frame in native_classes:
-            parser.error(f'expected one --native-class FRAME=RT0 per known frame, got {spec}')
-        native_classes[frame] = Path(path)
+    native_classes = frame_paths(parser, args.native_class, '--native-class', 'RT0')
+    repeats = frame_paths(parser, args.repeat_viewer, '--repeat-viewer', 'PNG')
     records = {}
     for frame in FRAMES:
         refs = list(args.reference_parent.rglob(f'*frame{frame}.presented.png'))
@@ -183,10 +204,14 @@ def main():
         viewer = args.viewer_dir / f'{args.prefix}-{frame}.png'
         native_class_path = native_classes.get(frame)
         native_class = read_native_class(native_class_path) if native_class_path else None
+        view_pixels = pixels(viewer)
         record = {'reference':str(refs[0]), 'viewer':str(viewer),
-                  **score(pixels(refs[0]),pixels(viewer),native_class,lowpass=args.lowpass)}
+                  **score(pixels(refs[0]),view_pixels,native_class,lowpass=args.lowpass)}
         if native_class_path:
             record['native_class8']['source'] = str(native_class_path)
+        if repeat := repeats.get(frame):
+            record['viewer_repeat'] = {'source': str(repeat),
+                                       **compare_viewer_repeat(view_pixels, pixels(repeat))}
         records[str(frame)] = record
     pair = {name:{'frames':list(ids),'environment_mean_rgb8':float(np.mean(
             [records[str(f)]['environment']['mae_rgb8'] for f in ids]))} for name,ids in PAIRS.items()}
