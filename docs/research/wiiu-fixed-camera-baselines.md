@@ -9064,6 +9064,27 @@ See `near-12902-normalized-opacity.json`,
 `near-12902-translation-control.json` and the paired
 attachment figure in local `tarrey-paired-hdr`.
 
+Post-VS data separates the two visible lobes. Only one of
+seven native instances has a primitive inside the clip
+depth volume. Two of the viewer's four live particles reach
+that volume; the other two are behind the camera. The viewer's
+extra left primitive covers the only opacity support left of
+reduced x=160, accounting for 4,342 texels and 252.54 opacity
+units. The right region still has 11,861 viewer texels and
+1,967.33 opacity units, versus 4,066 and 435.88 native.
+The right viewer primitive's projected vertex bounds are
+x=290–547 and y=114–319. The native bounds are x=310–597
+and y=158–393 before viewport clipping. The viewer's
+right bounds are smaller and higher in screen space even
+though its effective opacity covers more of the image.
+These measurements point to placement, depth intersection
+or opacity on the right in addition to the extra left mesh.
+The viewer's four active particle ages are 10, 31, 41 and 62
+ticks. The native attribute decoder used for `FieldHaze_Plus`
+cannot read age at E11636 because this draw lacks its
+`attrDataSem7` binding. See `near-12902-particle-inputs.json`
+for the clip-space evidence.
+
 The original particle lifetimes are 170.79–194.04 ticks by
 day and 91.79–119.39 at night. Warmup uses the active
 ELink rate and LifeScale at initialization. Reproduce the
