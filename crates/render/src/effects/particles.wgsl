@@ -668,6 +668,31 @@ fn vertex(in: Vertex) -> Varyings {
 
     // Alpha factors (§5.9).
     var factor = dyn.alpha_scale.x;
+#ifdef BOTW_NEAR_FIELD_HAZE_VERTEX
+    // Camera FieldHaze_Lv01 uses a grazing-angle ramp per expanded vertex
+    // and distance ramps at the particle centre. The fragment's scene-depth
+    // fade is separate from both terms.
+    let ray = world - eye;
+    let facing = abs(dot(n, ray)) * inverseSqrt(max(dot(ray, ray), 1e-12));
+    let angular = sv2(0x5c8u);
+    if angular.y > angular.x {
+        factor *= smoothstep(angular.x, angular.y, facing);
+    }
+    let center_z = -(view.view_from_world * vec4<f32>(center, 1.0)).z;
+    let near = sv2(0x5d0u);
+    let far = sv2(0x5d8u);
+    if near.y > near.x {
+        factor *= saturate((center_z - near.x) / (near.y - near.x));
+    }
+    if far.y > far.x {
+        factor *= 1.0 - saturate((center_z - far.x) / (far.y - far.x));
+    }
+    let period = sf(0xe8u);
+    if (flags_a() & 7u) == 1u && period > 0.0 {
+        let phase = r.x * sf(0xf0u) + (age + sf(0xf8u)) / period;
+        factor *= 1.0 - sf(0xe0u) * (0.5 + 0.5 * cos(6.283185307 * phase));
+    }
+#else
     // The projected haze and distorted-material vertex programs export
     // the emitter alpha directly.
     if draw.shape.w != 3u
@@ -704,6 +729,7 @@ fn vertex(in: Vertex) -> Varyings {
         }
         factor *= area_fade;
     }
+#endif
     // The localized mesh variant exports the stream-out shadow fraction
     // separately from the depth fade. Only its cubemap lobe uses it.
     let cube_shadow = select(0.0, 0.8 * fract(p.local_diff.w), draw.swizzles.w == 2u);

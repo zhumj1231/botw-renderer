@@ -110,6 +110,9 @@ fn queue_pipeline(
         if camera_haze {
             defs.push("BOTW_CAMERA_FIELD_HAZE".into());
         }
+        if stage == HazeStage::NearFieldHaze {
+            defs.push("BOTW_NEAR_FIELD_HAZE_VERTEX".into());
+        }
         if stage == HazeStage::DistantFieldHaze {
             defs.push("BOTW_DISTANT_FIELD_HAZE".into());
         }

@@ -9173,6 +9173,79 @@ See `viewer-authored-uv-scores.json`,
 `viewer-near-final-display-scores.json` and
 `tarrey-near-right-alpha-ab.png` in the local experiment.
 
+###### Live NearFieldHaze vertex attenuation
+
+The 4188 E13330 and 12902 E11636 draws use byte-identical
+vertex SPIR-V. Stock GLSL round trip, restored vertices and
+the clip positions of the instrumented vertex shader are
+byte-identical on both captures. The nonzero, visible haze
+has nine vertices per frame.
+
+Use the expanded vertex world position `P`, its rotated
+normal `N`, eye position `C` and particle-centre view-axis
+depth `z_c`. Define `H(a,b,x) = saturate((x-a)/(b-a))`.
+The measured near program computes the following multiplier
+on the emitter's alpha:
+
+`t = H(0.7, 1, abs(dot(N, normalize(P-C))))`
+
+`distance = H(4, 10, z_c) * (1-H(25, 35, z_c))`
+
+`phase = random.x + age / 130`
+
+`alphaMultiplier = t²*(3-2*t) * distance * (1-0.3*(0.5+0.5*cos(2π*phase)))`
+
+The angular thresholds, distance intervals and oscillator
+parameters are read from the baked material's static block
+(0x5c8, 0x5d0, 0x5d8, and 0xe0–0xfc).
+The traced oscillator is 0.997949 at age 11 in 4188 and
+0.845656 at age 42 in 12902. The distance ramps are both
+fully open on these visible original particles. The
+reconstruction matches all 18 visible nonzero
+`Sem4.x` values within 3.1e-7. The fragment fade remains
+`saturate((sceneZ-particleZ)/3 m)`. The volume selection
+and lifecycle still influence which particle appears.
+
+The independent renderer now calls this branch only for
+the identified `NearFieldHaze` pipeline under the existing
+near-effect opt-in. The same standalone recipe uses frozen
+animation and the repaired light locators, live baked
+particles, 50° projection, and clear 17:30 and 22:20
+lighting. It supplies no sampled per-vertex values from
+either reference capture.
+
+| RGB8 MAE, standalone renderer | 4188 before → after | 12902 before → after |
+| --- | ---: | ---: |
+| Whole environment | 10.596 → 10.531 | 10.296 → 9.966 |
+| Right region | 13.347 → 13.001 | 14.846 → 12.890 |
+| Shared road cohort | 7.199 → 7.232 | 7.604 → 8.944 |
+
+The full environment and right-region changes improve in
+both conditions. The small road cohort degrades. The new
+night RenderDoc draw E24609 independently confirms
+nonconstant factors from 0.7471 to 0.9461 across its nine
+visible vertices at age 31. The CPU expression using the
+same vertex data matches within 2.3e-7. This newer readback
+has a different visible particle position from the older
+E24625 capture. Use the paired standalone images for the
+ablation and a same-capture shader control for stage
+attribution.
+
+On E24609, replacing only the vertex multiplier with 1
+keeps the geometry and inputs fixed. The live multiplier
+reduces summed opacity from 1562.91 to 1435.08 and support
+above 0.01 from 9,571 to 9,537 texels. No texel gains
+opacity, and the centroid moves about 1 px. The GLSL
+round trip and restoration are byte-exact. In this capture
+the live opacity centroid is about (264,199), while the
+original night draw is about (430,223), in reduced-buffer
+pixels. This bounds the fade's contribution and leaves the
+particle placement as a separate discrepancy.
+
+Local evidence is in `tarrey-paired-hdr/near-soft-fade/native-fade-live-path`:
+`independent-fade-model.json`, `live-final-score.json`,
+the before/after PNGs, and the E24609 Post-VS report.
+
 The original particle lifetimes are 170.79–194.04 ticks by
 day and 91.79–119.39 at night. Warmup uses the active
 ELink rate and LifeScale at initialization. Reproduce the
