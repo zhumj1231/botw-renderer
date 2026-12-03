@@ -394,6 +394,54 @@ composite captures only 13 day and 11 night pixels exceed a
 material/terrain blend and receiver data at matching depth.
 [Remaining Tarrey crops](../../captures/research-figures/wiiu-tarrey-after-opaque-receivers-regions.png).
 
+##### Re-enable terrain overlap on the current Tarrey comparison
+
+The recent Tarrey frame recipe omitted the previously verified
+`BOTW_FIELD_TERRAIN_OVERLAP=1` path. Re-run the final cloud and
+opaque-object receivers pair with this one additional switch.
+The terrain pass restores the major exposed part of the Spring
+paving material in both frames using independent scene inputs.
+
+| Display RGB8 MAE | 4188 off → on | 12902 off → on |
+| --- | ---: | ---: |
+| Foreground tile x=[288,384), y=[672,720) | 13.781 → 11.558 | 12.874 → 10.721 |
+| Wider foreground x=[225,440), y=[604,720) | 12.901 → 11.362 | 11.014 → 9.328 |
+| Environment | 10.029 → 9.936 | 7.392 → 7.248 |
+
+`render_fixed_baselines.ps1` exposes `-TerrainObjectOverlap`
+and `-AuthoredLightObjectReceivers` for reproducing these
+controls. The second switch requires `-AuthoredLocalLights`.
+The overlap still uses the experimental prior-material targets.
+[Foreground overlap A/B](../../captures/research-figures/wiiu-tarrey-foreground-overlap-01d10b5.png).
+
+The dark stones on and beside the paving remain absent with
+overlap on. Direct native RT1/D32 region readbacks put them
+before terrain E5934/E4763. At the seven sampled stone pixels,
+each retained pre-terrain write has identical albedo and depth
+to the end of the native G-buffer. E5132/E3984 own five of the
+points, E5126/E3978 and E5129/E3981 own one each. All six draws
+use the same shader pair and 256² BC1 sRGB texture. Each
+index buffer repeats a 60-index, 12-vertex block. The three
+batches contain 66, 23 and 48 blocks in both frames.
+All 30 undirected edges appear twice and all 12 vertices have
+degree five, giving icosahedral topology. All three paired
+packed streams, index buffers and shader binaries are
+byte-identical across day and night. The 23- and 48-block
+streams are also byte-for-byte prefixes of the 66-block stream.
+The vertex program reads the same packed offsets against a
+different tile origin and height input per draw. Captured
+runtime origins are (3945, −1614), (3948, −1617) and
+(3948, −1614) in XZ, with a 3 m edge. The prefix reuse points
+to a shared ordered template with per-tile submit counts.
+The CPU generator, count rule and terrain texture selection
+still need to be identified before adding independent stones.
+
+The local `tarrey-foreground-01d10b5` directory holds the
+`overlap-paired-scores.json`, native RT1 and D32 crops,
+`prior-rocks-*.json` and `rock-paired-inputs.json`. The restored
+paving is a paired improvement. Whole-pair acceptance remains
+0/3.
+
 ##### Hillside right-slope short-grass color control
 
 Run the hillside pair with the cubemap terrain analyzer

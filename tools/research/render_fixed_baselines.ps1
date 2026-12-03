@@ -25,12 +25,17 @@ param(
     [switch] $AuthoredLocalLights,
     [string] $LocalLightOcclusionBake,
     [string] $TarreyEffectProbe,
-    [switch] $DistortedParticleAlpha
+    [switch] $DistortedParticleAlpha,
+    [switch] $TerrainObjectOverlap,
+    [switch] $AuthoredLightObjectReceivers
 )
 
 $ErrorActionPreference = 'Stop'
 if ($LocalLightOcclusionBake -and !$AuthoredLocalLights) {
     throw '-LocalLightOcclusionBake requires -AuthoredLocalLights.'
+}
+if ($AuthoredLightObjectReceivers -and !$AuthoredLocalLights) {
+    throw '-AuthoredLightObjectReceivers requires -AuthoredLocalLights.'
 }
 if ($CubeTerrainDiffuse -and $CubeTerrainAnalyzer) {
     throw 'Select a single cubemap terrain lighting experiment.'
@@ -109,6 +114,8 @@ if ($CloudCaptureState) { $label += '-cloud-state' }
 if ($PSBoundParameters.ContainsKey('CaptureCubeFace')) { $label += "-cube-face-$CaptureCubeFace" }
 if ($AuthoredLocalLights) { $label += '-authored-local-lights' }
 if ($LocalLightOcclusionBake) { $label += '-baked-occlusion' }
+if ($TerrainObjectOverlap) { $label += '-terrain-overlap' }
+if ($AuthoredLightObjectReceivers) { $label += '-object-receivers' }
 
 $previousBackend = $env:WGPU_BACKEND
 $previousCorner = $env:BOTW_RENDERER_AO_CORNER
@@ -119,6 +126,8 @@ $previousObjectWind = $env:BOTW_OBJECT_WIND
 $previousObjectWindState = $env:BOTW_OBJECT_WIND_STATE
 $previousEffectProbe = $env:BOTW_AUTHORED_EFFECT_PROBE
 $previousDistortedAlpha = $env:BOTW_PARTICLE_DISTORTED_ALPHA
+$previousTerrainOverlap = $env:BOTW_FIELD_TERRAIN_OVERLAP
+$previousObjectReceivers = $env:BOTW_AUTHORED_LIGHT_OBJECT_RECEIVERS
 $registeredWind = @{}
 if ($RegisteredSnowWind) {
     $registeredWind[133790] = '1,-0.99999994,0,1.1519792,0,0.75404674,0.6568206,1'
@@ -133,6 +142,8 @@ try {
     $env:BOTW_RENDERER_AO_CORNER = '0,0'
     $env:TEMP = $out
     $env:TMP = $out
+    if ($TerrainObjectOverlap) { $env:BOTW_FIELD_TERRAIN_OVERLAP = '1' }
+    if ($AuthoredLightObjectReceivers) { $env:BOTW_AUTHORED_LIGHT_OBJECT_RECEIVERS = '1' }
     if ($LocalObjectLighting) {
         $env:BOTW_LOCAL_OBJECT_LIGHTING = '1'
     } else {
@@ -228,6 +239,8 @@ try {
     $env:BOTW_OBJECT_WIND_STATE = $previousObjectWindState
     $env:BOTW_AUTHORED_EFFECT_PROBE = $previousEffectProbe
     $env:BOTW_PARTICLE_DISTORTED_ALPHA = $previousDistortedAlpha
+    $env:BOTW_FIELD_TERRAIN_OVERLAP = $previousTerrainOverlap
+    $env:BOTW_AUTHORED_LIGHT_OBJECT_RECEIVERS = $previousObjectReceivers
     if ($null -eq $previousObjectLighting) {
         Remove-Item Env:BOTW_LOCAL_OBJECT_LIGHTING -ErrorAction SilentlyContinue
     } else {
