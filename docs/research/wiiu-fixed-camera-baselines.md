@@ -2907,6 +2907,36 @@ baked terrain samples and world-coordinate seeds.
 It adds visible geometry without recovering the native
 grass distribution.
 
+The separate `BOTW_SNOW_TURF_LENGTH_PROFILE=1` arm applies the
+procedural DrawTurf template's length bytes and the observed
+0.2 m scale. It uses the native length falloff shape with a
+tile-center focus as a diagnostic. The observed native focus
+varies by tile in UNORM8 steps. It was constant for each of
+the 18 tiles across the two frames at this camera. Its
+runtime writer and the basis for the scene's dimensions
+remain open.
+
+The length A/B retains 11,964 blades across the same
+197 tiles. Candidate positions, random-number consumption,
+colors, orientation and the live wind path are shared. The
+stock renders reproduce the earlier probe screenshots
+pixel for pixel. Score `[245,559) × [470,689)` and threshold
+the mean absolute per-pixel RGB delta against the turf-off
+arm at five codes.
+
+| Measurement | 133790 stock → length profile | 142924 stock → length profile |
+| --- | ---: | ---: |
+| Pixels over threshold in crop | 5,262 → 13,116 | 427 → 801 |
+| Crop RGB8 MAE against reference | 5.556 → 5.783 | 8.143 → 8.250 |
+| Environment RGB8 MAE | 6.955 → 7.236 | 7.217 → 7.304 |
+
+Compare the night effect masks with the native DrawTurf
+dropout. Mask IoU rises from 0.099 to 0.203 for the larger
+crop while the final-image errors rise. The projected
+coverage is sensitive to blade shape. The result leaves
+submission, placement and shading of the added pixels
+open. Keep this profile opt-in.
+
 For the earlier 128-bin 142924 sample, test the full
 homogeneous clip planes against three-dimensional
 bounds. Use native height-summary samples around each

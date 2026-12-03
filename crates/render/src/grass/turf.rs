@@ -116,6 +116,7 @@ impl TurfFixture {
                     0x21d5_84fb ^ index as u32,
                     false,
                     None,
+                    None,
                     |_, _| Some(SNOW_ALBEDO),
                 )
                 .and_then(|mesh| mesh.ok_or_else(|| "empty turf fixture tile".into()))
@@ -145,7 +146,9 @@ impl TurfFixture {
         let facing_eye = std::env::var_os("BOTW_SNOW_TURF_FACING")
             .is_some_and(|value| value == "1")
             .then_some(eye.xz());
-        Self::around(terrain, eye, facing_eye, |root, sample| {
+        let profile = std::env::var_os("BOTW_SNOW_TURF_LENGTH_PROFILE")
+            .is_some_and(|value| value == "1");
+        Self::around(terrain, eye, facing_eye, profile, |root, sample| {
             let material = terrain.material_at(root.x, root.y)?;
             let blend = f32::from(material.blend) / 255.0;
             let first = snow.get(usize::from(material.material0)).copied().flatten();
@@ -167,7 +170,7 @@ impl TurfFixture {
     ) -> Result<Self, String> {
         let table: MaterialTable = asset_format::read_ron(&assets.join(paths::TERRAIN_MATERIALS))
             .map_err(|error| error.to_string())?;
-        Self::around(terrain, eye, None, |root, _| {
+        Self::around(terrain, eye, None, false, |root, _| {
             if terrain.grass_at(root.x, root.y)?.height < super::LEAST_GRASS {
                 return None;
             }
@@ -193,6 +196,7 @@ impl TurfFixture {
         terrain: &HeightSampler,
         eye: Vec3,
         facing_eye: Option<Vec2>,
+        length_profile: bool,
         mut albedo: impl FnMut(Vec2, f32) -> Option<[f32; 4]>,
     ) -> Result<Self, String> {
         // Fixed diagnostic budget. Native density and LOD are separate.
@@ -201,6 +205,7 @@ impl TurfFixture {
         let center = (Vec2::new(eye.x, eye.z) / SIZE).floor().as_ivec2();
         let mut cache = HashMap::new();
         let mut meshes = Vec::new();
+        let template = length_profile.then(native::templates);
         for z in -RADIUS_CELLS..=RADIUS_CELLS {
             for x in -RADIUS_CELLS..=RADIUS_CELLS {
                 if x * x + z * z > RADIUS_CELLS * RADIUS_CELLS {
@@ -222,6 +227,7 @@ impl TurfFixture {
                     seed,
                     true,
                     facing_eye,
+                    template.as_ref().map(|sets| sets[0].as_slice()),
                     &mut albedo,
                 )?;
                 if let Some(mesh) = mesh {
@@ -288,6 +294,7 @@ fn build_tile(
     seed: u32,
     skip_missing_height: bool,
     facing_eye: Option<Vec2>,
+    length_profile: Option<&[[u8; 6]]>,
     mut albedo: impl FnMut(Vec2, f32) -> Option<[f32; 4]>,
 ) -> Result<Option<Mesh>, String> {
     let mut random = super::buffer::SeadRandom::new(seed);
@@ -299,12 +306,19 @@ fn build_tile(
         .regions()
         .into_iter()
         .flat_map(|(start, end, count)| std::iter::repeat_n((start, end), count));
-    for (start, end) in roots {
+    for (candidate, (start, end)) in roots.enumerate() {
         let local = start + (end - start) * Vec2::new(random.unit(), random.unit());
         let xz = Vec2::from_array(tile.origin) + local * SIZE;
         let (sin, cos) = (random.unit() * std::f32::consts::TAU).sin_cos();
-        let length = 0.10 + 0.34 * random.unit();
+        let original_length = 0.10 + 0.34 * random.unit();
         let phase = random.unit();
+        // The focus writer is unknown. Tile-local centre is a diagnostic
+        // approximation; native maps this 3m cell to UV [0.25, 0.75].
+        let length = length_profile.map_or(original_length, |records| {
+            let relative = (local - Vec2::splat(0.5)) * 0.5;
+            f32::from(records[candidate % records.len()][3]) / 255.0 * 0.2
+                * (3.0 - 2.5 * relative.length_squared()).max(1.0)
+        });
         let Some(color) = albedo(xz, phase) else {
             continue;
         };

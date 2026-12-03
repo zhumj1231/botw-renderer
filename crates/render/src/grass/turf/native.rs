@@ -289,7 +289,7 @@ fn morton_bin(record: &[u8; 6]) -> u8 {
     (x & 1) | ((z & 1) << 1) | ((x & 2) << 1) | ((z & 2) << 2)
 }
 
-fn templates() -> [Vec<[u8; 6]>; 2] {
+pub(super) fn templates() -> [Vec<[u8; 6]>; 2] {
     let mut rng = SeadRandom::new(0x0123_4567);
     let mut cluster_rng = SeadRandom::new(0x9876_5432);
     let centers: [Vec2; 5] = std::array::from_fn(|_| 0.8 * gaussian_pair(&mut cluster_rng));
