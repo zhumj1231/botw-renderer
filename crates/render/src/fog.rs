@@ -682,6 +682,11 @@ fn update_haze(
             .is_some_and(|m| m.params != params)
             && let Some(mut material) = materials.get_mut(&material.0)
         {
+            debug!(
+                "sky dome inputs: ground {:?}, fog color {:?}, fog {:?}, light {:?}, scale {:?}",
+                params.ground, params.fog_color, params.fog, params.light,
+                sky_lut.0.is_some().then_some(haze.sky_table)
+            );
             material.params = params;
         }
     }

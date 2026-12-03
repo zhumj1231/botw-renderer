@@ -120,6 +120,13 @@ Modes 0, 1 and 2 use min(S, 0.4), min(S, 0.5) and min(S, 0.6).
 Other modes use S. The three exit paths share the same single-
 precision multiply-add, old + 0.1 × (target − old), and write
 EffectMgr+0x13508 at 0x03784a40, 0x03784a6c or 0x03784aa8.
+The query uses the same grid in another call path at
+`0x0378770c–0x03787744`, which accepts a world-space vec3,
+passes mode 1 and returns the sampled float or zero on failure.
+`0x03298810` visits up to four resident tile descriptors, tests
+world-XZ bounds and decodes the tile format. The implementation
+handles both 8-bit and 16-bit normalized scalar grids. The tile
+resource name and loader for EffectMgr+0x1354c remain open.
 The position queries still need semantic identification. The
 Camera ELink Fog01 alpha of 0.125 bounds the property to the
 first plateau in the measured frames.

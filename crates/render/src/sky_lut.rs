@@ -141,6 +141,17 @@ fn bake_sky_lut(
             return;
         };
         state.baking = None;
+        if let Some(path) = std::env::var_os("BOTW_SKY_LUT_AUDIT") {
+            let mut bytes = Vec::with_capacity(texels.len() * 16);
+            for texel in &texels {
+                for channel in texel {
+                    bytes.extend(channel.to_le_bytes());
+                }
+            }
+            if let Err(error) = std::fs::write(&path, bytes) {
+                warn!("sky LUT audit {path:?}: {error}");
+            }
+        }
         lut.0 = Some(Arc::new(texels));
     }
     let camera_y = cameras.iter().next().map_or(0.0, |c| c.translation().y);
@@ -158,6 +169,10 @@ fn bake_sky_lut(
     if !due {
         return;
     }
+    debug!(
+        "sky LUT inputs at {camera_y:.4} m, hour {:.6}: {params:?}",
+        time.hours
+    );
     state.baked = Some(((params, clear), now));
     state.baking = Some(AsyncComputeTaskPool::get().spawn(async move {
         let mut texels = bake(&table, &params);

@@ -295,6 +295,120 @@ The next pass isolation should distinguish the broad sky
 and cloud residual from the remaining stone coverage.
 See local `foreground-overlap/scores.json`.
 
+##### Broad sky residual after lights and paving
+
+Keep the placement-driven fire, object light receivers and
+terrain overlap. Compare the viewer's live cloud inputs
+against the two registered main-view layer states, then
+apply those same states to the cubemap too. Use native far
+depth to select sky pixels in `[390,949) × [8,124)`.
+The final arm keeps registered main-view clouds and uses
+the viewer's weather-derived moisture instead of the
+observed moisture override.
+
+| Arm | Open-sky RGB8 MAE, 4188 / 12902 | Environment RGB8 MAE, 4188 / 12902 |
+| --- | ---: | ---: |
+| Live clouds, observed moisture | 7.951 / 8.380 | 10.904 / 9.431 |
+| Registered main clouds, observed moisture | 7.915 / 7.424 | 10.928 / 9.240 |
+| Registered main and cubemap clouds, observed moisture | 7.916 / 7.424 | 10.925 / 9.230 |
+| Registered main clouds, live moisture | 2.993 / 20.303 | 10.234 / 15.674 |
+
+Registration changes the night sky but barely changes the
+daytime open-sky average. Adding the cubemap treatment has
+no material effect on this sky cohort. Moisture moves the
+day and night residuals in opposite directions. Compare
+native and viewer uniforms and linear HDR at the sky-dome
+draw before using either moisture arm as a calibration.
+In the central high tile, the registered main-cloud arm
+has mean signed display RGB (−12.96, −9.89, +0.13) at
+day and (+1.05, −14.78, −12.28) at night. This broad bias is
+larger than the high-frequency star residual. The images,
+masks, and both region score reports are local under
+`tarrey-cloud-current-55e2f7c`.
+
+The native sky-dome draws are E6016/E4845 and their
+256×256 RGBA16F LUT producers are E200/E227. The native
+normal fog vector is (4, 0.777742, 0.3, 0.162030) by day
+and (4, 1.351659, 0.3, 0.281596) at night. Those values
+match the viewer's observed-moisture dome inputs. Comparing
+the completed independent and native LUTs on texels whose
+alpha exceeds 0.5 in both gives RGB MAE
+(0.000852, 0.000724, 0.000213) by day and
+(0.000004, 0.000041, 0.000088) at night.
+
+Evaluating the viewer dome formula on the CPU with its
+independent LUT and the original camera rays agrees with
+the native dome HDR to within 0.004 MAE per channel on both
+high-sky tiles. A direct viewer GPU readback was attempted
+but the capture stalled. For offline reproduction,
+`BOTW_SKY_LUT_AUDIT` exports the latest table in row-major
+float32 RGBA. Set `RUST_LOG=warn,render::sky_lut=debug,render::fog=debug`
+for the inputs. Inspect the file after screenshot completion
+because an early startup bake can have the previous palette.
+
+Native sky RGB on those high tiles barely changes between
+the dome and the input of E13390/E11757. It changes much
+more during the later reduced Camera volume composite. In
+the center tile, native mean linear RGB moves from
+(0.336, 0.470, 0.388) to (0.382, 0.493, 0.352) by day and
+from (0.027, 0.079, 0.078) to (0.025, 0.115, 0.110) at
+night. The native readbacks are local under
+`tarrey-native-sky-audit`.
+
+With main-view cloud state and observed moisture fixed, the
+registered Camera VolumeMask arm (Fog01 gain 0.35 with the
+documented particle warmups and wind histories) changes
+open-sky RGB8 MAE 7.915 → 1.543 and 7.424 → 1.056.
+Environment MAE changes 10.928 → 8.546 and 9.240 → 7.525.
+The viewer simulates and draws the particles and their mask.
+Their startup inputs for this control are registered per frame.
+
+With the same cloud and moisture settings but no registered Camera
+particle seed or wind history, the simulator reaches open-sky MAE
+6.183 / 2.193 and environment MAE 10.014 / 7.858. With the
+registered seed and history restored, VFog 0.0001 and 0.35 yield
+pixel-identical screenshots for both Tarrey frames. This agrees with
+the first alpha plateau of the baked Fog01 ELink curve and the
+original's observed alpha of 0.125. The two VFog inputs are experimental
+property values.
+
+The same-build holdout uses CubeTerrainAnalyzer, near height clipmap,
+observed moisture and registered object wind across the four frames,
+plus the recorded main cloud state on the Hillside pair. Set
+`BOTW_HAZE_LIVE=0.0001` for the unregistered Camera particle arm and
+use the same precipitation warmup in both arms. Scores apply the usual
+HUD and actor exclusion masks.
+
+| Frame | Environment MAE, off → live | Selected ROI MAE, off → live |
+| --- | ---: | ---: |
+| 78333 clear | 12.343 → 8.644 | Crown 11.715 → 14.454 |
+| 85916 rain | 6.142 → 5.810 | Crown 8.118 → 4.983 |
+| 133790 snow night | 7.865 → 7.788 | Right slope 31.380 → 31.099 |
+| 142924 snow day | 8.249 → 7.741 | Right slope 8.745 → 8.745 |
+
+The average environment improvement transfers to these controls.
+The clear crown regresses and the snow-night slope stays far from
+the reference with this recipe. Keep the Camera volume override
+opt-in. Its native input comes from four camera-relative position
+queries and a smoothed, mode-capped target. The shared grid also
+supports a generic single-position query. Its producer and resource
+identity remain open. See [VFog writer and reader](weather.md#21-property-definitions-fact).
+Local images and numbers are under `tarrey-cloud-current-55e2f7c/holdout`.
+
+The previous snow material and atmosphere recipe gives a stronger
+snow control. Keep the dual terrain-object albedo, foliage Expand,
+registered turf, reduced FieldHaze, angular native cubemap filter
+and `BOTW_EXPERIMENT_HEIGHT_FOG_YFOG=rgba-range` active in both arms.
+Retain the paired registered weather inputs and repeat the same
+Camera volume toggle. The night environment is 4.104 → 4.116
+and the right slope is 6.250 → 6.287. The day environment is
+5.577 → 5.325 and the right slope is 5.453 → 5.553.
+The darker snow-night slope in the simpler recipe should therefore
+be investigated through the existing YFog and cubemap paths before
+considering further Camera volume adjustments. These four images
+also retain the registered turf input and do not establish stock-mode
+acceptance. Local scores are in `snow-yfog-volume/scores.json`.
+
 ##### Same-build visual residual ranking (2315dfa)
 
 All six presented images were rendered with Vulkan build `2315dfa`.
