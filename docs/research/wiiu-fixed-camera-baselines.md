@@ -488,6 +488,73 @@ at all 14 sampled points. Resolve the selected child and vertex
 range, or decode the raw bound mesh and transform, before comparing
 triangulation. Local output: `mesh-depth-validation.json`.
 
+###### Direct geometry and height-source comparison
+
+The two current viewer field writers, E12091 and E12092, use
+6,912 indices per draw. Decode the bound index range and base
+vertex, slot 0 positions, slot 1 per-instance translation, and
+the ViewUniform at its bound offset. Project each triangle and
+interpolate hardware depth. This reproduces all 14 sampled viewer
+depths within 2.24e-7 without relying on the indirect-child
+Post-VS export. The two viewer quadrants use a 1.953125 m grid.
+The original inner patch uses 0.496032 m spacing, with the same
+diagonal orientation on the 1,922 ordinary grid triangles in
+E6290/E6296/E6299/E6305. The other 36 triangles are excluded from
+that diagonal count.
+
+Sample every third pixel and retain 602 points whose native and
+viewer surfaces reproduce the captured depth and whose viewer
+triangle vertices fall on the captured native patches. At the
+original hit's world XZ, the viewer's vertical MAE is 8.98 cm.
+Resampling the original surface at the coarse viewer vertices and
+using the viewer triangle indices still gives 8.13 cm. Replacing
+those native-sampled heights with the actual viewer heights changes
+the result by 5.90 cm on average. These absolute errors overlap
+and should not be added. With the native surface held fixed, the
+128 and 252 grids give 1.54 cm and 0.077 cm, respectively. Moving
+the 252 grid to the native origin leaves that last error nearly
+unchanged in this cohort.
+
+| Live arm | Left tile low-pass MAE, 133790 / 142924 | Environment MAE, 133790 / 142924 |
+| --- | ---: | ---: |
+| 64-quad control | 7.714 / 6.044 | 4.104 / 5.577 |
+| 252 centered | 8.268 / 4.605 | 4.228 / 5.684 |
+| 256 centered | 8.947 / 4.553 | 4.478 / 5.645 |
+
+On 5,017 common class-4 pixels in the 142924 tile, 252 centered
+reduces camera-axis depth MAE from 19.75 cm to 15.76 cm.
+Median signed error falls from +15.87 cm to +13.50 cm.
+The depth error remains biased and the count within 2 cm falls
+from 208 to zero. The 252 grid raises each affected quadrant's
+indices from 6,912 to 98,280, including skirts. Both centered
+variants stay diagnostic because of the snow-night regression
+and the extra geometry.
+
+At 1,024 deduplicated original vertices, sampling the actual
+E6296 height atlas with the separate mip-1 and mip-2 transforms
+reconstructs height to 0.34 cm MAE. Using the secondary UV
+for both raises it to 0.80 cm. Using only rounded mip 1
+gives 1.11 cm. Starting at the captured layer-6 parent and
+rebuilding layer 7 reproduces the 0.34 cm result. Starting
+with baked LOD7 heights and applying the same child build
+gives 4.72 cm with edge-aligned source sampling and 4.28 cm
+with texel-centered source sampling. Tested LOD8 selects the
+same available data as LOD7 for these tiles. The useful missing
+input is the native layer-6 height content in this area,
+especially before it is resampled up to the near patches.
+The same recorded wrap and quadrant transforms let us start at
+earlier original layers. Layer 5 gives the same 0.34 cm vertex
+error as layer 6. Layer 4 gives 2.16 cm and layer 3 gives
+6.38 cm. This narrows the source to the native layer-5 content
+or a correction introduced between layers 4 and 5 on this patch.
+
+Local evidence: `viewer-field-triangle-validation.json`,
+`snowbank-world-height-holdout.json`, `mesh-overlap-ab.json`,
+`centered-252-depth-ab.json` and
+`snowbank-atlas-height-attribution.json` under
+`left-snowbank-current`. This controls the geometric source
+only. Whole-pair acceptance remains 0/3.
+
 ##### Same-build visual residual ranking (2315dfa)
 
 All six presented images were rendered with Vulkan build `2315dfa`.
