@@ -303,12 +303,31 @@ The earlier viewer G-buffer readback has median absolute depth
 differences of 4.1 mm and 6.4 mm on the native class-4 tile.
 Within a 2 cm depth match, the 3,158 day and 2,419 night samples
 all have zero in the viewer's field class and field albedo
-targets. That cohort redirects the ridge investigation toward
-opaque draw routing and G-buffer depth coverage.
+targets. Direct RT0 and RT1 readback from the fitted Fog01
+viewer captures at E22540/E22451 also returns zero on both
+near and far depth-matched cohorts. The viewer's forward and
+field routing need a draw-level check before treating these
+zeros as the cause of the displayed error.
+
+Splitting the mixed tile by native camera depth isolates the tall
+near lamp and its canopy from the ridge. In the registered-cloud
+arms, surfaces within 40 m account for 1,808 day and 1,786 night
+pixels and give 39.38 and 52.73 RGB8 MAE. The corresponding surfaces
+beyond 150 m give 16.49 and 5.65. The enlarged crops show that
+the canopy is especially underlit in the viewer. Removing the 42
+occluded authored lights changes that near cohort by at most one
+RGB8 code in either frame. The current authored light path has
+little influence on those pixels. Identify the native canopy
+material draw and receiver route before tuning light intensity.
+[Lamp canopy and ridge crop](../../captures/research-figures/wiiu-tarrey-skyline-depth-crop-2315dfa.png).
 
 Local `tarrey-sky-attribution-9038d5d` retains the fixture
 inputs, four composite event reports, `cloud-attrib-score.json`
-and the depth/class cohort reports.
+and the depth/class cohort reports, including
+`lamp-roof-lights-ab.json`. RenderDoc PixelHistory alone
+reported writes inconsistent with the corresponding direct
+attachment reads at the queried viewer coordinates. Keep the
+raw readbacks as the authority for these class counts.
 [Main-view cloud phase A/B](../../captures/research-figures/wiiu-tarrey-cloud-phase-2315dfa.jpg).
 
 ##### Hillside right-slope short-grass color control
