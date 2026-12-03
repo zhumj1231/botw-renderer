@@ -409,6 +409,21 @@ considering further Camera volume adjustments. These four images
 also retain the registered turf input and do not establish stock-mode
 acceptance. Local scores are in `snow-yfog-volume/scores.json`.
 
+On the stronger snow arm with Camera volume off, the highest shared
+96×96 low-pass tile is the left snowbank and tree base
+`[288,192)–[384,288)`, at 7.714 night and 6.044 day RGB8
+MAE. At that tile, previously retained buffer snapshots show the
+mismatch already at Scene Compose. In the day snapshot, all 9,216
+native pixels have field class 4. The viewer's early field buffer
+has 3,244 class-0 pixels there, including 2,363 whose depth matches
+within 2 cm. Of the 5,972 pixels where both have class 4, only 247
+match depth within 2 cm. The older snapshots and the new A/B have
+different render settings. The snapshot identifies a stage to
+inspect on the current build before choosing a material or geometry
+fix. The confirmed 2,691-index cliff owner described in the right
+slope attribution was traced at a separate ROI. Local readback
+summary: `snow-yfog-volume/retained-stage-left-cohort.json`.
+
 ##### Same-build visual residual ranking (2315dfa)
 
 All six presented images were rendered with Vulkan build `2315dfa`.
