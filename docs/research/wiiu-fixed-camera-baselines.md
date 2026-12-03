@@ -442,6 +442,76 @@ The local `tarrey-foreground-01d10b5` directory holds the
 paving is a paired improvement. Whole-pair acceptance remains
 0/3.
 
+##### Tarrey DrawStone asset and vertex-height validation
+
+`Pack/TitleBG.pack:Model/Terrain.sbfres` names the path
+`TeraFlower/DrawStone__Stone`. Its `Stone` material binds
+`FlowerStoneAlb` as `_a0`. The authored shape contains one vertex
+and three indices, so it does not supply the geometry seen in
+the G-buffer. Deswizzle the mip 0 of `FlowerStoneAlb` from
+`Model/Terrain.Tex1.sbfres` and compare against Pixel Shader slot
+3 in native 4188 E5132. All six 256 × 256 `BC1_SRGB` slices match
+byte for byte, 32,768 bytes per slice. The three foreground
+draws use the same material texture.
+
+The capture binds a 128 × 128 `R16G16B16A16_UNORM` VS texture
+with a wrapped, linear sampler. For the three foreground cells
+the world coverage of that texture is 48 m per axis. With
+captured remapped constant rows `U`, let `a = Sem0 / 255`,
+`b = Sem1 / 255`, and `n = max(Sem2 / 127, -1)` for the
+unsigned and signed packed attributes. The vertex program is
+equivalent to the following operations:
+
+```text
+size = (1 + b.x * U0.z) * a.z
+q = 2 * a.xy - 0.5 + n.xz * (size * U1.y / 3)
+uv = U5.zw + q * U5.xy
+worldXZ = U6.zw + q * U6.xy
+T = sample_wrapped_linear(uv)
+slopeXZ = 2 * T.rg - 1
+Ny = sqrt(1 - clamp(dot(slopeXZ, slopeXZ), 0, 1))
+worldY = 800 * T.b + (n.y + U1.z) * size * U1.x
+       - 10 * (1 - clamp(5 * Ny - 3, 0, 1)) - 0.15 * U2.x
+```
+
+Against 3,288 post-VS vertices from both frames, rounding the
+software bilinear height to the nearest UNORM16 code before
+applying the local offset lowers per-draw mean absolute Y error
+from 2.029–2.828 mm to 0.010–0.032 mm. Per-draw P99 is at most
+0.036 mm, with four vertices still over 1 mm. This reproduces
+the observed capture sampling behavior. The steep-slope term
+is present in the program and evaluates to zero on these cells.
+Sampling the independent baked LOD8 terrain at those XZ
+positions gives 1.85, 3.52 and 4.78 mm mean absolute source-height
+error using texel centers.
+
+Both frames have the same 35 drawn cells and per-cell counts
+for this shader pair. The `U4.w` values are 3, 4 and 5, with
+respective observed prefixes of 5–51, 51–256 and 7–71 blocks.
+For value 5, 13 of 30 draws submit 71 blocks. Regressing
+those 30 counts against distance, nearby Grass Height or
+individual MATE material fractions gives no simple linear predictor.
+
+The updated JP v208 `U-King.rpx` binds the DrawStone name and
+type 4 to the virtual table at `0x103387c0`. Its type-4 template
+descriptor at `0x10337fc4` specifies default seed `0x41234567`,
+capacity 256 blocks and stride 12 B per vertex. The virtual
+vertex and index writers are `0x0390dd44` and `0x0390e2c8`.
+The static index writer emits four rings of five triangles.
+[verify_drawstone_index_writer.py](../../tools/research/verify_drawstone_index_writer.py)
+takes the updated RPX followed by optional raw little-endian
+u16 index streams. It independently reproduces all 16,440
+indices from the six foreground draws. The seeded vertex
+writer and per-cell submitted count still require validation.
+The current renderer omits these stone draws.
+
+For offline replay, the local `tarrey-stone-inputs-4be0592`
+directory contains `native-4188.json`, `native-12902.json`,
+`stone-height-quantization.json`,
+`independent-baked-stone-height.json`, `stone-atlas-parity.json`,
+and `rpx-stone-index-parity.json`.
+[Native stone counts by 3 m cell](../../captures/research-figures/wiiu-tarrey-drawstone-cells.png).
+
 ##### Hillside right-slope short-grass color control
 
 Run the hillside pair with the cubemap terrain analyzer
