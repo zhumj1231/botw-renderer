@@ -630,8 +630,16 @@ fn gpu_for(
     let field_haze_point_mips = light == 2
         && p.pixel_program.starts_with("5b102f169c83")
         && std::env::var_os("BOTW_FIELD_HAZE_POINT_MIPS").as_deref() == Some("1".as_ref());
+    let mut static_bytes = std::borrow::Cow::Borrowed(file.block(emitter.static_block));
+    // GameResident VS 540 (142924 E13266) does not read the velocity
+    // stretch coefficient, although the authored emitter stores 1 there.
+    if p.vertex_program == "fba60c9213a1d906e6ccc398dd0986b28e8adce4"
+        && let Some(stretch) = static_bytes.to_mut().get_mut(0x5f0..0x5f4)
+    {
+        stretch.fill(0);
+    }
     let statics = buffers.add(ShaderBuffer::new(
-        file.block(emitter.static_block),
+        static_bytes.as_ref(),
         RenderAssetUsages::default(),
     ));
     let white = runtime

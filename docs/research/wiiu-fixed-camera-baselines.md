@@ -2911,6 +2911,38 @@ which later operation accounts for the final difference.
 Local `hillside-sky-current-moisture-captures` contains
 the two `sky-v3.json` reports and raw readbacks.
 
+Track the same HDR attachment through native E15048,
+E15830 and E16206. On the same 68,761 pixels, the
+mean RGB stays at (0.15434, 0.24425, 0.36608) from
+E6933 to E15048. At the Camera VolumeMask composite
+E15830 it becomes (0.21879, 0.27151, 0.34038), and
+the final writer E16206 leaves those means unchanged
+to five decimal places. Viewer E24668, the last
+writer of its dome attachment, reads (0.15048, 0.23639,
+0.34587) with observed moisture. The mismatch is
+already large in linear HDR, before the final display
+transform. Local `target-trace-scores.json` records
+the stage-specific values and masks.
+
+Repeat the pair at `3ad20ee`, with observed moisture,
+terrain clipmap height and registered hillside wind.
+Share `-WarmPrecipitation -CaptureCubeFace 0` and the
+registered Camera mask seed and warmup across arms.
+Change only `BOTW_HAZE_LIVE` to 0.35 in the treatment.
+
+| Frame | Environment MAE, off → on | Sky MAE, off → on | Right crown MAE, off → on |
+| --- | ---: | ---: | ---: |
+| 78333 clear | 12.027 → 10.329 | 11.648 → 6.128 | 11.874 → 18.483 |
+| 85916 rain | 5.991 → 6.877 | 4.936 → 8.066 | 7.607 → 4.918 |
+
+All scores are RGB8 codes on the same mask and crop
+bounds above. The current reproduction needs different
+spatial or weather inputs before promoting it. Leave the
+registered moisture intact and investigate reduced-layer
+RGB/alpha and the depth-guided composite at matched
+regions. Local `hillside-volume-current-pair/scores.json`
+and per-arm logs preserve the run.
+
 #### Snowy daylight cloud phase priority
 
 Run `render_fixed_baselines.ps1 -Frame 142924` in
@@ -3169,6 +3201,50 @@ from 0.587 to 0.599 in [5,10) and stays at 0.765 in
 [10,20). The large shape difference survives. Inspect
 pre-projection size and basis for a matched sample.
 Local `fixed-w-aspect.json` records all bins.
+
+The live and native draws both have equal base X and Y
+particle scales and zero X/Y rotation inputs. The live
+size track has equal X and Y components at all three
+keys. Its Shader applies a velocity-dependent vertex
+offset when static byte offset `0x5f0` is nonzero.
+Map the original GX2 program's uniform reads using
+`cemu_uniform_map.py --stage VS --flat-order`. It matches
+139 references through 146 ALU groups with channel-level
+agreement. The original program does not read static
+bank 7 index 95, which holds the `0x5f0` coefficient.
+The live buffer has 1 there.
+
+Remove only that offset expression from the viewer
+vertex Shader at E15521. Require bit-exact geometry and
+HDR on a GLSL round trip, bit-exact HDR after restoring
+the original Shader, and an unchanged E15516 image
+before the test draw. All these checks pass.
+
+| E15521 measure | Original viewer | Velocity stretch removed |
+| --- | ---: | ---: |
+| On-screen quads | 280 | 280 |
+| Median width × height, px | 3.58 × 5.82 | 2.86 × 2.88 |
+| Median aspect, clip W [5,10) | 0.587 | 1.000 |
+| Median aspect, clip W [10,20) | 0.765 | 1.001 |
+| Pixels changed in the HDR draw | 740 | 433 |
+| P90 maximum channel delta, linear HDR | 2.865 | 2.557 |
+
+The geometry approaches the original shape while the
+brightness distribution stays below the native draw.
+Zero this coefficient in the upload for the verified
+full VS SHA-1 only. Keep the authored asset and other
+programs' static buffers intact. Local evidence is
+`viewer-stretch-ab/checks.json` and `scores.json`.
+
+Independent fixed-camera renders with the upload change
+reproduce the original viewer's day effect-off control
+and the registered snow-night image byte for byte.
+The daytime authored-rate environment RGB8 MAE moves
+from 5.838 to 5.834. The separate half-rate diagnostic
+moves from 5.702 to 5.832. Keep the geometry correction
+and treat the rate as an unverified input. No arm
+passes the pair. Local `fixed-stretch-controls/scores.json`
+records the whole image and speck-region results.
 
 In the authored-effect fixture supply `emission_rate: 0.5`
 to halve emission for this diagnostic. Keep the authored
