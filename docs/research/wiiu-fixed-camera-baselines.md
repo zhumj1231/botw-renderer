@@ -9252,6 +9252,132 @@ ELink rate and LifeScale at initialization. Reproduce the
 birth and wind history before aligning the remaining
 coverage. Keep the reduced control opt-in.
 
+###### Near haze birth and stream-out chronology
+
+The captured Camera birth matrices for `FieldHaze_Lv01`
+are level in both 4188 and 12902. Preserve their translation
+and yaw and remove camera pitch from this asset's
+placement. The independent renderer's other Camera
+asset matrix modes still use their existing source.
+
+Recover the u32 LCG state from four consecutive particle
+random floats and rewind one step to recover the random
+lifetime reduction in [0,30). All 13 native particles
+give a unique state. With a base lifetime of 250 ticks, the
+implied birth LifeScale ranges are 0.923–0.936 for 4188
+and 0.460–0.502 for 12902. The renderer's unmatched night
+warmup uses 0.350. Inverting the baked `風の強さ` LifeScale
+curve gives equivalents of 2.44–2.92 and 7.74–8.34 in the
+original, and 10.0 in the renderer. These are the ELink
+property values at birth; the mapped, sheltered wind used
+in stream-out is a separate value.
+
+The earlier two LCG samples predict the XZ birth point
+with the existing circle-fill radius and angle to about
+0.71 mm RMS over the 13 particles. Slot values
+`Sem5` and `Sem6` are CPU-written big-endian birth data;
+`Sem3` and `Sem4` are GPU-written little-endian current
+position and velocity. Read them accordingly even when
+the replay presents all vertex attributes as UINT.
+
+Find the producer before the 24-index render draw by
+matching the exact destination byte ranges of its two
+particle streams. E12487 in 4188 writes 96 bytes per
+stream, copied at E12491 and E12495. E10873 in 12902
+writes 112 bytes per stream, copied at E10877 and
+E10881. Each captured stream-out result matches the
+subsequent copy byte for byte. The two producer shaders
+have identical SPIR-V. The existing FieldHaze Plus FCSF
+single-tick equations, supplied with these draws' own
+uniforms, positions and projection, reproduce all 13
+updates to within 0.84 µm in position and 1.5e-9 m/tick
+in velocity. No depth-collision hit occurs among
+these particular 13 updates.
+
+The existing emission accumulator and 9-tick base
+interval generate the observed 10, 21 and 32 tick
+birth separations. Rewinds across emitted particles
+recover 13, 14 and 15 LCG steps respectively for
+these single-particle intervals. Calibrate a frozen
+warmup from the captured ages and recovered states.
+The day diagnostic uses 194 ticks, LCG seed
+`80317d1f`, and LifeScale 0.930. The night diagnostic
+uses 210 ticks, seed `8e54d009`, and LifeScale 0.4873.
+Rounded scales here are for description; use the
+local JSON values for the recorded scores.
+
+Apply the inputs through `BOTW_NEAR_FIELD_HAZE_WARMUP`
+as `ticks,hexSeed,lifeScale` under `--warm-precipitation`
+and the existing near-haze opt-in. This selects ordinary
+simulation births. At a frozen snapshot, sample the last
+Calc clock for the draw and `BOTW_NEAR_FIELD_HAZE_WARM_REPORT`.
+The original six day and seven night particles all match
+the real renderer's ages and random states. The day
+renderer retains two additional particles. Uniform
+LifeScale and the recovered phase do not specify the
+original's full history.
+
+| RGB8 MAE, fixed camera | 4188 | 12902 |
+| --- | ---: | ---: |
+| Environment, level basis only | 10.550 | 9.915 |
+| Environment, registered near warmup | 10.540 | 9.666 |
+| Right region, level basis only | 13.057 | 12.725 |
+| Right region, registered near warmup | 12.979 | 11.318 |
+| Shared road, level basis only | 7.199 | 10.812 |
+| Shared road, registered near warmup | 7.249 | 11.002 |
+
+The matched age-42 night particle still has a
+1.34 m vertical position difference and roughly
+2.55 m horizontal difference against the original
+when warmed with the viewer's starting wind. An
+independent control can hold the final captured
+mapped wind over the warmup using
+`BOTW_NEAR_FIELD_HAZE_WARM_WIND=open,sheltered,x,z`.
+Keep this separate from the emitter birth LifeScale.
+
+The 4188 stream-out uses mapped open/sheltered speeds
+1.612/1.694 and XZ direction (−0.7071,+0.7071). The
+12902 values are 2.596/2.600 and (−0.6082,+0.7938).
+Holding these terminal samples through warmup reduces
+the matched visible particles' horizontal errors from
+0.233 m to 0.011 m (4188 age 11), and from 2.552 m to
+0.273 m (12902 age 42). Their vertical errors remain
+1.656 m and 1.336 m. The night right-region error
+increases from 11.318 to 11.932 at the same time that
+its small road error falls from 11.002 to 9.886.
+The wind values at capture constrain one tick while
+their longer history remains open.
+
+The native visible particles are already born below
+the Camera emitter origin. For age 11 and 42 respectively,
+the world birth heights are 233.4706 m and 233.4485 m.
+Project each point into its native stream-out's D32 input
+and reconstruct the height at that pixel's scene depth.
+Along those two rays the scene heights are 233.4738 m
+and 233.4372 m. This supports testing the viewer's
+existing heightfield projection at birth and does not
+establish which original scene-surface query was used.
+
+In the registered warmup, `BOTW_NEAR_FIELD_HAZE_WARM_GROUND=1`
+uses that heightfield for births. With the observed-wind
+control also active, vertical position errors of the
+matched visible particles fall to 2.35 cm in 4188 and
+1.93 cm in 12902. On 12902 the right-region MAE falls
+from 11.932 (wind alone) to 11.472, while the road cohort
+regresses from 9.886 to 15.062. Near-haze position parity
+and road brightness therefore need separate verification.
+The setting is explicit in the registered diagnostic
+and ordinary runs keep their existing birth placement.
+
+Artifacts in `tarrey-paired-hdr/near-soft-fade/native-fade-live-path`
+include `near-birth-rng-resolved.json`,
+`near-birth-warmup-prediction.json`,
+`near-last-calc-live-scores.json`,
+`near-producer-draw-validation.json` and
+`near-streamout-tick-model.json`. See
+`near-observed-wind-live-scores.json` and
+`warmup-ground-wind-scores.json` for the controls.
+
 ###### Tarrey paired class-4 albedo substitution
 
 The same camera's near-left crop has a static color difference

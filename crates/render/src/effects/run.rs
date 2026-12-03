@@ -100,6 +100,7 @@ pub struct SetRun {
     mask_frame_remainder: f32,
     tracks_wind_uv: bool,
     wind_uv: Vec2,
+    near_haze_last_calc: bool,
     warm_report: Option<PathBuf>,
 }
 
@@ -231,14 +232,26 @@ pub fn run_sets(
             let mask_warmup = (warm_camera_effect && set.set.as_ref() == "VolumeMaskAdd01test")
                 .then(camera_mask_warmup)
                 .flatten();
-            let distant_warmup = (warm_camera_effect
-                && matches!(camera_effect, Some(CameraWeatherEffect::DistantFieldHaze))
-                && set.set.as_ref() == "FieldHaze_Lv04")
-                .then(distant_haze_warmup)
-                .flatten();
+            let haze_warmup = if warm_camera_effect {
+                match camera_effect {
+                    Some(CameraWeatherEffect::NearFieldHaze) => {
+                        haze_warmup("BOTW_NEAR_FIELD_HAZE_WARMUP")
+                    }
+                    Some(CameraWeatherEffect::DistantFieldHaze)
+                        if set.set.as_ref() == "FieldHaze_Lv04" =>
+                    {
+                        haze_warmup("BOTW_DISTANT_FIELD_HAZE_WARMUP")
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let near_haze_phase = haze_warmup.is_some()
+                && matches!(camera_effect, Some(CameraWeatherEffect::NearFieldHaze));
             let warmup = mask_warmup
                 .map(|(ticks, _)| ticks)
-                .or_else(|| distant_warmup.map(|(ticks, _, _)| ticks))
+                .or_else(|| haze_warmup.map(|(ticks, _, _)| ticks))
                 .or_else(|| warm_ticks.map(|ticks| ticks.0))
                 .or_else(|| {
                     should_warm.then(|| {
@@ -260,9 +273,15 @@ pub fn run_sets(
             if let Some((_, seed)) = mask_warmup {
                 params.initial_lcg_seed = Some(seed);
             }
-            if let Some((_, seed, life_scale)) = distant_warmup {
+            if let Some((_, seed, life_scale)) = haze_warmup {
                 params.initial_lcg_seed = Some(seed);
                 params.life_scale = life_scale;
+            }
+            if near_haze_phase
+                && std::env::var_os("BOTW_NEAR_FIELD_HAZE_WARM_GROUND").as_deref()
+                    == Some("1".as_ref())
+            {
+                params.project_spawn_to_terrain = true;
             }
             if camera_precipitation && set.set.as_ref() == "FieldRain01" {
                 params.initial_lcg_seed = warm_precipitation
@@ -298,6 +317,8 @@ pub fn run_sets(
                     warm_precipitation
                         .as_deref()
                         .and_then(|options| options.wind)
+                } else if near_haze_phase {
+                    super::read_warm_wind("BOTW_NEAR_FIELD_HAZE_WARM_WIND")
                 } else {
                     field_haze_probe.and_then(|probe| probe.warm_wind)
                 };
@@ -368,11 +389,16 @@ pub fn run_sets(
                 wind_uv: field_haze_probe
                     .and_then(|probe| probe.warm_uv_wind)
                     .unwrap_or_default(),
+                near_haze_last_calc: near_haze_phase,
                 warm_report: warmup.and_then(|_| {
                     let variable = if field_haze_probe.is_some() {
                         "BOTW_FIELD_HAZE_WARM_REPORT"
                     } else if warm_camera_effect && set.set.as_ref() == "VolumeMaskAdd01test" {
                         "BOTW_CAMERA_MASK_WARM_REPORT"
+                    } else if warm_camera_effect
+                        && matches!(camera_effect, Some(CameraWeatherEffect::NearFieldHaze))
+                    {
+                        "BOTW_NEAR_FIELD_HAZE_WARM_REPORT"
                     } else {
                         return None;
                     };
@@ -417,6 +443,7 @@ pub fn run_sets(
         }
 
         // Draw entities for the visible emitters, in draw order.
+        let near_haze_last_calc = run.near_haze_last_calc && frames == 0.0;
         let views: Vec<_> = run
             .sim
             .views()
@@ -430,7 +457,8 @@ pub fn run_sets(
         if let [view] = views.as_slice()
             && let Some(path) = run.warm_report.take()
         {
-            if let Err(error) = std::fs::write(&path, warm_particle_report(view).to_string()) {
+            let frame = view.dynamic.frame.x - if near_haze_last_calc { 1.0 } else { 0.0 };
+            if let Err(error) = std::fs::write(&path, warm_particle_report(view, frame).to_string()) {
                 warn!("Writing warm particle report {path:?} failed: {error}");
             }
         }
@@ -549,12 +577,13 @@ pub fn run_sets(
                 p.custom_switches[1],
             ];
             let mut draw_dynamic = view.dynamic;
-            if runtime.near_rain_last_calc
-                && camera_precipitation
-                && warm_precipitation.is_some()
-                && frames == 0.0
-                && set.set.as_ref() == "FieldRain01"
-                && view.emitter.name == "rain_near"
+            if near_haze_last_calc
+                || (runtime.near_rain_last_calc
+                    && camera_precipitation
+                    && warm_precipitation.is_some()
+                    && frames == 0.0
+                    && set.set.as_ref() == "FieldRain01"
+                    && view.emitter.name == "rain_near")
             {
                 // Compare the native age buckets using the last warmup Calc clock.
                 draw_dynamic.frame.x -= 1.0;
@@ -752,11 +781,9 @@ fn extra_for(p: &fx::EmitterParams, dynamic: &EmitterDynamic, eye: Vec3, camera:
     extra
 }
 
-/// Frozen camera-mask control. Births still come from the emitter runtime.
-/// Fixed-camera diagnostic for the distant layer's first emitter. Use
-/// its ordinary particle simulation with an explicitly selected phase.
-fn distant_haze_warmup() -> Option<(i32, u32, f32)> {
-    let value = std::env::var("BOTW_DISTANT_FIELD_HAZE_WARMUP").ok()?;
+/// Select a fixed-camera phase using the normal particle simulation.
+fn haze_warmup(variable: &str) -> Option<(i32, u32, f32)> {
+    let value = std::env::var(variable).ok()?;
     let mut fields = value.split(',').map(str::trim);
     let ticks = fields.next().and_then(|v| v.parse::<i32>().ok());
     let seed = fields.next().and_then(|v| u32::from_str_radix(v, 16).ok());
@@ -768,7 +795,7 @@ fn distant_haze_warmup() -> Option<(i32, u32, f32)> {
     {
         return Some((ticks, seed, life));
     }
-    warn_once!("BOTW_DISTANT_FIELD_HAZE_WARMUP expects ticks (1–1920), hex seed and life scale (0–1]");
+    warn_once!("{variable} expects ticks (1–1920), hex seed and life scale (0–1]");
     None
 }
 
@@ -786,8 +813,7 @@ fn camera_mask_warmup() -> Option<(i32, u32)> {
 
 /// The post-warmup CPU data uploaded to the particle draw. Match the
 /// schema of the GPU replay report so either can drive the same comparison.
-fn warm_particle_report(view: &EmitterView<'_>) -> serde_json::Value {
-    let frame = view.dynamic.frame.x;
+fn warm_particle_report(view: &EmitterView<'_>, frame: f32) -> serde_json::Value {
     let mut live = Vec::new();
     for particle in view.particles {
         let age = frame - particle.local_vec.w;

@@ -539,12 +539,25 @@ impl Io<'_, '_, '_> {
         }
     }
 
+    fn uses_near_field_haze(&self, asset: &Asset) -> bool {
+        self.user_name == "Camera"
+            && asset.file.as_deref() == Some(asset_format::effects::RESIDENT)
+            && asset.set == "FieldHaze_Lv01"
+            && std::env::var_os("BOTW_NEAR_FIELD_HAZE").as_deref() == Some("1".as_ref())
+    }
+
     fn update(&self, live: &LiveAsset, asset: &Asset) -> Update {
         let v = |field| self.value(live, asset, field);
         let position = Vec3::new(v(POSITION), v(POSITION + 1), v(POSITION + 2));
         let rotation = Vec3::new(v(ROTATION), v(ROTATION + 1), v(ROTATION + 2));
+        let mut source = self.source;
+        if self.uses_near_field_haze(asset) {
+            // This Camera asset's birth basis stays level as the view pitches.
+            let (yaw, _, _) = source.rotation.to_euler(EulerRot::YXZ);
+            source.rotation = Quat::from_rotation_y(yaw);
+        }
         Update {
-            matrix: set_matrix(asset.matrix, &self.source, v(SCALE), position, rotation),
+            matrix: set_matrix(asset.matrix, &source, v(SCALE), position, rotation),
             color: Vec4::new(v(COLOR), v(COLOR + 1), v(COLOR + 2), 1.0),
             alpha: v(COLOR + 3),
             emission_rate: v(EMISSION_RATE),
@@ -645,6 +658,7 @@ impl Io<'_, '_, '_> {
                 life_scale: u.life_scale,
                 ..EffectSet::new(file, &asset.set)
             };
+            let near_field_haze = self.uses_near_field_haze(asset);
             let mut entity = self.commands.spawn((
                 Name::new(format!(
                     "effect {} (elink {})",
@@ -666,10 +680,7 @@ impl Io<'_, '_, '_> {
                     "VolumeMaskAdd01test" | "VolumeMaskFog01" => {
                         entity.insert(CameraWeatherEffect::VolumeHaze);
                     }
-                    "FieldHaze_Lv01"
-                        if std::env::var_os("BOTW_NEAR_FIELD_HAZE").as_deref()
-                            == Some("1".as_ref()) =>
-                    {
+                    "FieldHaze_Lv01" if near_field_haze => {
                         entity.insert(CameraWeatherEffect::NearFieldHaze);
                     }
                     "FieldHaze_Lv04" | "FieldHaze_Lv05" | "FieldHaze_Lv06"
