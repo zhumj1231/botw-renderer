@@ -1343,6 +1343,13 @@ condition's broader terrain and foreground mismatch.
   panel uses the same HUD and actor exclusions in every row.
   The [benchmark notes](README.md#same-build-visual-checkpoint-2026-12-03)
   list the input overrides, fixed masks and live pipeline options.
+- [Hillside moisture control](../../captures/research-figures/hillside-moisture-single-variable.png)
+  shows why a shared input should be validated before tuning
+  against the final image. Red in the last column marks higher
+  RGB8 error after supplying observed moisture. Blue marks lower
+  error. The [paired measurements](wiiu-fixed-camera-baselines.md#shared-moisture-in-the-terrain-and-sky-passes)
+  show why the clear-frame improvement from live moisture
+  still leaves the sky and Pre-Shading comparison open.
 - [Snow FieldHaze comparison](../../captures/research-figures/six-frame-snow-live-field-haze.png)
   shows haze off and on at the same poses. The error-change
   panels reveal an improvement around the veil.

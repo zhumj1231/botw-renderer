@@ -23,7 +23,42 @@ For shader-only questions, start with the
 [verified offline SPIR-V cache lookup](docs/research/wiiu-cemu-sessions.md#windows-vulkan-cache-cross-check).
 Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
-night/day. End-to-end acceptance remains 0/3. In Tarrey, the
+night/day. End-to-end acceptance remains 0/3.
+
+## Pause checkpoint, 2026-12-03
+
+Use the [same-build six-frame checkpoint](docs/research/README.md#same-build-visual-checkpoint-2026-12-03)
+to compare where visible work remains. Its figures and raw captures
+are local. The live terrain overlap, authored terrain mips, optional late
+AO, and portable image scorer are on this branch. The recent turf
+length option increases native-mask overlap on the snow night crop
+but raises both final-image errors. Keep it optional.
+
+- **Snow night/day** is the closest pair. The [shared FieldHaze and YFog control](docs/research/wiiu-fixed-camera-baselines.md#same-build-snow-effects-with-live-geometry)
+  gives 4.785 and 5.959 RGB8 environment MAE. The [daylight particle trace](docs/research/wiiu-fixed-camera-baselines.md#sparse-daylight-particles-in-the-native-hdr-target)
+  finds E13266 by Pixel History. Use the transferable-cache matcher to
+  recover the original GX2 program hashes and compare PS0 texel
+  content against the baked emitter. Preserve sky state when testing
+  emission and keep the native grass coverage as a separate control.
+- **Hillside clear/rain** has a measured moisture tradeoff. Native
+  78333 shares the same coefficient in sky E6933 and Pre-Shading.
+  Two new viewer captures reproduce the two earlier 78333 PNGs
+  pixel for pixel. The bounded viewer sky export timed out before
+  producing a report. On resume, use a fixed sky event or indexed
+  dome draw to keep the replay narrow. Then compare view direction,
+  LUT and linear HDR before changing post-processing.
+- **Tarrey day/night** has an independent terrain/object blend with
+  shader readbacks. The foreground terrain color and night local
+  lighting remain separate visible residuals. Test them on both views.
+
+The local `worker-resume-20261201` checkpoint contains the new runs
+under `hillside-sky-current-moisture-captures`,
+`six-frame-hillside-moisture-ab` and `snow142924-native-snow-draw-trace`.
+No live capture is needed to resume these checks.
+
+## Earlier validated controls
+
+In Tarrey, the
 [object emission units fix](docs/research/wiiu-fixed-camera-baselines.md#tarrey-static-model-emission-units)
 reduces HDR window clipping. Combining it with the measured 12902
 [moisture control](docs/research/wiiu-fixed-camera-baselines.md#tarrey-night-ad-hoc-fog-input)

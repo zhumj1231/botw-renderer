@@ -2838,6 +2838,53 @@ includes HUD and actors in the native image. This setting
 reduces the far fog residual in the rain sample. The pair
 still has visible foreground and atmosphere differences.
 
+#### Shared moisture in the terrain and sky passes
+
+The 78333 native sky-dome draw E6933 reads
+`cNormalFogCoeff = (4, 0.5, 0.3, 0.08682099)` and
+`cNormalFogColor.rgb = (0.50099027, 0.43787989, 0.22804435)`.
+The last coefficient matches native Pre-Shading e30.w.
+The sky exponent 0.5 also matches e29.z. The sky uses the
+same input with its directional fog equation. The coefficient
+1.0 at `cAmplifierAdhoc` is local to the sky Shader. Display
+exposure is applied later.
+
+Repeat the independent hillside pair with the 759361d Vulkan
+executable and `-WarmPrecipitation -TerrainClipmapHeight
+-RegisteredHillsideWind -CaptureCubeFace 0`. Compare the
+previous registered moisture arm from 3a972c9, whose intervening
+renderer change only affects the disabled snow-turf option,
+against the run with `-ObservedMoisture` omitted. Use the same
+cameras, weather, assets and environment mask. The overrides
+are 8.682099% in 78333 and 50.63931% in 85916.
+
+| Frame and region | Observed moisture, RGB8 MAE | Live moisture, RGB8 MAE |
+| --- | ---: | ---: |
+| 78333 full frame | 14.701 | 11.999 |
+| 78333 environment | 12.027 | 9.161 |
+| 78333 sky | 11.648 | 5.167 |
+| 78333 far cliff | 10.543 | 8.354 |
+| 78333 right crown | 11.874 | 10.701 |
+| 85916 full frame | 7.994 | 8.094 |
+| 85916 environment | 5.991 | 6.146 |
+| 85916 sky | 4.936 | 5.536 |
+| 85916 far cliff | 5.333 | 5.438 |
+| 85916 right crown | 7.607 | 7.271 |
+
+Sky is `[160,1120) × [80,180)`, far cliff
+`[800,1120) × [270,450)`, and right crown
+`[1120,1280) × [180,270)`. All crop scores use the
+environment mask. Live moisture happens to reduce clear-frame
+display error while increasing the measured Pre-Shading
+transmission error above. Rain slightly favors the observed
+input in the sky and across the environment. Use the native
+moisture value for the sky-stage comparison and follow the
+LUT, linear HDR and post-composition outputs separately.
+The prior LUT comparison yields inter-path RGB MAE
+`(0.03045, 0.01798, 0.02923)` on 33,024 valid texels.
+Local evidence is `sky-78333-audit` and
+`six-frame-hillside-moisture-ab`.
+
 #### Snowy daylight cloud phase priority
 
 Run `render_fixed_baselines.ps1 -Frame 142924` in
@@ -2953,6 +3000,35 @@ bounds open.
 The local run outputs are `six-frame-snow-haze-ab`,
 `six-frame-snow-yfog-ab`, `six-frame-snow-turf-ab`
 and `turf-bin-3d-cpu.json`.
+
+#### Sparse daylight particles in the native HDR target
+
+For frame 142924, select six isolated specks above the
+foreground in the presented image. Run Pixel History on the
+1280×720 R11G11B10F scene target `tex_f5c7b800_fmt0816`
+at E13537. Inspect color-changing draws after opaque
+composition E12672. The same draw, E13266, changes all
+six samples. Across these points, blue increases from
+about 0.34 to 5.125–45 in linear HDR units before tone mapping.
+E13238 changes the underlying colors by about 0.02.
+
+E13266 draws six indices with 260 instances. The Cemu
+fragment and vertex shader keys start `9f60ad8f915965c3` and
+`a6e8708e4c606557`. PS0 and PS4 bind
+`tex_202f2000_fmt0034` and `tex_f4e91800_fmt0806`.
+The snowy 123839 reference E10370 binds the same PS0
+texture name and a depth texture at PS4. Its three-index
+instanced draw also samples a cubemap at PS10. The two
+events differ in shader permutations and geometry. The
+Pixel History evidence establishes the source of the sparse
+daytime highlights. Matching E13266 to an authored emitter
+and its runtime activation remains open.
+
+Local `snow142924-native-snow-draw-trace/pixel-history-report.json`
+records the six coordinates, before/after RGB and stage bindings.
+An earlier candidate list required a three-index mesh and
+excluded this writer. Start from changes to the target pixel
+when permutations can use different mesh topology.
 
 Run `validate_snow_cloud_projector.py` with
 `BOTW_SNOW_PHASE_HOLDOUT=1` to read native E11964

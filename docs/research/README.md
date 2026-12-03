@@ -266,12 +266,20 @@ isolates the phase contribution. Both snow views still
 lack foreground vegetation coverage and localized haze.
 Tarrey night gains light and background color, with
 pavement coverage, fire and foreground light still visibly
-different. The hillside control helps rain and worsens
-clear. The clear capture's right-hand actor contributes to
+different. The [hillside moisture comparison](wiiu-fixed-camera-baselines.md#shared-moisture-in-the-terrain-and-sky-passes)
+isolates the clear-frame regression. Using the live input
+reduces the clear sky error from 11.648 to 5.167 RGB8 codes
+but increases the rain sky error from 4.936 to 5.536.
+The native clear sky and surface passes share the observed
+input, so the display improvement alone cannot validate
+the live value. The clear capture's right-hand actor contributes to
 some high-error tiles outside the central mask. None of
 the three pairs passes end-to-end visual acceptance.
 A separate [snow effect A/B](wiiu-fixed-camera-baselines.md#same-build-snow-effects-with-live-geometry)
 isolates live FieldHaze and the YFog palette after registration.
+The [native 142924 Pixel History trace](wiiu-fixed-camera-baselines.md#sparse-daylight-particles-in-the-native-hdr-target)
+identifies the late particle draw responsible for six sampled
+bright specks. Its independent playback remains open.
 
 [Local stock contact sheet](../../captures/research-figures/six-frame-stock-20261203.png),
 [local registered contact sheet](../../captures/research-figures/six-frame-registered-20261203.png).
