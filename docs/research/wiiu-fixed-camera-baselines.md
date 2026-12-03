@@ -3194,6 +3194,117 @@ changes from 14.631 to 14.650 and 14.657 respectively, so
 neither additional toggle materially closes that ROI. Keep
 the overrides opt-in for the cubemap producer investigation.
 
+##### Matched native +Z raw face with registered clouds
+
+Capture only the viewer's raw face with
+`--cube-origin 3186.06434,302.83846,-1651.25449`,
+`--capture-cube-face 5` and `BOTW_CLOUD_CAPTURE_CUBE=1`.
+The current face is the raw 256² color attachment at
+E11751, paired with its D32 attachment. The face-5 copy
+into the persistent cube has yet to occur at the chosen
+snapshot. The visible copy at E8651 publishes face 4.
+The face camera UBO confirms the registered origin to
+0.12 mm on any axis. Compare the raw viewer
+attachment directly against native E1537 layer 5.
+
+Box-reduce viewer color in 4×4 blocks and use the
+central 2×2 depth samples for each 64² reference texel.
+Use solid-angle weighting. Convert depth to forward
+distance using the native 0.1/10,000 m projection and
+viewer reverse-Z 0.1 m near plane. Depth-stable 4×4
+blocks have spread at most max(0.20 m, 4% of native
+depth). The tight geometry cohort also requires a
+depth match within max(0.05 m, 2% of native depth),
+with native depth below 30 m. The identity texel
+orientation gives 2,021 matches; flipping X gives
+209 and either Y-flipped orientation gives zero.
+
+| Cohort on face 5 | Texels | Viewer minus native, weighted linear RGB |
+| --- | ---: | --- |
+| Native near geometry, below 30 m | 3,550 | (+0.03569, +0.02726, +0.02452) |
+| Tight near-geometry depth match | 2,021 | (+0.04331, +0.03190, +0.02728) |
+| Clear depth on both sides | 121 | (−0.00278, −0.00313, −0.00602) |
+
+The tight geometry cohort's mean depth difference is
+35.50 mm. The final cloud stages leave its color
+unchanged on both sides. With registered clouds the
+shared clear-depth regions agree much more closely than the
+near-geometry regions.
+The depth test identifies similar distances, not identical
+normal maps or material inputs. Local
+`matched-face5-scores.json` stores all orientation checks
+and both clear/geometry coverage mismatch cohorts.
+
+Repeat the native-origin viewer capture with only
+`--cube-terrain-diffuse` changed. The 256² viewer depth
+attachment is byte-identical across variants, and the
+same 2,021 depth-matched texels are used in both rows.
+
+| Viewer raw face 5 terrain | Signed linear RGB versus native | Linear RGB MAE |
+| --- | --- | --- |
+| Stock lighting | (+0.04331, +0.03190, +0.02728) | (0.05964, 0.04205, 0.03311) |
+| Diffuse-only | (+0.01180, +0.00432, +0.00231) | (0.04382, 0.03047, 0.01936) |
+
+The renderer-owned diffuse path removes 91.5% of the
+signed blue excess on this face. The native E1297 terrain
+pixel program has no specular term on this route.
+Per-texel disagreement remains, and the earlier presented
+image comparison shows a much smaller overall benefit.
+The raw-face result supports this opt-in material route
+for the measured capture; it does not establish the same
+variant in every weather or pass. The readbacks, executable
+command and metrics are in the local
+`hillside-volume-current-pair` experiment.
+
+##### Live grass depth before Field Expand
+
+The existing `--field-grass-gbuffer` route writes class 4 and
+material flag 0, and publishes the grass-updated D32 depth before
+Field Expand. Class 4 uses `field_pixel()` and its custom G-buffer
+normal in `lighting.wgsl`. The flag-0 variant skips the
+normal-based receiver offset. The separate fallback path that
+samples Bevy's prepass normal does not classify this grass.
+
+Use the existing 78333 Blade/Cross/Cover knockout and restore
+readbacks from `validate_native_grass_coverage.py`. Keep the
+same main view, HUD/actor exclusions and original class 4.
+Compare the D32 samples bound at Pre-Shading after decoding
+native depth to metres with `25000 / (25000 - 24999 * d)`
+and viewer reverse-Z depth with `1 / d`. A coverage change
+requires a nearer hit by more than 1 mm. The cached forward
+depth capture uses the matched native cube origin and face 5,
+while the G-buffer arm uses face 0. The presented PNG A/B
+keeps the cube settings fixed and changes only the grass flag.
+
+| 78333 region | Pixels exposed by native Blade knockout | Median depth error, forward → G-buffer | Viewer nearer depth outside all three native knockout masks |
+| --- | ---: | ---: | ---: |
+| Left foreground, x=[160,480), y=[355,640) | 64,329 | 1.480 → 0.662 m | 12,746 |
+| All selected native depths < 50 m | 120,238 | 1.240 → 0.509 m | 41,959 |
+| Right slope, x=[800,1280), y=[355,640) | 4,479 | 1.271 → 0.613 m | 14,555 |
+
+On the left, only 765 of the 64,329 native Blade samples are
+within 2 cm in the G-buffer arm. The all-three knockout excludes
+the selected draws only. A shallower viewer hit outside this mask
+indicates a coverage mismatch for this experiment, with no
+claim that the original has no other vegetation there.
+
+The paired presented RGB8 environment MAE moves from
+8.506 to 8.491 on 78333 and 4.951 to 4.944 on 85916.
+The 78333 left crop remains 9.025 at three decimals.
+The depth improvement is substantial on part of the vegetation
+but the unchanged presented crop and excess right-slope coverage
+keep this route opt-in. Further vegetation work should establish
+the same footprint and depth on the affected screen region before
+using the displayed error to tune color.
+
+Local evidence in `hillside-volume-current-pair` includes
+`current-field-grass-depth-comparison.json`,
+`current-field-grass-scores.json`,
+`field-grass-depth-coverage-panel.png` and the D32 and
+Pre-Shading readbacks. One-code exact RGB8 agreement and
+tolerance coverage are available from `score_fixed_baselines.py`
+for the same presented masks.
+
 #### Snowy daylight cloud phase priority
 
 Run `render_fixed_baselines.ps1 -Frame 142924` in
@@ -8926,6 +9037,26 @@ The RenderDoc night run has a different near particle
 appearance from the standalone run. Use its paired
 attachment readback for pass attribution and keep the
 same-build standalone scores for the display comparison.
+
+The alpha blend changes transmittance by multiplication.
+For a destination transmittance `T_before > 0`, the
+draw's equivalent opacity is `1 - T_after / T_before`.
+This factors out any attenuation already in the target.
+On 12902 read the active 640×360 region from the original
+E11636 attachment (368 stored rows) and viewer E24625.
+All active texels pass a common `T_before >= 0.125` gate.
+With equivalent opacity above 0.01, original support is
+4,066 texels and viewer support is 16,203, with IoU 0.219.
+Their opacity-weighted centroids are (429.9, 223.4) and
+(374.8, 199.6) in reduced-buffer pixels. On shared support,
+the viewer centroid is (428.9, 218.3). About 73% of the
+viewer's opacity mass above that threshold lies outside
+the original support. This points to broad excess
+coverage beyond a shift of the shared right-hand lobe.
+It does not by itself distinguish more live particles from
+larger projected primitives or excessive opacity per particle.
+See `near-12902-normalized-opacity.json` and the paired
+attachment figure in local `tarrey-paired-hdr`.
 
 The original particle lifetimes are 170.79–194.04 ticks by
 day and 91.79–119.39 at night. Warmup uses the active
