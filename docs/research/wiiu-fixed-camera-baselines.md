@@ -801,6 +801,20 @@ angular filtering. In 4188, compare native E1224/face 5
 difference. The separate depth-registered face experiment below
 controls patch correspondence and isolates the terrain producer.
 
+At the native 78333 cube origin
+`(3186.06434,302.83846,-1651.25449)`, repeat with registered cube
+clouds and `--capture-cube-face` 0, 3, 4 and 5. This waits for a
+viewer face phase, while the assembled cubemap copies the preceding
+frame's face. It does not reproduce the original producer scheduler.
+The largest mean absolute change on any raw face relative to phase 0
+is below 0.00004 linear RGB. The presented environment MAE varies
+by less than 0.001 RGB8. Face 5 still averages about 0.3003 / 0.2981 /
+0.1501, above the native 0.1995 / 0.1946 / 0.0948. This stable-scene
+experiment rules out the viewer's screenshot phase as a practical
+fix for the remaining source brightness on 78333. Motion and
+temporal lag still require their own comparison. Local score:
+`hillside-face-phase/scores.json`.
+
 Local evidence in the Tarrey cloud study directory:
 `cube-signal-audit/cube-signal-scores.json`,
 `cube-registered-hill-audit/cube-signal-scores.json`,
