@@ -411,7 +411,7 @@ acceptance. Local scores are in `snow-yfog-volume/scores.json`.
 
 On the stronger snow arm with Camera volume off, the highest shared
 96×96 low-pass tile is the left snowbank and tree base
-`[288,192)–[384,288)`, at 7.714 night and 6.044 day RGB8
+`[288,384) × [192,288)`, at 7.714 night and 6.044 day RGB8
 MAE. At that tile, previously retained buffer snapshots show the
 mismatch already at Scene Compose. In the day snapshot, all 9,216
 native pixels have field class 4. The viewer's early field buffer
@@ -423,6 +423,70 @@ inspect on the current build before choosing a material or geometry
 fix. The confirmed 2,691-index cliff owner described in the right
 slope attribution was traced at a separate ROI. Local readback
 summary: `snow-yfog-volume/retained-stage-left-cohort.json`.
+
+A new same-recipe 142924 viewer capture at `095feec` renders the
+tile within 0.003 MAE of the off-arm reference score. A prefix
+search traces 25 grid points to their last depth-changing draw.
+The final full field MRTs are native E6331 and viewer E12218.
+The current viewer reproduces the earlier class-0 and depth
+counts in this tile. The native depth writers at 18 points are
+terrain draws E6290/E6296/E6299/E6305. They use the height atlas
+and read prior full-resolution albedo, normal and eye depth.
+The remaining seven points have object depth writers. At the 18
+terrain points the viewer can land in front of or behind the
+original. These are camera-axis depth differences.
+
+| Same-build arm | Left tile low-pass MAE, 133790 / 142924 | Environment MAE, 133790 / 142924 |
+| --- | ---: | ---: |
+| Edge-aligned clipmap control | 7.714 / 6.044 | 4.104 / 5.577 |
+| Centered 128 grid with clipmap | 8.477 / 4.366 | 4.171 / 5.630 |
+| Clipmap disabled | 7.834 / 6.209 | 4.329 / 6.397 |
+| Existing prior-object overlap | 8.672 / 6.234 | 4.346 / 5.599 |
+
+The four Wii U draws share the 62.5 m inner patch origin at
+(-3703.86914, -2837.79785), predicted from the camera lattice to
+within 0.24 mm per component. They sample layer 7 mip 1 and mip 2.
+The morph thresholds are those of the nominal 128 grid.
+All 289 vertices in E6296 and all 272 in E6305 exceed the
+0.01 secondary-sample threshold, compared with 47/272 in
+E6290 and 16/256 in E6299. At the 18 terrain points, the
+native terrain draws also change RT1 and move scene depth toward
+the eye by 0.009–3.130 m relative to their immediate inputs.
+The native buffers and scores are local under `left-snowbank-current`.
+
+The experimental mesh-only morph synthesized mip 2 from the live
+asset height atlas and blended the two levels at each vertex
+using the camera-derived patch origin and native transition
+weights. It kept the viewer mesh topology. The secondary UV
+agrees with the original E6296 at the inner patch origin within
+2e-7 normalized units. The primary path has a separate transform
+and differs by up to 0.13 atlas mip-0 texel at that origin.
+The experiment used the secondary normalized transform for both
+levels and float height codes, removing the control's sample
+rounding. Its opt-in flag was `BOTW_TERRAIN_HEIGHT_MORPH=1`.
+
+| Same-build score, off → morph | 133790 night | 142924 day |
+| --- | ---: | ---: |
+| Left tile low-pass RGB8 MAE | 7.684 → 8.694 | 6.047 → 6.189 |
+| Environment RGB8 MAE | 4.095 → 4.350 | 5.571 → 5.567 |
+
+On 5,900 common class-4 pixels in the day tile, the morph changes
+camera-axis depth MAE from 20.04 cm to 19.93 cm and albedo MAE
+from 14.90 to 14.91 sRGB8 codes. The 2 cm depth match count
+changes from 237 to 254. This minimal depth improvement and the
+display regression rule out adopting this implementation. The
+prototype was removed from the working renderer. Local
+`height-morph.patch`, `morph-depth-ab.json`, cropped MRTs and
+`mesh-overlap-ab.json` preserve reproduction and results.
+The next controlled comparison is native versus independent
+triangle interpolation at the same projected XZ on this patch,
+with the two mip transforms decoded independently.
+The native triangle readback already predicts all 18 owned samples
+within 1.29e-7 normalized hardware depth. RenderDoc Post-VS for
+the viewer's indirect child draws fails the same ownership check
+at all 14 sampled points. Resolve the selected child and vertex
+range, or decode the raw bound mesh and transform, before comparing
+triangulation. Local output: `mesh-depth-validation.json`.
 
 ##### Same-build visual residual ranking (2315dfa)
 
