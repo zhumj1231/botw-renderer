@@ -10,13 +10,35 @@
 //! grass/tuft.ktx2           GrassCrossAlb: RGBA8 sRGB, level 0 decoded,
 //!                           mips rebuilt keeping its alpha coverage
 //! grass/stone.ktx2          FlowerStoneAlb: six BC1 sRGB array layers
+//! grass/stone-profiles.ron  DrawStone material mapping and geo_set records
 //! grass/tera_grass.ron      TeraGrass
 //! grass/hidden/<quarter>.bin  HiddenQuarter, one per 500 m quarter tile
 //! ```
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{FormatError, Result};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DrawStoneProfiles {
+    /// Default profile index per terrain material ID. Negative means no profile.
+    pub material_profiles: Vec<i32>,
+    pub profiles: BTreeMap<u8, DrawStoneProfile>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct DrawStoneProfile {
+    pub atlas_layer: u32,
+    pub shape: [f32; 3],
+    pub size: [f32; 3],
+    pub color_scale: [f32; 3],
+    pub color_bias: [f32; 3],
+    pub gloss_scale: f32,
+    pub density_range: [f32; 2],
+    pub density_type: i32,
+}
 
 /// The `TeraGrass` material parameters the grass shaders read; `None`
 /// where the material has none (the renderer keeps its recorded values).

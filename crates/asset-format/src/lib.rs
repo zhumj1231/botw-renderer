@@ -105,6 +105,8 @@ pub mod paths {
     pub const GRASS_CROSS: &str = "grass/cross-card.ktx2";
     /// DrawStone's six-layer BC1 sRGB atlas, including authored mips.
     pub const GRASS_STONE: &str = "grass/stone.ktx2";
+    /// DrawStone's authored `geo_set` records and terrain material mapping.
+    pub const GRASS_STONE_PROFILES: &str = "grass/stone-profiles.ron";
     pub const GRASS_MATERIAL: &str = "grass/tera_grass.ron";
     pub const GRASS_HIDDEN: &str = "grass/hidden";
     pub const TREES: &str = "trees";

@@ -1,9 +1,10 @@
 //! Fixed-camera DrawStone comparison with independently generated geometry.
-//! SI-GRS-13: cell submission and material parameters are registered per draw.
+//! SI-GRS-13: cell submissions are registered for the fixed-camera comparison.
 
 use std::collections::HashMap;
 use std::path::Path;
 
+use asset_format::grass::DrawStoneProfiles;
 use asset_format::terrain::hght::{raw_to_world, world_to_raw};
 use asset_format::{paths, texture::Texture};
 use bevy::asset::{RenderAssetUsages, load_internal_asset, uuid_handle};
@@ -42,8 +43,62 @@ struct Cell {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct State {
-    cells: Vec<Cell>,
+#[serde(untagged)]
+enum State {
+    Authored { authored_cells: Vec<Submission> },
+    Registered { cells: Vec<Cell> },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Submission {
+    origin: [f32; 2],
+    blocks: usize,
+    sink: f32,
+    rt0_green: f32,
+}
+
+fn authored_cells(
+    cells: Vec<Submission>,
+    assets: &Path,
+    heights: &HeightSampler,
+) -> Result<Vec<Cell>, String> {
+    let path = assets.join(paths::GRASS_STONE_PROFILES);
+    let content = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let data: DrawStoneProfiles = ron::from_str(&content).map_err(|e| e.to_string())?;
+    let lookup = |material: u8| {
+        let index = u8::try_from(*data.material_profiles.get(usize::from(material))?).ok()?;
+        data.profiles.get(&index)
+    };
+    cells
+        .into_iter()
+        .map(|cell| {
+            let [x, z] = cell.origin;
+            let source = heights
+                .material_at(x + 1.5, z + 1.5)
+                .ok_or_else(|| format!("missing baked material near DrawStone at {x},{z}"))?;
+            let primary = lookup(source.material0);
+            let secondary = lookup(source.material1);
+            let profile = if source.blend >= 128 {
+                secondary.or(primary)
+            } else {
+                primary.or(secondary)
+            }
+            .ok_or_else(|| format!("no DrawStone profile at {x},{z}"))?;
+            Ok(Cell {
+                origin: cell.origin,
+                blocks: cell.blocks,
+                shape: profile.shape,
+                size: profile.size,
+                sink: cell.sink,
+                color_scale: profile.color_scale,
+                color_bias: profile.color_bias,
+                atlas_layer: profile.atlas_layer,
+                rt0_green: cell.rt0_green,
+                gloss_scale: profile.gloss_scale,
+            })
+        })
+        .collect()
 }
 
 pub(crate) struct StoneFixture {
@@ -77,10 +132,16 @@ impl StoneFixture {
     ) -> Result<Self, String> {
         let state: State = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
+        let cells = match state {
+            State::Authored {
+                authored_cells: submissions,
+            } => authored_cells(submissions, assets, heights)?,
+            State::Registered { cells } => cells,
+        };
         let texture = Texture::read(&assets.join(paths::GRASS_STONE)).map_err(|e| e.to_string())?;
-        if state.cells.is_empty()
-            || state.cells.len() > 256
-            || state.cells.iter().any(|cell| {
+        if cells.is_empty()
+            || cells.len() > 256
+            || cells.iter().any(|cell| {
                 !(1..=CAPACITY).contains(&cell.blocks)
                     || cell.atlas_layer >= texture.layers
                     || cell
@@ -111,7 +172,7 @@ impl StoneFixture {
             ..default()
         });
         Ok(Self {
-            mesh: make_mesh(&state.cells, heights)?,
+            mesh: make_mesh(&cells, heights)?,
             atlas,
         })
     }

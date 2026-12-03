@@ -6,9 +6,13 @@
 //! world's statistics maps take the grass away (every quarter tile of the
 //! map, ORed into one bit a square metre).
 
+mod stone_profiles;
+
 use std::path::Path;
 
-use asset_format::grass::{HiddenQuarter, QUARTER, QUARTER_METRES, Swell, TeraGrass, hidden_path};
+use asset_format::grass::{
+    DrawStoneProfiles, HiddenQuarter, QUARTER, QUARTER_METRES, Swell, TeraGrass, hidden_path,
+};
 use asset_format::paths;
 use asset_format::texture::{Format, IDENTITY_SWIZZLE, Texture};
 use botw_formats::bfres::bc;
@@ -16,7 +20,8 @@ use botw_formats::bfres::model::Material;
 use botw_formats::content::ContentRoots;
 use botw_formats::stats::{self, StatGrid};
 use botw_formats::terrain::textures::{
-    GRASS_MODEL, load_terrain_model_materials, load_texture_with_mips, load_textures,
+    GRASS_MODEL, load_terrain_model_materials, load_terrain_vegetation, load_texture_with_mips,
+    load_textures,
 };
 
 /// The grids a grass cell ORs into its 9-bit mask (`FUN_035af354` handles
@@ -57,6 +62,16 @@ pub fn bake(roots: &ContentRoots, out: &Path) -> Result<(), String> {
         {
             crate::sky::write_texture(&texture, &out.join(asset))?;
         }
+    }
+    if let Some(vegetation) =
+        load_terrain_vegetation(roots).map_err(|e| format!("vege.bvege: {e}"))?
+    {
+        let profiles = stone_profiles::parse(&vegetation)
+            .ok_or("vege.bvege: incomplete DrawStone profiles")?;
+        crate::sky::write_ron::<_, DrawStoneProfiles>(
+            &out.join(paths::GRASS_STONE_PROFILES),
+            &profiles,
+        )?;
     }
 
     let materials = load_terrain_model_materials(roots, GRASS_MODEL)

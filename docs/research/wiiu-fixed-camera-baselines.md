@@ -601,6 +601,65 @@ differences remain in the crop. This is a geometry and shading
 control with registered submission. Whole-pair acceptance is
 0/3.
 [Native, off, on and difference crops](../../captures/research-figures/wiiu-tarrey-drawstone-ab.png).
+
+##### DrawStone material and density inputs from vege.bvege
+
+`Pack/TitleBG.pack` contains
+`Terrain/System/tera_resource.Cafe_Cafe_GX2.release.ssarc`,
+which contains an AAMP archive named `vege.bvege`. Its
+`tera_mat.geo_id` array maps base terrain material IDs to
+`geo_set_NNN/info`. The latter supplies
+`tex_id`, `tera_nrm0`, `1.5 * tera_nrm1`, `spike`,
+`size`, `size * aspect`, `y_pos`, `col`,
+`col_width` and `spec_mask` to the verified DrawStone
+material slots. The three distinct records in both Tarrey captures are:
+
+| `geo_set` index | Default terrain material ID in this area | Atlas layer | Draws per frame | Density min / max |
+| --- | ---: | ---: | ---: | --- |
+| 000 | 11 | 3 | 2 | 0.02 / 0.25 |
+| 002 | 9 | 4 | 3 | 0.20 / 1.00 |
+| 009 | 24 | 5 | 30 | 0.00 / 0.28 |
+
+All 70 draws match those source values within `1.5e-8`.
+Profile 009's authored maximum gives
+`trunc(256 * 0.28) = 71`, matching the repeated upper count.
+The record values also explain why identifying a profile
+by atlas layer alone is ambiguous across the world.
+
+`cargo bake --only grass` emits `grass/stone-profiles.ron`.
+A fixture with an `authored_cells` list gives the renderer
+`origin`, `blocks`, `sink` and `rt0_green` for each cell.
+The renderer selects the profile from the baked terrain at
+the 3 m cell center using the default mapping and MATE
+blend. That selection matches all 35 captured cells in each
+Tarrey frame. Alternative controls at the near or far
+cell corner each produce several mismatches. Native category
+overrides remain outside this center-sample control.
+Both same-build Vulkan screenshots are pixel-identical to
+the corresponding fixture with registered material parameters.
+The `stone-live/authored-profile` folder contains
+`capture-uniform-parity.json` and `same-build-vs-registered.json`.
+
+The CPU coverage and distribution paths are separate.
+The summary writer samples two material IDs plus one blend
+byte and stores them at `+0x07..+0x09`. `0x035c6878`
+selects the profile, honoring valid category overrides and
+using the blend threshold 128 for two valid candidates.
+`0x035c6c08` in mode 0 linearly interpolates the
+two predicates `density_max > 0` using `(blend - 1) / 254`.
+The writer scales and truncates that coverage into `+0x26`.
+For the density input, the writer calls `0x0370b43c` on the
+same world XZ divided by 96 m. The shared 32 × 32 map is
+filled by octave accumulation at `0x0370b2a8`. It is sampled
+at nearest points, with rotations 0, 1, 2 and 2 for summary
+bytes `+0x38..+0x3b`. Case 2 selects among those bytes using
+`density_type`. The generator's unique direct caller
+`0x035ae5fc` sets two octaves, initial amplitude 0.5 and an
+octave amplitude multiplier of 0.3. Its noise state initializer
+uses seed `0x23456789` at `0x0370adac`. Reproducing the map
+samples and the summary byte quantization, then passing the
+exact per-cell count check, remain open.
+Whole-pair acceptance remains 0/3.
 [Native stone counts by 3 m cell](../../captures/research-figures/wiiu-tarrey-drawstone-cells.png).
 
 ##### Hillside right-slope short-grass color control
