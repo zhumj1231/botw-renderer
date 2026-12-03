@@ -256,6 +256,61 @@ inputs, executable hash, `registered-score-v1.json`,
 images. The registered fixture comparison still leaves whole-pair
 acceptance at 0/3.
 
+##### Tarrey main-view cloud phase and depth-separated skyline
+
+The 1656-index native producers on the ReducedBuffer are E13054
+and E13058 for 4188, and E11416 and E11420 for 12902. View-space
+heights identify upper then lower in both frames. The upper layer
+uses four textures by day and two at night, with texture-blend
+factors 0.21458 and 0 respectively. The lower layer uses blend
+factors 1 and 0.88929. Export the uniforms with
+`export_wiiu_cloud_state.py` and `BOTW_CLOUD_FRAME=4188` or
+`12902`. Use the local JSON via `--cloud-capture-state`.
+
+The Vulkan `2315dfa` renderer evaluates its own cloud geometry,
+textures, depth and composition. The daylight A/B keeps the
+Distorted Alpha fire arm above. The night A/B keeps that fire arm
+plus the registered Fog01 mask. Only the main-view cloud-state
+fixture changes within each pair.
+
+| Region | 4188 control → registered (RGB8 MAE) | 12902 control → registered (RGB8 MAE) |
+| --- | ---: | ---: |
+| Environment | 10.344 → 10.194 | 7.743 → 7.542 |
+| Depth-confirmed open sky | 3.766 → 2.993 | 2.122 → 1.055 |
+| Depth-confirmed sky, right rectangle | 8.343 → 7.296 | 2.596 → 1.714 |
+| Mixed top-right tile | 26.233 → 26.446 | 25.915 → 25.901 |
+
+Open sky is x=[390,949), y=[8,124), and the right rectangle is
+x=[944,1144), y=[12,200). Both select the far-depth pixels common
+to the original and the available viewer depth captures. The rocky
+edge requires its own diagnosis: only 262 of 4,096 pixels in the
+previously named narrow sky tile are sky. All other 3,834 pixels
+are native RT0 class 4, with median camera depth near 244 m.
+After cloud registration their RGB8 MAE is 27.29 by day and 27.58
+at night.
+
+Native E13390/E11757 and the earlier fitted Fog01 viewer captures
+at E25125/E25036 provide full-resolution HDR before and after
+the ReducedBuffer composite. On common open sky, per-channel
+linear MAE changes 0.09427 → 0.06703 by day and
+0.01836 → 0.00357 at night. The corresponding daylight right-sky
+MAE increases 0.08478 → 0.10963. The captures compare the older
+fitted Fog01 recipe and predate the standalone cloud-state A/B.
+Their HDR taps locate the stage carrying the residual. They do
+not measure the cloud-state change itself.
+
+The earlier viewer G-buffer readback has median absolute depth
+differences of 4.1 mm and 6.4 mm on the native class-4 tile.
+Within a 2 cm depth match, the 3,158 day and 2,419 night samples
+all have zero in the viewer's field class and field albedo
+targets. That cohort redirects the ridge investigation toward
+opaque draw routing and G-buffer depth coverage.
+
+Local `tarrey-sky-attribution-9038d5d` retains the fixture
+inputs, four composite event reports, `cloud-attrib-score.json`
+and the depth/class cohort reports.
+[Main-view cloud phase A/B](../../captures/research-figures/wiiu-tarrey-cloud-phase-2315dfa.jpg).
+
 ##### Hillside right-slope short-grass color control
 
 Run the hillside pair with the cubemap terrain analyzer

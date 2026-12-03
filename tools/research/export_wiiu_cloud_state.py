@@ -16,7 +16,12 @@ from pathlib import Path
 import renderdoc as rd
 
 
-EVENTS = {78333: (15291, 15295), 85916: (13005, 13009)}
+EVENTS = {
+    4188: (13054, 13058),
+    12902: (11416, 11420),
+    78333: (15291, 15295),
+    85916: (13005, 13009),
+}
 CUBE_EVENTS = {78333: (1533, 1537)}
 ROW_COUNT = 19
 INDEX_COUNT = 1656
