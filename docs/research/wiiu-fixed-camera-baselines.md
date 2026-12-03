@@ -9085,6 +9085,94 @@ cannot read age at E11636 because this draw lacks its
 `attrDataSem7` binding. See `near-12902-particle-inputs.json`
 for the clip-space evidence.
 
+Both draws sample a 640×360 R32_FLOAT normalized linear
+depth texture. On E11636 the perspective-interpolated
+`Sem3.xy / Sem3.w` lands at the center of each active texel,
+so point and bilinear center lookups agree in this replay.
+Decode scene depth as `1 + 24999 * NLD` and original
+particle depth as `25000 / (25000 - 24999 * Sem3.z / Sem3.w)`.
+E24625 loads the texel by integer coordinates and interpolates
+view-axis depth from the vertex `factors.z`. Both fades use a
+3 m range.
+
+On 3,648 right-lobe texels with one triangle from each
+renderer and opacity above 0.01 in both, median scene
+depth is 16.246 m original and 16.250 m viewer. The particle
+is at 12.550 m and 13.848 m respectively. Substituting only
+original scene depth into the viewer calculation changes
+opacity MAE from 0.07823 to 0.07778. Using the complete
+original fade increases it to 0.09676. The viewer's fade is
+already stronger, averaging 0.734 versus 0.936 original.
+
+GLSL and SPIR-V stock round trips and restoration are
+byte-exact for both reduced attachments. The diagnostic
+fragment shaders emit the sampled detail alpha, mask alpha
+and post-threshold material term before depth and vertex
+fades. Combining them with the Post-VS data reconstructs
+observed alpha to mean absolute errors of 0.000128 original
+and 0.000079 viewer on the shared cohort.
+
+| Cohort | Detail texture alpha, original / viewer | Mask texture alpha | Pre-fade material opacity |
+| --- | ---: | ---: | ---: |
+| 3,648 shared opacity texels | 0.530 / 0.966 | 0.833 / 0.896 | 0.162 / 0.225 |
+| 5,332 shared-geometry texels with viewer-only opacity > 0.01 | 0.040 / 0.683 | 0.332 / 0.739 | 0.00035 / 0.18747 |
+
+On the shared opacity cohort, replacing the viewer's
+vertex fade alone gives opacity MAE 0.05652. Replacing only
+the pre-fade material term gives 0.03050. On the second
+cohort where the viewer adds visible opacity, the
+pre-fade substitution reduces opacity MAE from 0.18091
+to 0.000045. The three bound compressed mip chains match
+byte for byte across all uploaded levels (8 / 9 / 8).
+The warped detail UVs already differ, so the next control
+must hold texture data fixed and target UV generation,
+sampler state or component selection. These substitutions
+are single-capture diagnostic controls.
+
+Local readbacks and scripts are under
+`tarrey-paired-hdr/near-soft-fade`, including
+`soft-fade-cpu.json`, `gpu-alpha-report.json`,
+`gpu-alpha-cohorts.json` and
+`textures-and-vertex-inputs-v2.json`.
+
+Two vertex replay controls test which difference is worth
+porting. First force the viewer's existing authored-UV
+branch for U only, V only, or both rather than using
+primitive XY. All three increase right-side opacity MAE.
+Second, match the nine vertex indices of the visible
+right primitive and substitute only the original UV or
+`Sem4.x` values at those vertices. Keep the viewer
+clip positions, particle depth, texture chain, samplers and
+all other draws. This mixes an original varying with the
+viewer geometry for attribution.
+
+| Viewer E24625 diagnostic arm | Right opacity MAE | Original-support opacity MAE | Right presented RGB8 MAE | Environment RGB8 MAE |
+| --- | ---: | ---: | ---: | ---: |
+| Stock replay | 0.009659 | 0.07474 | 12.153 | 9.958 |
+| Original detail UV | 0.011397 | 0.07474 | 13.518 | 10.165 |
+| Original mask UV | 0.010507 | 0.07486 | 12.264 | 9.972 |
+| Original UVs on all three slots | 0.012171 | 0.07486 | 13.514 | 10.139 |
+| Original vertex fade | 0.006891 | 0.05488 | 11.112 | 9.804 |
+| Original UVs and vertex fade | 0.008756 | 0.05568 | 11.952 | 9.916 |
+
+In this replay the stock final E25449 color target matches
+the PNG byte for byte in RGB. Presented right MAE is the
+fixed environment mask restricted to x=[640,1195), y=[350,590).
+The vertex fade changes 49,031 presented pixels and leaves
+the reduced opacity of the other, left-hand lobe identical.
+The stock shader round trip and restoration match.
+The original vertex fade is the stronger implementation
+candidate. It is independent of the fragment depth fade;
+separately, the current right primitive's placement and left
+primitive's appearance still need reconstruction. Use the
+original near shader branch when deriving the vertex fade.
+The `FieldHaze_Plus` oscillator is a separate program.
+
+See `viewer-authored-uv-scores.json`,
+`viewer-near-native-uv-scores.json`,
+`viewer-near-final-display-scores.json` and
+`tarrey-near-right-alpha-ab.png` in the local experiment.
+
 The original particle lifetimes are 170.79–194.04 ticks by
 day and 91.79–119.39 at night. Warmup uses the active
 ELink rate and LifeScale at initialization. Reproduce the
