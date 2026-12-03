@@ -42,11 +42,21 @@ def metric(delta, mask):
     return {'pixels': int(len(data)), 'mae_rgb8': float(np.abs(data).mean()),
             'signed_rgb8': data.mean(axis=0).tolist()}
 
-def score(reference, candidate):
-    delta = candidate - reference
-    hud = valid(HUD)
-    actor = valid(ACTOR)
-    environment = hud & actor
+
+def pixel_agreement(delta, mask):
+    errors = np.abs(delta[mask]).max(axis=1)
+    return {
+        'pixels': int(len(errors)),
+        'percent_at_most_max_channel_rgb8': {
+            str(limit): float(100*np.count_nonzero(errors <= limit)/len(errors))
+            if len(errors) else None
+            for limit in (0, 1, 2, 4)
+        },
+        'p90_max_channel_rgb8': float(np.percentile(errors,90)) if len(errors) else None,
+    }
+
+
+def worst_tiles(delta, environment):
     tiles = []
     for y in range(0, 720 - 63, 64):
         for x in range(0, 1280 - 63, 64):
@@ -58,31 +68,77 @@ def score(reference, candidate):
             tiles.append({'bounds_xyxy': [x, y, x + 64, y + 64],
                           **metric(delta[sl],m)})
     tiles.sort(key=lambda t: t['mae_rgb8'],reverse=True)
+    return tiles[:10]
+
+
+def score(reference, candidate, native_class=None):
+    delta = candidate - reference
+    hud = valid(HUD)
+    actor = valid(ACTOR)
+    environment = hud & actor
     crops = {}
     for name,(x0,y0,x1,y1) in CROPS.items():
         sl = np.s_[y0:y1,x0:x1]
         crops[name] = {'bounds_xyxy':[x0,y0,x1,y1], **metric(delta[sl],environment[sl])}
-    return {'full':metric(delta,np.ones((720,1280),bool)),
-            'hud_excluded':metric(delta,hud), 'actor_excluded':metric(delta,actor),
-            'environment':metric(delta,environment), 'crops':crops, 'worst_64px_tiles':tiles[:10]}
+    result = {'full':metric(delta,np.ones((720,1280),bool)),
+              'hud_excluded':metric(delta,hud), 'actor_excluded':metric(delta,actor),
+              'environment':metric(delta,environment), 'crops':crops,
+              'environment_pixel_agreement':pixel_agreement(delta,environment),
+              'worst_64px_tiles':worst_tiles(delta,environment)}
+    if native_class is not None:
+        # Wii U RT0 R8G8_UINT, with class in R. Class 8 is the opaque
+        # character route. Hair, blended draws and HUD need separate review.
+        opaque_character = native_class == 8
+        field = environment & ~opaque_character
+        result['native_class8'] = {
+            'opaque_character':metric(delta,hud & opaque_character),
+            'environment_without_class8':metric(delta,field),
+            'environment_without_class8_pixel_agreement':pixel_agreement(delta,field),
+            'worst_64px_tiles_without_class8':worst_tiles(delta,field),
+        }
+    return result
+
+
+def read_native_class(path):
+    raw = np.fromfile(path,dtype=np.uint8)
+    if raw.size != 720*1280*2:
+        raise ValueError(f'{path}: expected active 1280x720 R8G8_UINT RT0')
+    return raw.reshape(720,1280,2)[...,0]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('reference_parent',type=Path)
     parser.add_argument('viewer_dir',type=Path)
     parser.add_argument('--prefix',default='renderer-stock')
+    parser.add_argument('--native-class',action='append',default=[],metavar='FRAME=RT0',
+                        help='Add the native opaque-character diagnostic for this frame.')
     parser.add_argument('--output',type=Path,required=True)
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(f'refusing to overwrite {args.output}')
+    native_classes = {}
+    for spec in args.native_class:
+        key, separator, path = spec.partition('=')
+        try:
+            frame = int(key)
+        except ValueError:
+            parser.error(f'expected --native-class FRAME=RT0, got {spec}')
+        if not separator or not path or frame not in FRAMES or frame in native_classes:
+            parser.error(f'expected one --native-class FRAME=RT0 per known frame, got {spec}')
+        native_classes[frame] = Path(path)
     records = {}
     for frame in FRAMES:
         refs = list(args.reference_parent.rglob(f'*frame{frame}.presented.png'))
         if len(refs) != 1:
             raise ValueError(f'{frame}: expected exactly one reference, found {len(refs)}')
         viewer = args.viewer_dir / f'{args.prefix}-{frame}.png'
-        records[str(frame)] = {'reference':str(refs[0]), 'viewer':str(viewer),
-                               **score(pixels(refs[0]),pixels(viewer))}
+        native_class_path = native_classes.get(frame)
+        native_class = read_native_class(native_class_path) if native_class_path else None
+        record = {'reference':str(refs[0]), 'viewer':str(viewer),
+                  **score(pixels(refs[0]),pixels(viewer),native_class)}
+        if native_class_path:
+            record['native_class8']['source'] = str(native_class_path)
+        records[str(frame)] = record
     pair = {name:{'frames':list(ids),'environment_mean_rgb8':float(np.mean(
             [records[str(f)]['environment']['mae_rgb8'] for f in ids]))} for name,ids in PAIRS.items()}
     result = {'schema':1, 'units':'RGB8 codes', 'difference':'viewer minus reference',

@@ -137,6 +137,17 @@ The ground-cover and local-haze mismatches remain visible. Actor
 and shadow differences also remain in the full-frame metric.
 Overall fixed-camera acceptance is 0/3.
 
+For visual diagnostics, `score_fixed_baselines.py` also reports
+the exact RGB8 pixel share and the share with maximum channel
+error at most 1, 2 or 4 codes. The denominator is the same
+environment mask as the environment MAE. Exact agreement is
+sensitive to output quantization, subpixel geometry and moving
+effects. Compare the distribution and the full-size residual map
+before deciding visual acceptance. A supplied
+`--native-class FRAME=RT0` reports the opaque class-8 cohort
+separately and can exclude it from the environmental diagnostics.
+The usual environment and full-frame results are still reported.
+
 ##### Hillside right-slope short-grass color control
 
 Run the hillside pair with the cubemap terrain analyzer
@@ -2943,6 +2954,181 @@ RGB/alpha and the depth-guided composite at matched
 regions. Local `hillside-volume-current-pair/scores.json`
 and per-arm logs preserve the run.
 
+##### Current cloud and VolumeMask interaction
+
+In the 85916 upper sky (half resolution, x=[120,440),
+y=[5,50)), the stock-cloud viewer at `1a1308a` carries
+mean transmittance 0.86981 into VolumeMask at E21214.
+Native E13562 carries 0.05024. The per-pixel incremental
+Fog opacity, `1 - A_after/A_before`, averages 0.04846
+in the viewer and 0.05434 in the native capture on the
+14,400 pixels with input alpha above 0.001 on both sides.
+The alpha mismatch precedes Fog01. Its smaller differences
+in scattering or opacity cannot explain the upstream gap.
+
+Repeat the same-build Vulkan comparison with
+`-WarmPrecipitation -ObservedMoisture -TerrainClipmapHeight
+-RegisteredHillsideWind -CaptureCubeFace 0`. Set
+`BOTW_CAMERA_MASK_WARMUP` to `263,bbb57022` for 78333 and
+`203,249e5586` for 85916. Independently toggle the matching
+`-CloudCaptureState` fixture and `BOTW_HAZE_LIVE` (0 or
+0.35). The renderer generates the dome, depth and all
+render targets. The fixture supplies two layers of original
+scalar and UV state.
+
+| Frame and treatment | Environment MAE | HUD-free sky MAE | Right crown MAE |
+| --- | ---: | ---: | ---: |
+| 78333 stock clouds, VolumeMask on | 10.329 | 2.552 | 18.483 |
+| 78333 registered clouds, VolumeMask off | 12.511 | 11.824 | 11.874 |
+| 78333 registered clouds, VolumeMask on | 9.803 | 2.545 | 18.483 |
+| 85916 stock clouds, VolumeMask on | 6.853 | 9.637 | 4.760 |
+| 85916 registered clouds, VolumeMask off | 5.986 | 2.885 | 7.625 |
+| 85916 registered clouds, VolumeMask on | 5.193 | 4.020 | 4.920 |
+
+All scores are RGB8 codes. Use the environment exclusions
+in `score_fixed_baselines.py`; the sky crop is
+x=[240,880), y=[10,100), with the standard HUD rectangles
+and x=[400,880), y=[10,100) excluded. With the cloud state
+held fixed, VolumeMask improves the rain environment while
+increasing its sky error. In clear weather it improves
+the sky and increases the crown error substantially.
+The clear crown score is identical with and without the
+cloud-state fixture at VolumeMask 0.35, so it remains a
+separate composite investigation. Local
+`hillside-volume-current-pair/current-cloud-combined-scores.json`
+and `current-fog-factorization.json` record the comparisons.
+
+The clear crown's excess scattering is visible before the
+depth-guided upscale. In the right-crown crop, native
+E15830 adds (0.03368, 0.03775, 0.02586) on average to
+linear HDR and viewer E24217 adds (0.06369, 0.07137,
+0.04858). The corresponding reduced Fog01 source in the
+same crop is (0.05221, 0.04349, 0.02937) native and
+(0.09987, 0.08274, 0.05528) viewer. The local R16F mask
+means are 0.814 and 1.656, and incremental opacity means
+are 0.03349 and 0.06857. At the upper-left cliff the
+linear RGB deltas instead agree to 0.00027 in each mean
+channel. The native crown also starts darker before this
+pass. Track spatial Camera mask generation and prior
+surface shading as separate residuals. A global fog gain
+would change the already close cliff contribution.
+
+On the same build and assets, keep the registered clouds,
+seed and VolumeMask 0.35. Change only
+`BOTW_CAMERA_MASK_WIND_HISTORY` using the inputs in
+[Camera mask births and shared wind history](#camera-mask-births-and-shared-wind-history).
+
+| Frame and mask advection input | Environment MAE | HUD-free sky MAE | Right crown MAE |
+| --- | ---: | ---: | ---: |
+| 78333 default warmup wind | 9.803 | 2.545 | 18.483 |
+| 78333 measured instantaneous wind | 8.618 | 2.041 | 13.393 |
+| 78333 fitted steady wind | 8.497 | 1.612 | 13.578 |
+| 85916 default warmup wind | 5.193 | 4.020 | 4.920 |
+| 85916 three fitted intervals | 7.534 | 6.299 | 8.036 |
+
+The measured clear-wind input recovers most of the
+crown penalty compared with the VolumeMask-off arm.
+Reuse that registered input for the clear comparison.
+The earlier rain history improves a mask-only control
+in a different registered configuration, but it worsens
+all three display metrics here. Keep both rain arms
+available; do not promote the history based on mask
+agreement alone. Local `current-clear-mask-wind-scores.json`
+and `current-rain-mask-wind-scores.json` preserve the results.
+
+##### Current hillside material and rain effects controls
+
+Combine the measured clear mask wind with registered clouds
+in 78333, and retain the default mask warmup wind with
+registered clouds in 85916. Test the terrain sampler, shorter
+grass reach and CubeMean terrain analyzer as separate inputs.
+The rain ELink asset overlay adds only the verified
+`Player_GameRom` entry to the same asset root. Rendering the
+overlay with the player haze probe disabled gives a PNG
+with identical bytes to the ordinary rain control. With the
+registered player root, the independent emitter builds 40
+live FieldHaze_Plus particles over 198 ticks.
+
+| Standalone diagnostic | 78333 environment MAE | 85916 environment MAE |
+| --- | ---: | ---: |
+| Registered atmosphere control | 8.618 | 5.193 |
+| Native terrain samplers | 8.584 | 5.179 |
+| CubeMean terrain analyzer | 8.653 | 5.412 |
+| Grass reach 0.75 | 8.795 | 5.259 |
+| Registered near-rain seed and wind warmup | — | 5.148 |
+| Registered player haze | — | 5.073 |
+| Native terrain samplers, near-rain seed and player haze | — | 5.015 |
+
+All table scores are RGB8 codes on the same environment mask.
+On the rain ground crops x=[160,480), y=[360,640) and
+x=[804,935), y=[450,640), that combined control improves
+6.142 to 5.690 and 9.228 to 8.773, respectively.
+The renderer derives geometry and radiance from its own simulation
+and assets. The reported registration supplies captured scalar
+wind, phase and root state; free-running initialization remains
+open. Local `hillside-volume-current-pair/latest-environment-controls.json`
+and `environment-pixel-agreement.json` preserve the metrics.
+The terrain sampler gain is modest and consistent in these
+two frames. Shortening grass reach or enabling CubeMean specifically
+in this strongest configuration increases the environment error.
+
+##### Packed runtime turf template
+
+Use `--grass-turf-probe` with and without
+`BOTW_GRASS_TURF_PACKED=1` in the current hillside comparison.
+The opt-in path generates the original clustered template from
+its programmatically recovered seed. It takes 64 evenly spaced
+records per candidate cell, decodes their root, phase and length,
+and evaluates baked grass eligibility, height and material at
+each world-space root. The existing G-buffer pass draws the
+triangles. The explicit 64-record budget and tile-centred length
+focus are diagnostic choices. This arm does not recover native
+tile submission, Morton-bin counts, mow or wind deformation.
+
+| Environment RGB8 MAE | No turf probe | Uniform roots | Packed roots |
+| --- | ---: | ---: | ---: |
+| 78333 clear | 8.584 | 8.594 | 8.589 |
+| 85916 rain | 5.015 | 5.028 | 5.028 |
+
+Both weather states draw 6,173 accepted blades across 132 tiles
+for uniform roots and 6,124 across 134 tiles for packed roots.
+The no-probe screenshots are byte-identical to the previous
+build's corresponding captures. The fixed-budget template
+substitution fails to improve either environment score against
+the no-probe control. Leave it opt-in and recover the native
+tile-density and submission rules before increasing coverage.
+Local `hillside-volume-current-pair/turf-controls-metrics.json`
+and `run-turf-controls.ps1` reproduce the comparison.
+
+##### Object Pre-Shading residual on the upper cliff
+
+In the current 78333 capture, E21536 writes terrain class 4
+Pre-Shading and E21537 adds field-object class 5. Reuse
+the archived 7,727-pixel upper-cliff cohort with matching
+view depth. Read point taps to diagnose source resources
+before the viewer's four-tap reconstruction.
+
+| Mean linear Pre-Shading RGB | Native | Viewer |
+| --- | --- | --- |
+| Fog | (0.01333, 0.01797, 0.02648) | (0.01313, 0.01805, 0.02594) |
+| Diffuse | (0.21672, 0.16967, 0.06527) | (0.24235, 0.17124, 0.11629) |
+
+Per-channel Fog MAE is (0.00022, 0.00021, 0.00056).
+Shadow red means are 0.33559 and 0.33508 with pointwise MAE
+0.11343. The diffuse blue excess is already present in
+Pre-Shading. Audit the ambient inputs and receiver reconstruction
+before introducing another fog or sun gain.
+Local `current-cliff-preshade-score.json` preserves the readbacks.
+
+Re-run the two current no-turf baselines with each object
+lighting control in isolation. Foliage Expand lighting yields
+the same environment MAE in both frames. The separate late AO
+filter changes 8.5844 → 8.5837 and 5.0150 → 5.0126. The local
+object lighting fallback changes them to 8.6209 and 6.9379
+and raises the rain cliff ROI from 12.1516 to 20.7396 RGB8
+codes. Keep shared Pre-Shading for the next comparison.
+Local `hillside-preshade-controls.json` stores the image scores.
+
 #### Snowy daylight cloud phase priority
 
 Run `render_fixed_baselines.ps1 -Frame 142924` in
@@ -3235,6 +3421,38 @@ Zero this coefficient in the upload for the verified
 full VS SHA-1 only. Keep the authored asset and other
 programs' static buffers intact. Local evidence is
 `viewer-stretch-ab/checks.json` and `scores.json`.
+
+On positive-W, nondegenerate quads fully inside the
+screen, compare the captured vertex factor with
+`saturate(clipW - 5)`. Native E13266 (Sem4.x) has 664
+samples, with maximum absolute residual 0.00032.
+Viewer E15521 (`factors.x`) has 1,120 samples and
+zero residual. The viewer has 128 vertices in clip-W
+[5,6) while the native draw has four. The different
+near-fade distribution follows different depth
+populations. It gives no evidence for changing the
+fade formula in this comparison. Static bank 7 row 93
+has a far interval in z/w unused by this native program;
+no valid quad in the sampled cohort reaches that interval.
+
+The fragment soft-depth ablation keeps the hardware depth
+test, texture, vertex outputs, blend state and alpha test.
+In native E13266 replace only the clamped soft-depth
+operand with 1 in SPIR-V. The GLSL recompilation did not
+reproduce the original attachment, so use the original
+SPIR-V as the bit-exact replacement control. Native stays
+byte-identical after bypass. In the captured viewer E15521
+fragment shader, the GLSL round trip is byte-exact and
+bypassing soft depth changes 57 pixels. The count of
+affected pixels is 740 → 741 and the P90 maximum-channel HDR
+delta rises from 2.865 to 3.129. Native stays at 214 pixels
+and P90 13.518. These two replay captures use different
+authored particle realizations, and E15521 precedes the
+velocity-stretch correction. The ablation bounds the
+effect in each captured draw and preserves the conclusion
+that it cannot explain most of the brightness tail gap.
+Local `fragment-soft-control/scores.json` and separate
+round-trip and restore reports document the test.
 
 Independent fixed-camera renders with the upload change
 reproduce the original viewer's day effect-off control

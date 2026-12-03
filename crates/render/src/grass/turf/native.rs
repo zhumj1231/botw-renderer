@@ -162,7 +162,7 @@ impl Native {
         let eye = Vec3::from_array(self.eye);
         let origin = Vec2::from_array(tile.origin);
         for &[x, z, phase, length, lean_x, lean_z] in records {
-            let uv = Vec2::new(f32::from(x), f32::from(z)) / 255.0;
+            let uv = unpack_uv(x, z);
             let xz = origin + (2.0 * uv - 0.5) * super::SIZE;
             let (height, normal) = summary
                 .surface(xz)
@@ -287,6 +287,10 @@ fn gaussian_pair(rng: &mut SeadRandom) -> Vec2 {
 fn morton_bin(record: &[u8; 6]) -> u8 {
     let [x, z] = [record[0], record[1]].map(|code| (code.saturating_sub(64) / 32).min(3));
     (x & 1) | ((z & 1) << 1) | ((x & 2) << 1) | ((z & 2) << 2)
+}
+
+pub(super) fn unpack_uv(x: u8, z: u8) -> Vec2 {
+    Vec2::new(f32::from(x), f32::from(z)) / 255.0
 }
 
 pub(super) fn templates() -> [Vec<[u8; 6]>; 2] {

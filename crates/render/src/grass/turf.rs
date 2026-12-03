@@ -25,6 +25,13 @@ const MAX_TILES: usize = 256;
 // SI-GRS-12: median native RT1 snow code (180 sRGB8), decoded to linear.
 const SNOW_ALBEDO: [f32; 4] = [0.456_411, 0.456_411, 0.456_411, 1.0];
 
+#[derive(Clone, Copy)]
+enum BladeProfile<'a> {
+    Random,
+    NativeLengths(&'a [[u8; 6]]),
+    NativePacked(&'a [[u8; 6]]),
+}
+
 #[derive(Component)]
 pub(crate) struct TurfGeometry;
 
@@ -116,7 +123,7 @@ impl TurfFixture {
                     0x21d5_84fb ^ index as u32,
                     false,
                     None,
-                    None,
+                    BladeProfile::Random,
                     |_, _| Some(SNOW_ALBEDO),
                 )
                 .and_then(|mesh| mesh.ok_or_else(|| "empty turf fixture tile".into()))
@@ -146,8 +153,12 @@ impl TurfFixture {
         let facing_eye = std::env::var_os("BOTW_SNOW_TURF_FACING")
             .is_some_and(|value| value == "1")
             .then_some(eye.xz());
-        let profile = std::env::var_os("BOTW_SNOW_TURF_LENGTH_PROFILE")
-            .is_some_and(|value| value == "1");
+        let templates = (std::env::var_os("BOTW_SNOW_TURF_LENGTH_PROFILE").as_deref()
+            == Some("1".as_ref()))
+        .then(native::templates);
+        let profile = templates.as_ref().map_or(BladeProfile::Random, |sets| {
+            BladeProfile::NativeLengths(&sets[0])
+        });
         Self::around(terrain, eye, facing_eye, profile, |root, sample| {
             let material = terrain.material_at(root.x, root.y)?;
             let blend = f32::from(material.blend) / 255.0;
@@ -170,7 +181,13 @@ impl TurfFixture {
     ) -> Result<Self, String> {
         let table: MaterialTable = asset_format::read_ron(&assets.join(paths::TERRAIN_MATERIALS))
             .map_err(|error| error.to_string())?;
-        Self::around(terrain, eye, None, false, |root, _| {
+        let templates = (std::env::var_os("BOTW_GRASS_TURF_PACKED").as_deref()
+            == Some("1".as_ref()))
+        .then(native::templates);
+        let profile = templates.as_ref().map_or(BladeProfile::Random, |sets| {
+            BladeProfile::NativePacked(&sets[1])
+        });
+        Self::around(terrain, eye, None, profile, |root, _| {
             if terrain.grass_at(root.x, root.y)?.height < super::LEAST_GRASS {
                 return None;
             }
@@ -196,7 +213,7 @@ impl TurfFixture {
         terrain: &HeightSampler,
         eye: Vec3,
         facing_eye: Option<Vec2>,
-        length_profile: bool,
+        profile: BladeProfile<'_>,
         mut albedo: impl FnMut(Vec2, f32) -> Option<[f32; 4]>,
     ) -> Result<Self, String> {
         // Fixed diagnostic budget. Native density and LOD are separate.
@@ -205,7 +222,6 @@ impl TurfFixture {
         let center = (Vec2::new(eye.x, eye.z) / SIZE).floor().as_ivec2();
         let mut cache = HashMap::new();
         let mut meshes = Vec::new();
-        let template = length_profile.then(native::templates);
         for z in -RADIUS_CELLS..=RADIUS_CELLS {
             for x in -RADIUS_CELLS..=RADIUS_CELLS {
                 if x * x + z * z > RADIUS_CELLS * RADIUS_CELLS {
@@ -227,7 +243,7 @@ impl TurfFixture {
                     seed,
                     true,
                     facing_eye,
-                    template.as_ref().map(|sets| sets[0].as_slice()),
+                    profile,
                     &mut albedo,
                 )?;
                 if let Some(mesh) = mesh {
@@ -294,7 +310,7 @@ fn build_tile(
     seed: u32,
     skip_missing_height: bool,
     facing_eye: Option<Vec2>,
-    length_profile: Option<&[[u8; 6]]>,
+    profile: BladeProfile<'_>,
     mut albedo: impl FnMut(Vec2, f32) -> Option<[f32; 4]>,
 ) -> Result<Option<Mesh>, String> {
     let mut random = super::buffer::SeadRandom::new(seed);
@@ -307,17 +323,31 @@ fn build_tile(
         .into_iter()
         .flat_map(|(start, end, count)| std::iter::repeat_n((start, end), count));
     for (candidate, (start, end)) in roots.enumerate() {
-        let local = start + (end - start) * Vec2::new(random.unit(), random.unit());
-        let xz = Vec2::from_array(tile.origin) + local * SIZE;
+        let random_local = start + (end - start) * Vec2::new(random.unit(), random.unit());
         let (sin, cos) = (random.unit() * std::f32::consts::TAU).sin_cos();
         let original_length = 0.10 + 0.34 * random.unit();
-        let phase = random.unit();
-        // The focus writer is unknown. Tile-local centre is a diagnostic
-        // approximation; native maps this 3m cell to UV [0.25, 0.75].
-        let length = length_profile.map_or(original_length, |records| {
+        let random_phase = random.unit();
+        let (local, phase, packed_length) = match profile {
+            BladeProfile::Random => (random_local, random_phase, None),
+            BladeProfile::NativeLengths(records) => (
+                random_local,
+                random_phase,
+                Some(records[candidate % records.len()][3]),
+            ),
+            BladeProfile::NativePacked(records) => {
+                // Sample the full template at the existing diagnostic
+                // candidate budget. Native submission counts are unknown.
+                let [x, z, phase, length, ..] = records[candidate * records.len() / tile.triangles];
+                let local = 2.0 * native::unpack_uv(x, z) - 0.5;
+                (local, f32::from(phase) / 255.0, Some(length))
+            }
+        };
+        let xz = Vec2::from_array(tile.origin) + local * SIZE;
+        // The focus writer is unknown. Tile-local centre approximates the
+        // profile; native maps this 3m cell to UV [0.25, 0.75].
+        let length = packed_length.map_or(original_length, |packed| {
             let relative = (local - Vec2::splat(0.5)) * 0.5;
-            f32::from(records[candidate % records.len()][3]) / 255.0 * 0.2
-                * (3.0 - 2.5 * relative.length_squared()).max(1.0)
+            f32::from(packed) / 255.0 * 0.2 * (3.0 - 2.5 * relative.length_squared()).max(1.0)
         });
         let Some(color) = albedo(xz, phase) else {
             continue;
