@@ -211,11 +211,50 @@ x=[245,559), y=[470,689) changes 5.894 → 5.723 at night and
 5.808 → 5.879 respectively. Candidate coverage and selection
 remain open. Keep the probe opt-in.
 
+The original six-image run did not supply the authored CookSet
+effect fixture. A same-build A/B keeps the near-haze inputs, firebox
+material and 42-light occlusion bake identical. Both fire arms spawn
+`Item_CookSet / Chemical_Fire_CookSet` at
+`(3946.687,233.66858,-1603.1757)` and warm 22 ticks; both logs show
+38 particles. The Distorted Alpha arm also enables the specialized
+program, emitter alpha and authored UV inputs. The control retains
+the firebox and embers with no flame emitter fixture.
+
+| Tarrey fire arm | 4188 body | 12902 body | 4188 ground | 12902 ground | Environment, 4188 / 12902 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control | 33.31 | 43.77 | 12.07 | 9.56 | 10.5395 / 9.6661 |
+| Generic | 27.88 | 40.44 | 11.74 | 9.57 | 10.4760 / 9.6406 |
+| Distorted Alpha | 16.86 | 17.47 | 8.81 | 7.20 | 10.3444 / 9.4691 |
+
+The body crop is x=[998,1075), y=[424,486), and the ground crop
+is x=[972,1120), y=[486,530). The paired firebox tile improves
+from 22.13/26.07 to 14.34/14.71. These gains support the
+specialized draw route when the fixture supplies the emitter.
+The original activation and arbitrary-frame animation phase remain
+open. The caller can now pass `-TarreyEffectProbe <json>` to
+`render_fixed_baselines.ps1`, with `-DistortedParticleAlpha` for
+the specialized arm. The fixture's keys are `file`, `set`,
+`translation` and `warm_ticks`. The exact validation renders also
+use the previously registered scene inputs in the local recipe.
+[Fire particle A/B close-up](../../captures/research-figures/wiiu-tarrey-fire-ab-2315dfa.png).
+
+The independent 12902 render also combines Distorted Alpha with
+the registered Fog01 mask. Against the original control, its
+environment MAE moves 9.6661 → 7.7431 and the low-pass environment
+MAE moves 7.500 → 5.671. The narrow sky is 25.92 and the flame
+body is 17.81. The slight regression from the fire-only body's
+17.47 measures overlap between the two effects in display space.
+Daylight keeps the fire-only arm because the paired Fog01 control
+increased its scene error. This is a registered composition with
+fixed warmups, so neither its night result nor the combined table
+establishes automatic runtime state or whole-pair acceptance.
+
 The local `six-frame-refresh-2315dfa` directory retains the exact
 inputs, executable hash, `registered-score-v1.json`,
-`paired-ab.json`, arm logs and full-resolution images. The
-registered fixture comparison still leaves whole-pair acceptance
-at 0/3.
+`paired-ab.json`, `tarrey-fire-ab.json`,
+`tarrey-night-composed/score.json`, arm logs and full-resolution
+images. The registered fixture comparison still leaves whole-pair
+acceptance at 0/3.
 
 ##### Hillside right-slope short-grass color control
 

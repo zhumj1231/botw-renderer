@@ -23,7 +23,9 @@ param(
     [string] $CloudCaptureState,
     [ValidateRange(0, 5)] [int] $CaptureCubeFace,
     [switch] $AuthoredLocalLights,
-    [string] $LocalLightOcclusionBake
+    [string] $LocalLightOcclusionBake,
+    [string] $TarreyEffectProbe,
+    [switch] $DistortedParticleAlpha
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,6 +37,15 @@ if ($CubeTerrainDiffuse -and $CubeTerrainAnalyzer) {
 }
 if ($LocalLightOcclusionBake) {
     $LocalLightOcclusionBake = (Get-Item -LiteralPath $LocalLightOcclusionBake).FullName
+}
+if ($DistortedParticleAlpha -and !$TarreyEffectProbe) {
+    throw '-DistortedParticleAlpha requires -TarreyEffectProbe.'
+}
+if ($TarreyEffectProbe) {
+    if (4188 -notin $Frame -and 12902 -notin $Frame) {
+        throw '-TarreyEffectProbe requires a Tarrey day or night frame.'
+    }
+    $TarreyEffectProbe = (Get-Item -LiteralPath $TarreyEffectProbe).FullName
 }
 if ($CloudCaptureState) {
     $CloudCaptureState = (Get-Item -LiteralPath $CloudCaptureState).FullName
@@ -106,6 +117,8 @@ $previousTmp = $env:TMP
 $previousObjectLighting = $env:BOTW_LOCAL_OBJECT_LIGHTING
 $previousObjectWind = $env:BOTW_OBJECT_WIND
 $previousObjectWindState = $env:BOTW_OBJECT_WIND_STATE
+$previousEffectProbe = $env:BOTW_AUTHORED_EFFECT_PROBE
+$previousDistortedAlpha = $env:BOTW_PARTICLE_DISTORTED_ALPHA
 $registeredWind = @{}
 if ($RegisteredSnowWind) {
     $registeredWind[133790] = '1,-0.99999994,0,1.1519792,0,0.75404674,0.6568206,1'
@@ -131,11 +144,20 @@ try {
             $env:BOTW_OBJECT_WIND = if ($env:BOTW_OBJECT_WIND_STATE) { '1' } else { $null }
         }
         $case = $cases[$id]
-        $stem = Join-Path $out "renderer-$label-$id"
+        $frameLabel = $label
+        if ($TarreyEffectProbe) {
+            $isTarrey = $id -in 4188, 12902
+            $env:BOTW_AUTHORED_EFFECT_PROBE = if ($isTarrey) { $TarreyEffectProbe } else { $null }
+            $env:BOTW_PARTICLE_DISTORTED_ALPHA = if ($isTarrey -and $DistortedParticleAlpha) { '1' } else { $null }
+            if ($isTarrey) {
+                $frameLabel += if ($DistortedParticleAlpha) { '-effect-distorted' } else { '-effect-generic' }
+            }
+        }
+        $stem = Join-Path $out "renderer-$frameLabel-$id"
         $shot = "$stem.png"
         $rdc = "${stem}_capture.rdc"
         if ((Test-Path -LiteralPath $shot) -or ($launcher -and (Test-Path -LiteralPath $rdc))) {
-            throw "Output already exists for $label frame $id. Use a fresh output directory."
+            throw "Output already exists for $frameLabel frame $id. Use a fresh output directory."
         }
         $renderArgs = @(
             '--assets', $case.Assets, '--place', $case.Place, '--camera', $case.Pose,
@@ -184,7 +206,7 @@ try {
         if ($LocalLightOcclusionBake) {
             $renderArgs += @('--local-light-occlusion-bake', $LocalLightOcclusionBake)
         }
-        Write-Host "Rendering $label frame $id ($($case.Time), $($case.Weather)) using $($case.Assets)"
+        Write-Host "Rendering $frameLabel frame $id ($($case.Time), $($case.Weather)) using $($case.Assets)"
         if ($launcher) {
             & $launcher capture -w -c $stem -d (Split-Path -Parent $rendererPath) $rendererPath @renderArgs --renderdoc
         } else {
@@ -204,6 +226,8 @@ try {
     $env:TMP = $previousTmp
     $env:BOTW_OBJECT_WIND = $previousObjectWind
     $env:BOTW_OBJECT_WIND_STATE = $previousObjectWindState
+    $env:BOTW_AUTHORED_EFFECT_PROBE = $previousEffectProbe
+    $env:BOTW_PARTICLE_DISTORTED_ALPHA = $previousDistortedAlpha
     if ($null -eq $previousObjectLighting) {
         Remove-Item Env:BOTW_LOCAL_OBJECT_LIGHTING -ErrorAction SilentlyContinue
     } else {
