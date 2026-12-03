@@ -3735,6 +3735,36 @@ for stock and 0.77869 pinned, with the same light visibility
 exposure in both.
 [Local raw and published cube comparison](../../captures/research-figures/snow-day-probe-origin-cubes.png).
 
+The same raw texture in 142624 and 142924 has eight shader
+reads (E270–E315) and no reported GPU write usage. Both frames
+read earlier raw face contents. E270/E276 and E319–E339 write
+the separate published resource. A source-stage diagnosis in
+daylight needs a frame that includes a raw face write.
+
+A same-capture intervention isolates only the LightAnalyzer mean
+in the viewer's two field Pre-Shading draws (142924 E12367/E12368).
+Replace the 1×1 texture's mean read with the native linear
+luminance of 0.605849. It comes from native packed input RGB
+(0.5390625, 0.6484375, 0.5625). Keep the captured directional
+cube samples, light share, and existing intensity and exposure
+multipliers. Stock, the unmodified GLSL round trip and restoration
+match bitwise at the display target. The stock replay also exactly
+matches the independently saved viewer screenshot.
+
+| Display RGB8 MAE | Stock mean | Native mean only |
+| --- | ---: | ---: |
+| Full frame | 7.872 | 8.007 |
+| Near ground `[320,480) × [450,630)` | 9.621 | 9.675 |
+| Upper slope `[1120,1280) × [90,180)` | 2.328 | 2.994 |
+| Right slope `[1120,1280) × [90,270)` | 1.856 | 2.300 |
+
+The intervention moves 743,799 displayed pixels by a mean of
+0.865 RGB8 codes across the full image. It darkens some areas
+that already need more light. Keep the current runtime mean.
+Treat directional radiance, its spatial sources and the
+remaining Pre-Shading terms as separate controls.
+[Local single-input ablation](../../captures/research-figures/snow-day-ambient-mean-only.png).
+
 ##### Paired snow control for packed cubemap precision
 
 Native consecutive-frame readbacks establish
@@ -8290,11 +8320,53 @@ separate verification.
 | Full frame | 12.325 → 12.255 | 11.330 → 11.217 |
 
 The displayed gain now comes from independent geometry and
-materials. The frame comparisons use separate renders with the
-same registered settings. Check the bound prior depth, albedo
-and normal before interpreting the residuals, and isolate the
-shader effect in a single capture to control for frame history.
+materials. To separate the effect from frame history, repeat both
+arms in each overlap-on capture. Locate the terrain fragment by
+its three prior-material bindings and replace the group 2
+binding 2 depth fetch with zero. This invalidates prior material
+for the blend while preserving the earlier pass and the rest
+of the frame. Stock, unchanged shader round trip and restored
+replay give bitwise-identical G-buffer albedo and display bytes.
+The stock and ablated displays also match the corresponding
+separate overlap-on and overlap-off screenshots at all pixels.
+The G-buffer albedo changes at 35,049 pixels for 4188 and
+35,040 for 12902. Display RGB changes at 34,494 and 54,436 pixels.
+
+The Spring pavement's eleven albedo mips match the original BC1
+payloads. The native draw uses linear minification/magnification,
+point mip selection and no anisotropy. The viewer inherits
+linear mip selection and up to 8× anisotropy from the default
+object sampler. At three registered pixels on triangle 398,
+CPU reconstruction from the baked mips and perspective-corrected
+UV gives isotropic LOD 1.12–1.26. Switching from point mip to
+isotropic trilinear filtering changes at most 1.5 RGB8 codes before
+terrain blending. The estimate leaves anisotropic filtering,
+the prior normal/gloss and the terrain atlas contribution open.
 [Local independent rendering comparison](../../captures/research-figures/tarrey-live-object-terrain-blend.png).
+
+Read the prior pass at 4188 E27403 and 12902 E27314 and the
+last terrain draw at E27840 and E27751, respectively. The
+three prior attachment IDs match the terrain bindings in
+both frames. All 612 common samples have positive prior eye
+depth. Fit the weight to prior albedo, the same-capture
+unblended terrain, and the final albedo in linear RGB.
+The fitted medians are 0.21078 and 0.20936. The median
+absolute component residuals of the fit are 0.000433 and
+0.000428 in linear RGB. Fourteen common pixels store exactly
+the unblended RGB8 in both frames.
+
+| Pixel | Viewer t, day / night | Native t, day / night | Fresh viewer minus native, day / night (RGB8 codes) |
+| --- | --- | --- | --- |
+| (338,618) | 0.2552 / 0.2577 | 0.2655 / 0.2659 | (−14, −20, −12) / (−14, −18, −12) |
+| (349,621) | 0.3125 / 0.3132 | 0.3166 / 0.3169 | (−3, −6, −5) / (−3, −6, −5) |
+| (315,611) | 0.1141 / 0.1142 | 0.0956 / 0.0960 | (−5, −7, −5) / (−5, −7, −4) |
+
+Here `fresh` means the terrain color before the prior-object
+material is included. Prior albedo is within six RGB8 codes
+per component of the native prior values at these six samples.
+Start the next material comparison at the fresh terrain atlas
+inputs. The cause of the remaining weight difference requires
+the viewer's per-fragment depth and normal.
 
 ###### Native local light contribution
 

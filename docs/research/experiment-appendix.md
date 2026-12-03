@@ -1317,6 +1317,23 @@ condition's broader terrain and foreground mismatch.
     restores the light pools on the same geometry. The metadata
     comparison and GPU draw records explain why intensity fitting
     alone left these pixels dark.
+- [Live object-to-terrain material blend](../../captures/research-figures/tarrey-live-object-terrain-blend.png)
+  shows the Tarrey pavement in both registered lighting states.
+  A separate [native buffer sheet](../../captures/research-figures/tarrey-native-object-terrain-blend.png)
+  shows the source materials, blend weight and result. For the
+  independent ablation, keep the prior-pass renders in the capture and
+  disable their consumption at the terrain fragment's single depth
+  fetch. This controls for frame history. The [readbacks and scores](wiiu-fixed-camera-baselines.md#live-object-to-terrain-material-blend)
+  record the round-trip and restoration checks and an adjacent holdout.
+- [Snow daylight ambient mean](../../captures/research-figures/snow-day-ambient-mean-only.png)
+  changes only the scalar mean read by the viewer's Pre-Shading
+  shader. The signed error-change panel uses orange for regression
+  and cyan for improvement. The native reference includes the HUD
+  and Link. Use the upper and right slope ROIs in the
+  [single-input scores](wiiu-fixed-camera-baselines.md#snow-day-probe-origin-and-radiance)
+  for the actor-free comparison. The scalar correction worsens
+  both slopes. Preserve negative controls alongside the successful
+  sub-pass reproductions.
 - [Snow-day conifer depth and appearance](../../captures/research-figures/snow-day-conifer-depth-and-appearance.png)
   puts the native material mask under the screenshot. Teal marks
   class-7 pixels whose camera-axis depths agree within 5 mm. Red
