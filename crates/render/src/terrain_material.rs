@@ -58,6 +58,7 @@ pub enum CubeTerrainShading {
     Field,
     DiffuseOnly,
     AnalyzerAmbient,
+    AnalyzerDiffuse,
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
@@ -114,13 +115,16 @@ impl MaterialExtension for TerrainExtension {
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        let shader_def = match key.bind_group_data {
-            CubeTerrainShading::Field => return Ok(()),
-            CubeTerrainShading::DiffuseOnly => "CUBE_TERRAIN_DIFFUSE",
-            CubeTerrainShading::AnalyzerAmbient => "CUBE_TERRAIN_ANALYZER_AMBIENT",
+        let defs: &[&str] = match key.bind_group_data {
+            CubeTerrainShading::Field => &[],
+            CubeTerrainShading::DiffuseOnly => &["CUBE_TERRAIN_DIFFUSE"],
+            CubeTerrainShading::AnalyzerAmbient => &["CUBE_TERRAIN_ANALYZER_AMBIENT"],
+            CubeTerrainShading::AnalyzerDiffuse => {
+                &["CUBE_TERRAIN_DIFFUSE", "CUBE_TERRAIN_ANALYZER_AMBIENT"]
+            }
         };
         if let Some(fragment) = &mut descriptor.fragment {
-            fragment.shader_defs.push(shader_def.into());
+            fragment.shader_defs.extend(defs.iter().map(|&def| def.into()));
         }
         Ok(())
     }

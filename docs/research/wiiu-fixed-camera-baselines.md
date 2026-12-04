@@ -904,6 +904,59 @@ upper-left baseline. Local evidence:
 `guide-readback-origin-lambert/ambient-attribution.json` and
 `tarrey-cube-origin-lighting.png`.
 
+###### Cross-scene cubemap terrain producer
+
+Measure two independent terrain choices at live and registered
+cube origins. The existing diffuse-only mode removes sky
+reflection and direct GGX, and uses the regular field ambient.
+The analyzer mode keeps both specular terms and takes the neutral
+LightAnalyzer term. Removing both specular terms **and** changing
+the ambient source regresses more than four RGB8 codes in snow
+night. For instance, at the live origin the snow-night environment
+goes from 4.818 to 9.206. The same diffuse-only switch improves
+Hillside rain from 5.410 to 5.178.
+
+The observed original cube-terrain writer uses LightAnalyzer
+texels 6/7 and directional diffuse. Use
+`--cube-terrain-analyzer-diffuse` to enable both traits at once.
+The same-build comparison keeps the upper-left guide,
+registered camera focus for Tarrey and Hillside, and measured
+origin for snow. The renderer tracks the configured focus
+distance for Tarrey and Hillside. These distances come from the
+captures. The cube terrain shader switch leaves the main-view
+terrain path unchanged.
+
+| Frame | Environment RGB8 MAE, analyzer → analyzer diffuse | Local RGB8 MAE, analyzer → analyzer diffuse |
+| --- | ---: | ---: |
+| Tarrey 4188 | 8.5680 → 8.4724 | 13.3049 → 12.9207 |
+| Tarrey 12902 | 6.9995 → 6.8571 | 8.9552 → 8.2976 |
+| Hillside 78333 | 8.6403 → 8.6041 | 13.5260 → 13.4257 |
+| Hillside 85916 | 5.3936 → 5.3400 | 5.2483 → 5.0413 |
+| Snow 133790 | 4.7867 → 4.7722 | 5.6316 → 5.6638 |
+| Snow 142924 | 5.4699 → 5.4219 | 8.4411 → 8.4379 |
+
+The local crops are the Tarrey right edge, Hillside crown and
+snow foreground. Environment improves in all six shots. The
+snow-night crop regresses slightly. The mixed conditions and
+fixed reference locations keep this mode opt-in.
+
+Re-rank broad errors at the combined arm with the same
+control-to-native RGB8 low-pass scorer. Tarrey's strongest 96 px
+shared tile is now the firebox at (960,384), with 8.87/10.12
+low-pass MAE. The viewer flame has more bright sparks outside the
+opening. The Hillside tile at (384,480), 8.56/10.11, contains thicker
+foreground grass and misses exposed stone detail in both conditions.
+The snow tile at (288,192), 5.51/5.79, includes a differently shaped
+dark boundary behind the trunk and weaker snow highlights.
+The comparison sheet supports these visual observations, not
+attribution to individual shader draws. Current paired acceptance
+remains 0/3.
+
+Local evidence: `cube-terrain-transfer/scores.json`,
+`cube-combined-transfer/scores.json`, `cube-combined-control/scores.json`,
+`cube-combined-lowpass.json` and `cube-combined-next-priorities.png`
+in the Tarrey cloud study directory.
+
 ###### Cubemap source and receiver ablation
 
 For the Wii U JP v208 captures, export all faces of the published

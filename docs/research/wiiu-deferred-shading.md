@@ -1993,6 +1993,55 @@ static EU v208 trace above records a 300 m configuration value.
 The relationship between that value, this live projection and CPU
 draw eligibility has yet to be established.
 
+### CPU reference point for the geometry cube
+
+The local JP v208 RPX links the cube to a per-view camera focus
+reference. At `0x03407484–0x03407488`, KSys constructs the reference
+wrapper and stores it at `+0x434`. The record array starts at
+wrapper `+8` and has stride `0x78`. In its update at
+`0x038a83b8`, the default-camera branch reads the LookAtCamera
+at `0x03191b70`, measures its eye-to-target distance with
+`0x03c6fcf0`, copies and inverts the view matrix, and applies
+the local translation `(0,0,-distance)`. Stores at
+`0x038a8650/58/60` write the resulting world position to
+record `+0x60/+0x64/+0x68`. An alternate camera and override modes
+have separate branches.
+
+KSys loads this reference at `0x033ff5f0–0x033ff610`, adds its
+configured Y offset (constructor default zero), and can raise
+Y to the ground-height query result plus 0.5 m when the conditional
+query succeeds. XZ is passed to sky occlusion separately. The cube
+update at `0x033ff780` consumes the XYZ before the downstream cube
+capture and parallax stages. Its reset path writes the reference
+to both buffers and starts the parallax weight at 3.0. The
+parallax step uses the submitted reference directly for weight
+at least 1 and otherwise interpolates toward a buffer position.
+These are distinct from the face-refresh blend weight of 0.2.
+
+| Native cube capture | Main-camera focus distance from XZ (m) | Residual versus focus XYZ (m) |
+| --- | ---: | --- |
+| Tarrey 4188 | 5.912105 | (−.000025, −.000004, +.000016) |
+| Hillside 78333 | 4.341401 | (−.000001, −.000038, −.000003) |
+| Snow 133790 | 6.974464 | (+.000006, +.773328, +.000010) |
+
+These distances are reconstructed from the capture matrices and
+known view angles. The first two give the live cubemap origins
+within 0.04 mm on each axis. The snow origin has a distinct Y
+residual. The four central samples of its downward D32 face are
+2.300–2.343 m below the cube, so clamping to the rendered geometry
+plus 0.5 m does not explain this difference. The collision/query
+surface, alternate reference selection and capture epoch still
+need a discriminating check. Use `--cube-focus-distance` for
+camera-forward reconstruction and retain the measured fixed
+snow origin while evaluating the terrain producer. The switch
+follows the renderer camera continuously; native cycle and
+restart behavior remain separate work.
+
+Recheck the local RPX landmarks with
+[`verify_cube_origin_rpx.py`](../../tools/research/verify_cube_origin_rpx.py).
+The static formula does not establish which alternate branch is
+active on every moving or overridden camera.
+
 ### Live filter targets and terrain binding
 
 Two filter paths are visible in frames 97433 and 100803. Read bind

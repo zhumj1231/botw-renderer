@@ -87,12 +87,15 @@ pub struct CubeMapPlugin {
     pub face_feedback: bool,
     /// Fixed origin for a registered comparison.
     pub origin: Option<Vec3>,
+    /// Main-view focus distance when no fixed origin was supplied.
+    pub focus_distance: f32,
 }
 
 #[derive(Resource)]
 struct FaceSettings {
     feedback: bool,
     origin: Option<Vec3>,
+    focus_distance: f32,
 }
 
 impl Plugin for CubeMapPlugin {
@@ -103,6 +106,7 @@ impl Plugin for CubeMapPlugin {
         app.insert_resource(FaceSettings {
             feedback: self.face_feedback,
             origin: self.origin,
+            focus_distance: self.focus_distance,
         }).add_plugins((
             ExtractResourcePlugin::<CubeTargets>::default(),
             ExtractResourcePlugin::<DrawnFace>::default(),
@@ -329,7 +333,9 @@ fn follow_view(
     let drawn = (*frame % 6) as u8;
     *frame = frame.wrapping_add(1);
     drawn_face.0 = Some(drawn);
-    let origin = settings.origin.unwrap_or_else(|| view.translation());
+    let origin = settings.origin.unwrap_or_else(|| {
+        view.translation() + view.forward() * settings.focus_distance
+    });
     for (entity, face, mut camera, mut transform, mut face_exposure, face_light) in &mut faces {
         let (forward, up) = face_axes(face.0);
         *transform = Transform::from_translation(origin).looking_to(forward, up);

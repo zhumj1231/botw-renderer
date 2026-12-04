@@ -106,7 +106,9 @@ usage: render [options]
   --cube-no-feedback  omit indirect environment light from cube face cameras
   --cube-terrain-diffuse  experiment with diffuse-only terrain shading in cube faces
   --cube-terrain-analyzer use the achromatic LightAnalyzer ambient for cube terrain
+  --cube-terrain-analyzer-diffuse combine LightAnalyzer ambient with diffuse-only cube terrain
   --cube-origin x,y,z   pin cube face cameras to a world-space position
+  --cube-focus-distance m  center cube cameras at the main camera's forward focus
   --capture-cube-face <0-5>  wait for that cubemap face when taking an offscreen screenshot
   --terrain-deferred  shade the main view's terrain through the experimental G-buffer
   --field-grass-gbuffer  include live blades and tufts in the experimental field G-buffer
@@ -197,6 +199,7 @@ struct Args {
     cube_no_feedback: bool,
     cube_shading: CubeTerrainShading,
     cube_origin: Option<Vec3>,
+    cube_focus_distance: Option<f32>,
     capture_cube_face: Option<u8>,
     terrain_gbuffer: Option<terrain_gbuffer::TerrainGBuffer>,
     field_grass_gbuffer: bool,
@@ -246,6 +249,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         cube_no_feedback: false,
         cube_shading: CubeTerrainShading::Field,
         cube_origin: None,
+        cube_focus_distance: None,
         capture_cube_face: None,
         terrain_gbuffer: None,
         field_grass_gbuffer: false,
@@ -409,6 +413,16 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--cube-no-feedback" => args.cube_no_feedback = true,
             "--cube-terrain-diffuse" => args.cube_shading = CubeTerrainShading::DiffuseOnly,
             "--cube-terrain-analyzer" => args.cube_shading = CubeTerrainShading::AnalyzerAmbient,
+            "--cube-terrain-analyzer-diffuse" => {
+                args.cube_shading = CubeTerrainShading::AnalyzerDiffuse;
+            }
+            "--cube-focus-distance" => {
+                let metres = parse_number::<f32>(&value()?)?;
+                if !metres.is_finite() || metres < 0.0 {
+                    return Err("--cube-focus-distance needs a finite nonnegative distance".into());
+                }
+                args.cube_focus_distance = Some(metres);
+            }
             "--cube-origin" => {
                 let coordinates = value()?
                     .split(',')
@@ -579,6 +593,9 @@ fn parse_args() -> Result<Option<Args>, String> {
     }
     if args.renderdoc && args.screenshot.is_none() {
         return Err("--renderdoc requires --screenshot".into());
+    }
+    if args.cube_origin.is_some() && args.cube_focus_distance.is_some() {
+        return Err("select either --cube-origin or --cube-focus-distance".into());
     }
     if args.capture_cube_face.is_some() && args.screenshot.is_none() {
         return Err("--capture-cube-face requires --screenshot".into());
@@ -877,6 +894,7 @@ fn main() -> AppExit {
             native_filter: args.native_cubemap_filter,
             face_feedback: !args.cube_no_feedback,
             origin: args.cube_origin,
+            focus_distance: args.cube_focus_distance.unwrap_or(0.0),
         },
     );
     let world_objects = (
