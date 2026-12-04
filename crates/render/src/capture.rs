@@ -28,6 +28,7 @@ use crate::camera::{MainCamera, MainView};
 use crate::cubemap::{CubeTargets, DrawnFace};
 use crate::ready::{ReadySystems, WorldReady};
 use crate::terrain::TerrainStats;
+use crate::terrain_gbuffer::FieldPreshading;
 use crate::water_material::WaterFollow;
 
 #[cfg(windows)]
@@ -61,6 +62,7 @@ impl Plugin for CapturePlugin {
             state: State::Waiting,
             target: Handle::default(),
             cube_audit: cube_audit_enabled(),
+            field_audit: field_audit_enabled(),
             scene_audit: std::env::var_os("BOTW_CAPTURE_SCENE").as_deref() == Some("1".as_ref()),
             reads_pending: 0,
             audit_started: 0.0,
@@ -98,6 +100,7 @@ struct Capture {
     /// What the main view draws into.
     target: Handle<Image>,
     cube_audit: bool,
+    field_audit: bool,
     scene_audit: bool,
     reads_pending: u8,
     audit_started: f64,
@@ -108,11 +111,16 @@ pub(crate) fn cube_audit_enabled() -> bool {
     std::env::var_os("BOTW_CAPTURE_CUBE_MIP0").as_deref() == Some("1".as_ref())
 }
 
-fn read_cube_mip0(
+pub(crate) fn field_audit_enabled() -> bool {
+    std::env::var_os("BOTW_CAPTURE_FIELD").as_deref() == Some("1".as_ref())
+}
+
+fn read_image(
     commands: &mut Commands,
     capture: &mut Capture,
     images: &Assets<Image>,
     label: &str,
+    layers: u32,
     handle: &Handle<Image>,
 ) -> Result<(), &'static str> {
     let descriptor = &images
@@ -121,15 +129,18 @@ fn read_cube_mip0(
         .texture_descriptor;
     let (tag, bytes_per_texel) = match descriptor.format {
         TextureFormat::Rgba16Float => ("rgba16f", 8),
+        TextureFormat::Rgba8Unorm => ("rgba8", 4),
+        TextureFormat::Rg32Float => ("rg32f", 8),
         TextureFormat::Rg11b10Ufloat => ("r11g11b10f", 4),
         _ => return Err("unsupported image format"),
     };
     let size = descriptor.size;
-    if size.depth_or_array_layers != 6 || (size.width * bytes_per_texel) % 256 != 0 {
-        return Err("expected six faces with aligned rows");
+    if size.depth_or_array_layers != layers || !descriptor.usage.contains(TextureUsages::COPY_SRC) {
+        return Err("unexpected layer count or missing COPY_SRC");
     }
-    let expected = (size.width * size.height * 6 * bytes_per_texel) as usize;
-    let path = capture.path.with_extension(format!("{label}.cube0.{tag}"));
+    let row = (size.width * bytes_per_texel).next_multiple_of(256);
+    let expected = (u64::from(row) * u64::from(size.height) * u64::from(layers)) as usize;
+    let path = capture.path.with_extension(format!("{label}.{tag}"));
     read_attachment(
         commands,
         capture,
@@ -288,6 +299,7 @@ fn capture(
     mut follow: ResMut<WaterFollow>,
     drawn_face: Option<Res<DrawnFace>>,
     cubes: Option<Res<CubeTargets>>,
+    field: Option<Res<FieldPreshading>>,
     maps: Query<&EnvironmentMapLight, MainCamera>,
     images: Res<Assets<Image>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
@@ -381,6 +393,25 @@ fn capture(
                 );
                 commands.insert_resource(scene);
             }
+            if capture.field_audit {
+                let start = (|| {
+                    let field = field.as_ref().ok_or("requires deferred field lighting")?;
+                    for (label, handle) in [
+                        ("field-diffuse", &field.diffuse),
+                        ("field-guides", &field.guides),
+                        ("field-shadow", &field.shadow),
+                    ] {
+                        let handle = handle.as_ref().ok_or("field target unavailable")?;
+                        read_image(&mut commands, &mut capture, &images, label, 1, handle)?;
+                    }
+                    Ok::<(), &'static str>(())
+                })();
+                if let Err(error) = start {
+                    error!("field readback: {error}");
+                    exit.write(AppExit::error());
+                    return;
+                }
+            }
             if capture.cube_audit {
                 let start = (|| {
                     let cube = cubes.as_ref().ok_or("missing capture cube")?;
@@ -388,12 +419,13 @@ fn capture(
                         .iter()
                         .next()
                         .ok_or("requires temporal cubemap publication")?;
-                    read_cube_mip0(&mut commands, &mut capture, &images, "raw", &cube.cube)?;
-                    read_cube_mip0(
+                    read_image(&mut commands, &mut capture, &images, "raw.cube0", 6, &cube.cube)?;
+                    read_image(
                         &mut commands,
                         &mut capture,
                         &images,
-                        "published",
+                        "published.cube0",
+                        6,
                         &map.specular_map,
                     )
                 })();
@@ -474,6 +506,7 @@ mod tests {
                     state,
                     target: Handle::default(),
                     cube_audit: false,
+                    field_audit: false,
                     scene_audit: false,
                     reads_pending: 0,
                     audit_started: 0.0,

@@ -136,14 +136,20 @@ fn resize_preshading(
     }
     shared.size = size;
     let diffuse_format = shared.diffuse_format();
-    shared.diffuse = Some(images.add(Image::new_target_texture(
-        size.x, size.y, diffuse_format, None,
-    )));
+    let dump = crate::capture::field_audit_enabled();
+    let target = |format| {
+        let mut image = Image::new_target_texture(size.x, size.y, format, None);
+        if dump {
+            image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+        }
+        image
+    };
+    shared.diffuse = Some(images.add(target(diffuse_format)));
     shared.local_light_layer1 = shared.has_local_light().then(|| {
         images.add(Image::new_target_texture(size.x, size.y, LOCAL_LIGHT_FORMAT, None))
     });
-    shared.guides = Some(images.add(Image::new_target_texture(size.x, size.y, FIELD_GUIDES, None)));
-    shared.shadow = Some(images.add(Image::new_target_texture(size.x, size.y, SHADOW, None)));
+    shared.guides = Some(images.add(target(FIELD_GUIDES)));
+    shared.shadow = Some(images.add(target(SHADOW)));
     shared.expand = foliage_expand_enabled().then(|| {
         images.add(Image::new_target_texture(size.x, size.y, EXPAND, None))
     });
@@ -326,6 +332,9 @@ fn queue_pipelines(
     let shader_defs = defs.clone();
     let queue = |name: &str, layout: &BindGroupLayoutDescriptor, targets| {
         let mut shader_defs = shader_defs.clone();
+        if super::field_upper_left_enabled() {
+            shader_defs.push("FIELD_UPPER_LEFT".into());
+        }
         if name == "compose" && shared.local_light_fixture {
             shader_defs.push(bevy::shader::ShaderDefVal::Bool(
                 "FIELD_LOCAL_LIGHT_SECONDARY".to_owned(),

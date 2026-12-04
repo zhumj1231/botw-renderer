@@ -100,6 +100,10 @@ fn target(format: TextureFormat) -> Option<ColorTargetState> {
     })
 }
 
+fn field_upper_left_enabled() -> bool {
+    std::env::var_os("BOTW_FIELD_UPPER_LEFT").as_deref() == Some("1".as_ref())
+}
+
 fn init_pipelines(
     mut commands: Commands,
     fullscreen: Res<FullscreenShader>,
@@ -149,6 +153,11 @@ fn init_pipelines(
             fragment: Some(FragmentState {
                 shader: SHADER,
                 entry_point: Some(name.into()),
+                shader_defs: if name == "classify_scene_half" && field_upper_left_enabled() {
+                    vec!["FIELD_UPPER_LEFT".into()]
+                } else {
+                    Vec::new()
+                },
                 targets,
                 ..default()
             }),

@@ -166,7 +166,7 @@ fn sphere_specular(view_position: vec3<f32>, N: vec3<f32>, delta: vec3<f32>,
 
 @fragment
 fn local_light_fixture(in: FieldVertexOutput) -> LocalLightTest {
-    let uv = in.position.xy / field_half_size();
+    let uv = field_half_uv(in.position.xy);
     // The viewer keeps opaque object materials in the forward pass. Their
     // normal prepass supplies the receiver used by the shared Diffuse target.
     let object_receiver = in.code == 5u;
@@ -261,6 +261,15 @@ fn shade_field(pixel: FieldPixel, visibility: vec4<f32>) -> PreShading {
 
 fn field_half_size() -> vec2<f32> {
     return vec2<f32>(max(textureDimensions(normals) / 2u, vec2(1u)));
+}
+
+fn field_half_uv(position: vec2<f32>) -> vec2<f32> {
+#ifdef FIELD_UPPER_LEFT
+    // The Wii U field depth and R8 normal guide select the upper-left full-resolution texel.
+    return (2.0 * floor(position) + 0.5) / vec2<f32>(textureDimensions(normals));
+#else
+    return position / field_half_size();
+#endif
 }
 
 // Follow the full-resolution depth tap selected for this half-resolution pixel.
@@ -385,7 +394,7 @@ fn field_expand_visibility(pixel: FieldPixel, light: MainLight, half_size: vec2<
 @fragment
 fn expand(in: FieldVertexOutput) -> @location(0) vec4<f32> {
     let half_size = field_half_size();
-    let uv = in.position.xy / half_size;
+    let uv = field_half_uv(in.position.xy);
     if in.code == 0u {
         // Opaque materials without a supported class leave no visibility sample.
         return vec4(select(0.0, 1.0, scene_depth(uv) == 0.0));
@@ -412,7 +421,7 @@ fn expand(in: FieldVertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn preshade(in: FieldVertexOutput) -> PreShading {
     let xy = in.position.xy;
-    let uv = xy / field_half_size();
+    let uv = field_half_uv(xy);
     let visibility = textureLoad(half_expand, vec2<i32>(xy), 0);
     if in.code == 5u {
         return shade_field(object_pixel(uv), visibility);

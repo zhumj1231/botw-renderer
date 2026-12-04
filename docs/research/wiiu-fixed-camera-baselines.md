@@ -773,6 +773,63 @@ the matched wood, then isolate the normalization, direction and
 sky-visibility contribution in the live path. Raw and presented
 night artifacts are in `scene-readback-cube-lobes`.
 
+###### Half-resolution guide alignment and night diffuse
+
+At E12911 / E11236, decode the native PS6 depth guide as
+`z = 1 + 24999 * d` and PS7 as R8 normal guide. Compare the four
+possible full-resolution source pixels per half-resolution texel.
+In the right-edge crop all 768 native depths match the upper-left
+full-res pixel within 2 cm in each frame, with median error about
+1 µm. The other source corners match 333–573 texels. The R8
+guide agrees with the mean encoded RT3 RGB of the upper-left
+pixel within 0.24 code MAE. This verifies the source texel
+used by the native guide, following the native PS109 depth
+formula in [field shading](wiiu-field-shading.md).
+
+Use `BOTW_CAPTURE_FIELD=1` to save the live half-resolution
+diffuse after LightPrePass, the RG32F guides (linear metres,
+normalized normal code), and RGBA8 Shadow before output.
+This uses the screenshot's GPU readback and records rows with
+256-byte alignment. Use `BOTW_CAPTURE_SCENE=1` alongside it
+to verify the full-resolution depth cohort in the same render.
+The `BOTW_FIELD_UPPER_LEFT=1` arm aligns the classifier, Expand,
+Pre-Shading and local-light receiver to the upper-left tap.
+It stays opt-in pending wider scene coverage.
+
+| Tarrey frame | Right-edge half texels within 2 cm, current → upper-left | R8 guide MAE on shared cohort, current → upper-left | Depth-matched right-edge RGB8 MAE | Environment RGB8 MAE |
+| --- | ---: | ---: | ---: | ---: |
+| 4188 | 340 → 658 | 3.728 → 0.326 | 13.963 → 14.136 | 8.546 → 8.466 |
+| 12902 | 346 → 658 | 3.780 → 0.383 | 11.631 → 11.423 | 7.525 → 7.407 |
+
+The shared cohort holds 331 / 337 half texels. On that fixed
+cohort, night median diffuse excess remains
+(+.0253, +.1062, +.1851) linear RGB after the guide fix.
+The actual native vs viewer median Shadow.w is .2275 vs .2000.
+Reweighting the viewer diffuse by `(1 + native_w)/(1 + viewer_w)`
+moves its median difference to (+.0278, +.1126, +.1916).
+This scalar control tests the sky-visibility multiplier only.
+It does not correct the saturation, direct/local lighting,
+or capture cube.
+
+For the registered Hillside holdout, keep the same Vulkan build,
+temporal cubemap, cloud registration and camera mask. Environment
+MAE changes 8.6534 → 8.6257 clear and 5.3769 → 5.4095 rain.
+Rain crown MAE changes 5.0617 → 5.2026. The guide correction
+isolates a sampling discrepancy; final color still depends
+on the corresponding scene input and shading terms.
+
+The same Pre-Shading pixel program is bound at 4188 E11389
+and 12902 E9763, SPIR-V SHA-256 prefix `c3adb0d846e5f7e9`.
+Its vertex shader has the 12×1 R11G11B10F LightAnalyzer LUT at
+`textureUnitVS0`. Live texel 1 decodes to
+(1.484375, 0.5, 0.953125) by day and
+(3.125, 0.5, 0.875) at night for the near ambient gain,
+saturation exponent and saturation scale. The day/night
+LUT and consumer checkpoints are local in
+`guide-native-uniforms`, `guide-readback-*/guide-common-scores.json`
+and `guide-hillside-*`. Compare those native gain inputs to the
+viewer reduction and cube direction before changing light intensity.
+
 ###### Cubemap source and receiver ablation
 
 For the Wii U JP v208 captures, export all faces of the published

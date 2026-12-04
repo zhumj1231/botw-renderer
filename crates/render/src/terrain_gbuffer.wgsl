@@ -24,7 +24,11 @@ fn classify_half(in: FullscreenVertexOutput) -> @builtin(frag_depth) f32 {
 @fragment
 fn classify_scene_half(in: FullscreenVertexOutput) -> @builtin(frag_depth) f32 {
     let half_size = vec2<f32>(max(textureDimensions(classifications) / 2u, vec2(1u)));
+#ifdef FIELD_UPPER_LEFT
+    let uv = (2.0 * floor(in.position.xy) + 0.5) / vec2<f32>(textureDimensions(classifications));
+#else
     let uv = in.position.xy / half_size;
+#endif
     let terrain = classification_depth(uv, 0x0eu);
     if terrain != 0.0 {
         return terrain;
