@@ -97,6 +97,7 @@ pub(crate) struct FieldPreshading {
     pub guides: Option<Handle<Image>>,
     pub shadow: Option<Handle<Image>>,
     pub expand: Option<Handle<Image>>,
+    pub ambient_audit: Option<Handle<Image>>,
     size: UVec2,
     local_light_test: bool,
     local_light_fixture: bool,
@@ -150,6 +151,7 @@ fn resize_preshading(
     });
     shared.guides = Some(images.add(target(FIELD_GUIDES)));
     shared.shadow = Some(images.add(target(SHADOW)));
+    shared.ambient_audit = dump.then(|| images.add(target(TextureFormat::Rgba16Float)));
     shared.expand = foliage_expand_enabled().then(|| {
         images.add(Image::new_target_texture(size.x, size.y, EXPAND, None))
     });
@@ -341,6 +343,9 @@ fn queue_pipelines(
                 true,
             ));
         }
+        if shared.ambient_audit.is_some() {
+            shader_defs.push("FIELD_AMBIENT_AUDIT".into());
+        }
         if name == "expand" && foliage_expand_enabled() {
             shader_defs.push("FIELD_FOLIAGE_EXPAND".into());
         }
@@ -402,7 +407,7 @@ fn queue_pipelines(
                 target(SHADOW),
                 target(INDIRECT),
                 target(shared.diffuse_format()),
-                None,
+                shared.ambient_audit.as_ref().and_then(|_| target(TextureFormat::Rgba16Float)),
                 target(FIELD_GUIDES),
             ],
         ),
@@ -443,6 +448,7 @@ pub(super) struct LightingPasses {
     pre_inputs: BindGroup,
     compose_inputs: BindGroup,
     diffuse: TextureView,
+    ambient_audit: Option<TextureView>,
     local_light: Option<LocalLightPass>,
     guides: TextureView,
     shadow: TextureView,
@@ -661,6 +667,13 @@ fn prepare_lighting(
         &cache.get_bind_group_layout(stages.scene_half.layout.as_ref().unwrap()),
         &BindGroupEntries::with_indices(((2, &out.class.default_view), (7, scene_normals))),
     );
+    let ambient_audit = match &shared.ambient_audit {
+        Some(handle) => {
+            let Some(image) = images.get(handle) else { return };
+            Some(image.texture_view.clone())
+        }
+        None => None,
+    };
     out.lighting_passes = Some(LightingPasses {
         half: half.clone(),
         full: full.clone(),
@@ -678,6 +691,7 @@ fn prepare_lighting(
         pre_inputs,
         compose_inputs,
         diffuse: diffuse.texture_view.clone(),
+        ambient_audit,
         local_light,
         guides: guides.texture_view.clone(),
         shadow: shadow.texture_view.clone(),
@@ -729,6 +743,7 @@ fn draw_lighting(
         pre_inputs,
         compose_inputs,
         diffuse,
+        ambient_audit,
         local_light,
         guides,
         shadow,
@@ -760,7 +775,7 @@ fn draw_lighting(
             color(shadow),
             color(&out_lit.fog.default_view),
             color(diffuse),
-            None,
+            ambient_audit.as_ref().and_then(color),
             color(guides),
         ],
     );

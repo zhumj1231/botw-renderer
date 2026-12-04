@@ -830,6 +830,80 @@ LUT and consumer checkpoints are local in
 and `guide-hillside-*`. Compare those native gain inputs to the
 viewer reduction and cube direction before changing light intensity.
 
+###### LightAnalyzer gain and directional cubemap readback
+
+Keep the upper-left guide and use `BOTW_CAPTURE_FIELD=1`.
+The additional `field-ambient.rgba16f` attachment records linear
+directional cubemap RGB and the shader's near-field gain in A.
+`field-mean.rg32f` records the 14-direction luminance and analyzed
+main-light share in the first two floats. The formats retain their
+normal row alignment. The viewer output uses the live source cube,
+shader direction, exposure scaling and LightAnalyzer for each frame.
+
+In the native E11389 / E9763 draw, replace only the PS112 Diffuse
+export in replay. For the directional readback, forward the result of
+the first PS7 cube sample (LOD 3, register `R14i.xyz` immediately
+after sample). Separately forward `Sem2.xyz`, which reads the near
+gain and saturation parameters. Each unchanged GLSL round trip and
+each restoration reproduces the stock Diffuse buffer byte for byte.
+Use native R11G11B10F and viewer RGBA16F decoded to linear values.
+
+| Frame and region | Half texels within 2 cm | Native directional median RGB | Viewer directional median RGB | Native / viewer gain |
+| --- | ---: | --- | --- | ---: |
+| 4188 right edge | 658 | .3242 / .2930 / .1445 | .3961 / .3479 / .2106 | 1.4844 / 1.2217 |
+| 12902 right edge | 658 | .0420 / .0635 / .0537 | .0793 / .1259 / .1067 | 3.1250 / 2.5254 |
+| 4188 fence | 1901 | .2891 / .2539 / .1367 | .3967 / .3447 / .2111 | 1.4844 / 1.2217 |
+| 12902 fence | 1901 | .0420 / .0625 / .0459 | .0547 / .1060 / .0931 | 3.1250 / 2.5254 |
+
+The viewer's night gain is about 19% lower, but the directional
+blue median at the right edge is about 1.99 times the native value.
+The gain already suppresses some of the excess. On the shared
+cohort the median blue residual of the simplified product
+`directional * gain` is +.1680. Substituting only the native gain
+in that product raises the residual to +.2318. This product does
+not include saturation, sky visibility, AO, local lights or
+post-processing. The directional samples use each renderer's live
+surface normal and bound cube, so both normal-direction and cube
+producer differences can contribute. It is a stage attribution,
+not a new lighting constant. Prioritize cube producer inputs and
+normal direction before adjusting gain.
+
+Local reproducibility: `guide-native-uniforms/probe-radiance.py`,
+`*-radiance.json`, and `guide-readback-analyzer/ambient-attribution.json`
+in the Tarrey cloud study directory.
+
+The world-to-view rows at VS remapped slots 15–17 in the 4188 raw
+cubemap terrain draw E933 give origin
+`(3948.434064, 235.288967, -1610.620701)` m by solving
+`R C = -t`. E934 and E940 bind the same rows. Apply this origin
+with `--cube-origin` in both viewer runs. The night frame has no
+fresh raw writer before Pre-Shading, so reusing the measured
+day origin there is a sensitivity control. In the final arm,
+switch the cube-terrain producer from `--cube-terrain-analyzer`
+to `--cube-terrain-diffuse`. These options are mutually exclusive.
+The last occurrence on the command line wins.
+
+| Viewer arm | Environment RGB8 MAE, 4188 / 12902 | Right-edge RGB8 MAE, 4188 / 12902 | Right-edge directional blue median, 4188 / 12902 |
+| --- | ---: | ---: | ---: |
+| Live camera origin and analyzer terrain | 8.4664 / 7.4067 | 13.0551 / 10.7076 | .2106 / .1067 |
+| Registered origin and analyzer terrain | 8.5680 / 7.0016 | 13.3049 / 8.9616 | .2485 / .0828 |
+| Registered origin and diffuse-only terrain | 8.4461 / 6.7097 | 12.8261 / 7.8780 | .2161 / .0753 |
+| Native reference | — | — | .1445 / .0537 |
+
+The last arm reduces both presented errors. The night gain rises
+from 2.5254 to 2.9063 while the product's median blue excess
+decreases from +.1680 to +.0463. The daytime directional sample
+still differs. Do not promote the fixed origin as a general
+runtime policy. Reconstruct its live ownership and movement
+rule, then check current results in additional scenes and
+capture phases. The new diagnostic outputs themselves leave
+both original viewer PNGs pixel-identical to the preceding
+upper-left baseline. Local evidence:
+`guide-native-uniforms/4188-cube-origin-candidates.json`,
+`guide-readback-native-origin/ambient-attribution.json`,
+`guide-readback-origin-lambert/ambient-attribution.json` and
+`tarrey-cube-origin-lighting.png`.
+
 ###### Cubemap source and receiver ablation
 
 For the Wii U JP v208 captures, export all faces of the published

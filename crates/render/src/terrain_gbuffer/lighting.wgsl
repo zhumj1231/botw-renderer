@@ -13,7 +13,7 @@
 #import botw::deferred_light::{
     FieldSurface, Frame, MainLight, field_footprint, field_ssao, ssao_sample_z, game_frame, scene_depth,
     main_light_source, receives_main_shadow, field_surface_shadow, field_shadow_depth, field_shadow_range, four_shadow_comparisons,
-    wet_field, sky_visibility, field_ambient_at, field_compose,
+    wet_field, sky_visibility, field_ambient_at, field_ambient_radiance, field_ambient, field_compose,
 }
 #import botw::normal_map::{expand_receiver_normal, expand_receiver_bits}
 
@@ -92,6 +92,9 @@ struct PreShading {
     @location(0) shadow: vec4<f32>,
     @location(1) fog: vec4<f32>,
     @location(2) diffuse: vec4<f32>,
+#ifdef FIELD_AMBIENT_AUDIT
+    @location(3) ambient_audit: vec4<f32>,
+#endif
     @location(4) guides: vec2<f32>,
 }
 
@@ -256,7 +259,11 @@ fn shade_field(pixel: FieldPixel, visibility: vec4<f32>) -> PreShading {
     let ambient = field_ambient_at(surface, z, visibility.z, open, cube_means);
     let haze = haze_terms(look, point, -pbr.V);
     return PreShading(vec4(sun, wetness, haze.transmission, open), vec4(haze.scattering, 0.0),
-        vec4(ambient, 0.0), vec2(z, round(clamp(pixel.normal_guide, 0.0, 1.0) * 255.0) / 255.0));
+        vec4(ambient, 0.0),
+#ifdef FIELD_AMBIENT_AUDIT
+        vec4(field_ambient_radiance(surface), field_ambient(cube_means).scale),
+#endif
+        vec2(z, round(clamp(pixel.normal_guide, 0.0, 1.0) * 255.0) / 255.0));
 }
 
 fn field_half_size() -> vec2<f32> {

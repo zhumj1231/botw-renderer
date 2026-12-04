@@ -98,7 +98,11 @@ impl Plugin for DeferredLightPlugin {
         };
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let image = images.add(noise_image(&noise));
-        let mean = images.add(Image::new_target_texture(1, 1, CUBE_MEAN_FORMAT, None));
+        let mut mean = Image::new_target_texture(1, 1, CUBE_MEAN_FORMAT, None);
+        if crate::capture::field_audit_enabled() {
+            mean.texture_descriptor.usage |= bevy::render::render_resource::TextureUsages::COPY_SRC;
+        }
+        let mean = images.add(mean);
         let solar = images.add(solar_irradiation_image(&self.assets));
         app.insert_resource(SsaoNoise(image))
             .insert_resource(CubeMean(mean))

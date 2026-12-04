@@ -26,6 +26,7 @@ use bevy::window::PrimaryWindow;
 
 use crate::camera::{MainCamera, MainView};
 use crate::cubemap::{CubeTargets, DrawnFace};
+use crate::deferred_light::CubeMean;
 use crate::ready::{ReadySystems, WorldReady};
 use crate::terrain::TerrainStats;
 use crate::terrain_gbuffer::FieldPreshading;
@@ -300,6 +301,7 @@ fn capture(
     drawn_face: Option<Res<DrawnFace>>,
     cubes: Option<Res<CubeTargets>>,
     field: Option<Res<FieldPreshading>>,
+    cube_mean: Option<Res<CubeMean>>,
     maps: Query<&EnvironmentMapLight, MainCamera>,
     images: Res<Assets<Image>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
@@ -400,11 +402,13 @@ fn capture(
                         ("field-diffuse", &field.diffuse),
                         ("field-guides", &field.guides),
                         ("field-shadow", &field.shadow),
+                        ("field-ambient", &field.ambient_audit),
                     ] {
                         let handle = handle.as_ref().ok_or("field target unavailable")?;
                         read_image(&mut commands, &mut capture, &images, label, 1, handle)?;
                     }
-                    Ok::<(), &'static str>(())
+                    let mean = cube_mean.as_ref().ok_or("missing LightAnalyzer mean")?;
+                    read_image(&mut commands, &mut capture, &images, "field-mean", 1, &mean.0)
                 })();
                 if let Err(error) = start {
                     error!("field readback: {error}");

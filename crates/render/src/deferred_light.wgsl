@@ -479,6 +479,14 @@ fn wet_field(s_in: FieldSurface, V: vec3<f32>, rain: vec2<f32>) -> FieldSurface 
     return s;
 }
 
+fn field_ambient_radiance(s: FieldSurface) -> vec3<f32> {
+    if s.leaf > 0.5 {
+        let raised = s.N + vec3<f32>(0.0, 1.0, 0.0);
+        return cube(select(vec3<f32>(0.0, 1.0, 0.0), normalize(raised), dot(raised, raised) > 1e-6));
+    }
+    return cube(s.N);
+}
+
 fn field_ambient_at(s: FieldSurface, z: f32, ao: f32, vis: f32, means: texture_2d<f32>) -> vec3<f32> {
 #ifdef BOTW_CUBE_NO_VIEW_DIFFUSE
     // Fixed-camera ablation: keep the square cubemap views fully lit.
@@ -491,12 +499,7 @@ fn field_ambient_at(s: FieldSurface, z: f32, ao: f32, vis: f32, means: texture_2
     // along the normal raised to the sky), more saturated where it is
     // occluded, far away the analyzer's sky up and down.
     let amb_in = field_ambient(means);
-    var ambient_dir = N;
-    if s.leaf > 0.5 {
-        let raised = N + vec3<f32>(0.0, 1.0, 0.0);
-        ambient_dir = select(vec3<f32>(0.0, 1.0, 0.0), normalize(raised), dot(raised, raised) > 1e-6);
-    }
-    let cn = cube(ambient_dir);
+    let cn = field_ambient_radiance(s);
     let M = max3(cn);
     let sat = 1.0 - min3(cn) / max(M, 1e-10);
     let occluded = 0.8 * s.flag * (1.0 - ao);
