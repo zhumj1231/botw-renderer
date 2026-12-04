@@ -957,6 +957,76 @@ Local evidence: `cube-terrain-transfer/scores.json`,
 `cube-combined-lowpass.json` and `cube-combined-next-priorities.png`
 in the Tarrey cloud study directory.
 
+###### Hillside foreground grass and stone coverage
+
+Use the common tile `x=[384,480), y=[480,576)` with the cube
+focus and combined terrain producer above. During native
+RenderDoc replay, disable the DrawStone fragment shader
+`shader_3534ec2c0c2ab5aa_00000000000787fd`. It has 37 indexed
+draws in each capture, totaling 1,123 template blocks per
+frame. The captured program and BC1 atlas match the DrawStone
+route. Use E11584 in clear and E10343 in rain to read retained
+RT0, RT1, RT3 and D32. Removing the replacement restores all
+four cropped attachments byte for byte. Use the Blade, Cross
+and Cover replacements independently, then together. The
+rain replacements also restore byte-for-byte.
+
+| Native writer removed | 78333, pixels with >1 mm deeper visible surface | 85916, pixels with >1 mm deeper visible surface |
+| --- | ---: | ---: |
+| DrawStone | 93 | 147 |
+| DrawBlade | 3498 | 1384 |
+| DrawCross | 0 | 0 |
+| DrawCover | 0 | 0 |
+
+DrawStone changes RT1 at 299 / 371 pixels, including
+changes below the depth threshold. Zero deeper samples
+for Cross and Cover does not rule out same-depth writes.
+The current viewer has a closer final D32 hit by more than
+1 cm at 5,178 / 7,268 pixels outside the respective native
+vegetation depth mask. That mask only identifies the exposed
+pixels from the three native replacements. It does not classify
+the viewer draw responsible.
+
+Build the same 37 cell submissions from the measured
+3 m origins, block counts and uniforms. The existing
+`--stone-fixture` generates geometry from its own template,
+samples baked height, and loads the baked atlas. It imports
+no original draw vertices or attachments. Run the four initial
+Vulkan arms with normal grass reach and the same frame recipe.
+
+| Viewer arm | Clear tile RGB8 MAE | Rain tile RGB8 MAE |
+| --- | ---: | ---: |
+| Control | 12.331 | 11.529 |
+| Independent DrawStone | 12.376 | 11.517 |
+| Blade into experimental G-buffer | 12.377 | 11.878 |
+| Both | 12.420 | 11.873 |
+| Grass reach at 0.01 | 11.626 | 8.256 |
+| Grass reach at 0.01, centered 256-quad terrain | 11.592 | 8.121 |
+| Normal grass reach, centered 256-quad terrain | 12.493 | 11.633 |
+
+Switching the regular blade draw to the G-buffer barely moves
+the median depth error on original DrawBlade pixels
+(0.417/0.391 m with the control). Shrinking viewer grass reach
+by 99% reduces the rain tile error but raises environment MAE
+from 8.604/5.373 to 9.964/5.950. Outside native vegetation
+knockout pixels, the signed median depth error shrinks
+from −0.257/−0.349 m to −0.127/−0.116 m. Holding the reduced
+reach, the 256-quad arm lowers that median to −0.062/−0.060 m.
+With normal grass reach it gives the control medians unchanged.
+This separates a grass-coverage contribution from a masked
+terrain-height contribution. Adding the measured stones
+under the reduced grass also has negligible tile impact.
+
+Keep the rendering choices as diagnostic controls. For the next
+coverage change, trace per-cell DrawBlade submissions and the
+native near-field wind and height inputs at identified pixels.
+A global reach fit would remove grass elsewhere.
+
+The fixed-camera runner accepts `-StoneFixture` and
+`-GrassReach`. Local evidence in the Tarrey cloud study directory:
+`hillside-ground-owners/trace.py`, `trace-rain-grass.py`,
+`*-owners.json`, `*-cells.json` and `coverage-ab-scores.json`.
+
 ###### Cubemap source and receiver ablation
 
 For the Wii U JP v208 captures, export all faces of the published

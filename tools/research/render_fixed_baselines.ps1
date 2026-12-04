@@ -13,6 +13,8 @@ param(
     [switch] $CubeTerrainDiffuse,
     [switch] $CubeTerrainAnalyzer,
     [switch] $FieldGrassGbuffer,
+    [double] $GrassReach,
+    [string] $StoneFixture,
     [switch] $LocalObjectLighting,
     [ValidateRange(2, 256)] [int] $TerrainCenteredGrid,
     [switch] $TerrainClipmapHeight,
@@ -51,6 +53,16 @@ if ($TarreyEffectProbe) {
         throw '-TarreyEffectProbe requires a Tarrey day or night frame.'
     }
     $TarreyEffectProbe = (Get-Item -LiteralPath $TarreyEffectProbe).FullName
+}
+$grassReachArg = $null
+if ($PSBoundParameters.ContainsKey('GrassReach')) {
+    if ([double]::IsNaN($GrassReach) -or [double]::IsInfinity($GrassReach) -or $GrassReach -le 0) {
+        throw '-GrassReach requires a finite positive scale.'
+    }
+    $grassReachArg = $GrassReach.ToString('G', [Globalization.CultureInfo]::InvariantCulture)
+}
+if ($StoneFixture) {
+    $StoneFixture = (Get-Item -LiteralPath $StoneFixture).FullName
 }
 if ($CloudCaptureState) {
     $CloudCaptureState = (Get-Item -LiteralPath $CloudCaptureState).FullName
@@ -100,6 +112,8 @@ $label = if ($ObservedMoisture) { "$Mode-moisture" } else { $Mode }
 if ($CubeTerrainDiffuse) { $label += '-cube-diffuse' }
 if ($CubeTerrainAnalyzer) { $label += '-cube-analyzer' }
 if ($FieldGrassGbuffer) { $label += '-field-grass-gbuffer' }
+if ($grassReachArg) { $label += "-grass-reach-$grassReachArg" }
+if ($StoneFixture) { $label += '-stone-fixture' }
 if ($LocalObjectLighting) { $label += '-local-object-lighting' }
 if ($PSBoundParameters.ContainsKey('TerrainCenteredGrid')) {
     if ($TerrainCenteredGrid % 2 -ne 0) { throw '-TerrainCenteredGrid requires an even count.' }
@@ -192,6 +206,12 @@ try {
         }
         if ($FieldGrassGbuffer) {
             $renderArgs += '--field-grass-gbuffer'
+        }
+        if ($grassReachArg) {
+            $renderArgs += @('--grass-reach', $grassReachArg)
+        }
+        if ($StoneFixture) {
+            $renderArgs += @('--stone-fixture', $StoneFixture)
         }
         if ($PSBoundParameters.ContainsKey('TerrainCenteredGrid')) {
             $renderArgs += @('--terrain-centered-grid', [string] $TerrainCenteredGrid)
