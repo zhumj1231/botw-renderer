@@ -71,6 +71,7 @@ struct GrassSettings {
     lod: array<vec4<f32>, 2>,
     // Unused.
     flags: vec4<f32>,
+    blade_shape: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> settings: GrassSettings;

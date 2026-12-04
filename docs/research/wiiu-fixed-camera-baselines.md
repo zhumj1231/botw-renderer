@@ -1027,6 +1027,101 @@ The fixed-camera runner accepts `-StoneFixture` and
 `hillside-ground-owners/trace.py`, `trace-rain-grass.py`,
 `*-owners.json`, `*-cells.json` and `coverage-ab-scores.json`.
 
+###### Hillside DrawBlade wind crossover
+
+The two captures submit 159 DrawBlade draws in the same cell order
+(52 type 0 and 107 type 1), totaling 34,392 indices over 30 unique
+3 m cell origins in both captures. Counts, cell origins, the two
+vertex shader hashes and the summary-UV transforms agree. This check
+does not establish per-draw index-buffer equality. The only changed
+rows in the 22-row remapped vertex uniform block are
+`gsys_environment[32]`, `[33]` and `[57]`. They contain the wind strength,
+direction and swell clock, the directional transition, and the
+transition-weighted directions respectively.
+
+Replace just those three rows with values from the opposite capture
+in both DrawBlade vertex shader variants. Check the unchanged GLSL
+round trip and the restoration after replacement against the original
+RT1 and D32 bytes. Read both attachments at E11584 / E10343 on the
+same 96 × 96 foreground crop as the coverage test. Convert D32 to
+eye depth with `25000 / (25000 - 24999 * d)`.
+
+| Native receiver frame | Pixels with >1 mm change | D32 eye-depth MAE vs the opposite original, stock → swapped | RT1 pixels still different from opposite original after swap |
+| --- | ---: | ---: | ---: |
+| 78333 | 4,004 / 9,216 | 356.5 → 24.8 mm | 829 |
+| 85916 | 4,006 / 9,216 | 356.5 → 21.8 mm | 701 |
+
+These controls establish wind as the dominant cause of the native
+frame-to-frame depth difference in this crop. They do not establish
+that the independent renderer already supplies the right blade roots.
+The remaining per-pixel differences include inputs that this control
+keeps in their original frames.
+
+Both vertex shader variants also shorten near, centered blades
+before the nominal segment length is applied. For the root's
+view-space lateral coordinate `x` and its distance `d` to the eye,
+the length multiplier is
+`max(1 - k*(1 - saturate(0.8*abs(x))), 1 - saturate((7.5-d)/9))`,
+with measured `k = 0.12849426`.
+
+In the independent renderer, `BOTW_BLADE_CAPTURE` points to a JSON
+object with optional `wind` (three float4 rows in 32/33/57 order) and
+`near_shortening` (the scalar `k`). Only DrawBlade consumes this
+override; tufts keep live wind. Keep the registered cloud, Camera
+mask and combined cube/terrain settings from the coverage study.
+Run a fresh stock control with `{}`, and supply each field separately
+and together. These are the `wind` arrays for the two frames:
+
+```text
+78333 [[0.42797133,0.70710683,-0.70710671,0.02416667],
+       [0,0.70817393,-0.70603794,1],[0.70710683,-0.70710671,0,0]]
+85916 [[0.81046426,0.99998736,0.00499996,1.60593748],
+       [0.4900004,0.99999994,0,0.50999963],[0.5099932,0.00254998,0.49000037,0]]
+```
+
+| Independent arm | 78333 environment / crop RGB8 MAE | 85916 environment / crop RGB8 MAE |
+| --- | ---: | ---: |
+| Stock | 8.604 / 12.331 | 5.340 / 11.521 |
+| Wind | 8.404 / 13.873 | 5.254 / 11.719 |
+| Near shortening | 8.602 / 12.316 | 5.340 / 11.509 |
+| Both | 8.404 / 13.871 | 5.254 / 11.717 |
+
+For both inputs, environment exact RGB8 agreement rises from
+0.0497% to 0.0574% in clear and 0.0286% to 0.0469% in rain.
+The share within four codes in all three channels rises from
+28.67% to 30.87% and from 19.65% to 21.71%. The foreground
+crop moves in the opposite direction. On the clear pixels
+outside the native vegetation knockout, the median signed depth
+error increases in magnitude from −0.257 m to −1.114 m.
+Keep this control opt-in. Check viewer-only grass ownership and
+root placement before using the environment average to choose a
+default. Near shortening in isolation has a small effect in this crop.
+After gating the near-length math on nonzero `k`, rerunning clear
+stock and both gives 12.331 and 13.869 crop RGB8 MAE. The final
+PNGs differ from their first runs by 0.0050 and 0.0099 full-frame
+RGB8 MAE respectively.
+
+Replay evidence is under local `hillside-ground-owners/`:
+`trace-blade-cells.py`, `*-blade-cells.json`,
+`replay-blade-wind.py` and `*-wind-crossover.json`. Independent
+output is in `blade-input-ab/`, with `run-blade-input-ab.ps1`,
+`score-blade-input-ab.py` and `blade-input-ab-scores.json` alongside it.
+
+The original DrawBlade VS reads `grass_summary0` via `textureUnitVS3`.
+All 159 draws per frame bind a single 128 × 128 RGBA16_UNORM
+resource. At first use, its 131,072-byte readback is identical between
+E2648 and E1254 (SHA-256 `83985158bca4745f87cd9d8799c54250e917dc9b1c973c7a4c6da2f9a0916d8d`).
+Channel B decodes to 294.646–319.829 m with the native scale of
+800 m. Channel A is nonzero in 4,134 texels. Use this texture
+as an offline oracle for the viewer's 1 m grass grid and compare
+post-vertex root heights before changing the live producer.
+The live blade grid calls `HeightSampler::height_at` directly.
+The terrain clipmap is blended separately by `visual_height_at`,
+so changing the terrain clipmap does not change the live blade
+root inputs.
+Local evidence: `export-blade-summary0.py`, `blade-summary0.json`
+and `*-blade-summary0-*.rgba16`.
+
 ###### Cubemap source and receiver ablation
 
 For the Wii U JP v208 captures, export all faces of the published

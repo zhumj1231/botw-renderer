@@ -72,6 +72,7 @@ struct GrassSettings {
     // × `T.2`, three times `gsys_shape[2].y`); this material's blade type;
     // its blades per cell.
     flags: vec4<f32>,
+    blade_shape: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> settings: GrassSettings;
@@ -193,8 +194,16 @@ fn deform_blade(
     let pressed = textureSampleLevel(lie_texture, lie_sampler, base.xz * settings.maps[0].xy + settings.maps[0].zw, 0.0).xy;
     let standing = 0.5 + 0.5 * mown_wide;
     let lie = vec2<f32>(2.0 * pressed.x - 1.0, 1.0 - 2.0 * pressed.y) * standing;
+    let distance = length(base - view.world_position);
+    var near_length = 1.0;
+    if settings.blade_shape.x != 0.0 {
+        let view_x = abs((view.view_from_world * vec4<f32>(base, 1.0)).x);
+        let lateral = 1.0 - settings.blade_shape.x * (1.0 - saturate(0.8 * view_x));
+        let radial = 1.0 - saturate((7.5 - distance) / 9.0);
+        near_length = max(lateral, radial);
+    }
     // SI-GRS-04: share taken at the cell's middle.
-    let third = keep * mow.x * mow.y * standing * (0.75 + 0.5 * length_random) * grass * settings.flags.y / 3.0;
+    let third = keep * near_length * mow.x * mow.y * standing * (0.75 + 0.5 * length_random) * grass * settings.flags.y / 3.0;
     let wind = blade_wind(base.xz, phase) * mown_wide;
     let rise = third * (max(1.0 - dot(lie, lie), 0.2) - mix(MOWN_SAG, BLADE_SAG, mown_wide));
     let direction = sem1 + 0.5 * vec3<f32>(lie.x, 0.0, lie.y);
@@ -215,7 +224,6 @@ fn deform_blade(
     // How far the blade has turned to the far colour (y): sat(w − r)², r
     // falling from 1 to 0 until its type's full count ends (`gsys_shape[3]`,
     // `0x03702c18`). x is unused.
-    let distance = length(base - view.world_position);
     let last = 1.0 / (k * lod.y);
     let span = max(last - 1.0 / (k * lod.x), 0.1);
     let s3 = vec2<f32>(last / span, 1.0 / span);

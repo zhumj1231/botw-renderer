@@ -91,6 +91,7 @@ impl Plugin for GrassPlugin {
         ))
         .init_resource::<GrassColorMap>()
         .init_resource::<InteractMaps>()
+        .insert_resource(BladeCapture::load())
         .insert_resource(hidden::HiddenGrass::new(self.assets.clone()))
         .add_message::<MowGrass>()
         .add_message::<PressGrass>()
@@ -231,6 +232,40 @@ pub struct GrassSettings {
     /// the map's grass colour); the blade height `tera+0x10fc` × `T.2`; the
     /// blade type; its blades per cell. Tufts: see `grass_cards.wgsl`.
     pub flags: Vec4,
+    /// Blade near-shortening strength in x. Unused by tufts.
+    pub blade_shape: Vec4,
+}
+
+#[derive(Resource, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct BladeCapture {
+    wind: Option<[[f32; 4]; 3]>,
+    near_shortening: f32,
+}
+
+impl BladeCapture {
+    fn load() -> Self {
+        let Some(path) = std::env::var_os("BOTW_BLADE_CAPTURE") else {
+            return Self::default();
+        };
+        let bytes = std::fs::read(&path)
+            .unwrap_or_else(|error| panic!("BOTW_BLADE_CAPTURE {path:?}: {error}"));
+        let capture: Self = serde_json::from_slice(&bytes)
+            .unwrap_or_else(|error| panic!("BOTW_BLADE_CAPTURE {path:?}: {error}"));
+        assert!(
+            (0.0..=1.0).contains(&capture.near_shortening),
+            "BOTW_BLADE_CAPTURE {path:?}: near_shortening must be in [0, 1]"
+        );
+        capture
+    }
+
+    fn environment(&self, wind: &GrassWind) -> [Vec4; 6] {
+        let mut rows = wind.environment();
+        if let Some(captured) = self.wind {
+            rows[..3].copy_from_slice(&captured.map(Vec4::from_array));
+        }
+        rows
+    }
 }
 
 /// A grass chunk entity.
@@ -368,6 +403,7 @@ fn finish_texture(
     look: Option<Res<crate::look::LookTexture>>,
     color_map: Res<GrassColorMap>,
     wind: Res<GrassWind>,
+    blade_capture: Res<BladeCapture>,
     maps: Res<InteractMaps>,
     cube_mean: Option<Res<crate::deferred_light::CubeMean>>,
 ) {
@@ -401,11 +437,12 @@ fn finish_texture(
         },
         extension: GrassExtension {
             settings: GrassSettings {
-                wind: wind.environment(),
+                wind: blade_capture.environment(&wind),
                 swell: textures.swell.unwrap_or(wind::BLADE_SWELL),
                 maps: maps.transforms(),
                 lod: [blade_lod(0), blade_lod(1)],
                 flags: Vec4::new(0.0, lod::GRASS_SCALE * lod::BLADE_HEIGHT, 0.0, per_type[0]),
+                blade_shape: Vec4::new(blade_capture.near_shortening, 0.0, 0.0, 0.0),
             },
             cloud_shadow_map: clouds
                 .as_ref()
@@ -457,6 +494,7 @@ fn blow(
     environment: Option<Res<crate::daynight::Environment>>,
     mut climate_initialized: Local<bool>,
     mut wind: ResMut<GrassWind>,
+    blade_capture: Res<BladeCapture>,
     maps: Res<InteractMaps>,
     grass: Res<Grass>,
     mut materials: ResMut<Assets<GrassMaterial>>,
@@ -481,7 +519,7 @@ fn blow(
     for handle in handles {
         if let Some(mut material) = materials.get_mut(handle) {
             let settings = &mut material.extension.settings;
-            settings.wind = wind.environment();
+            settings.wind = blade_capture.environment(&wind);
             settings.maps = maps.transforms();
             for (kind, table) in settings.lod.iter_mut().enumerate() {
                 (table.x, table.y) = lod::blade_sizes(kind, grass.reach);

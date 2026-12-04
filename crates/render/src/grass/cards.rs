@@ -333,6 +333,7 @@ fn finish_material(
                 maps: maps.transforms(),
                 lod: lod::tuft_distances(reach),
                 flags: Vec4::ZERO,
+                blade_shape: Vec4::ZERO,
             },
             cloud_noise: clouds.as_ref().map(|c| c.noise.clone()).unwrap_or_default(),
             clouds: clouds
