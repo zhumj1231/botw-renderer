@@ -10,9 +10,9 @@
 //! heights line up with paths and cliffs, and the colour varies by region
 //! (darker in the forests, reddish in Akkala). The archives exist only in
 //! the update and only for levels 5–8; tiles flagged in `MainField.tscb`
-//! have them. The height byte / 255 is the game's `grass_summary0.w`, a
-//! factor in the blade shader's length (docs/research/wiiu-field-shading.md,
-//! "Grass blade").
+//! have them. The normalized height byte is a source for the game's
+//! `grass_summary0.w`. The summary writer applies three ramps and a
+//! slope gate before the blade shader uses that channel as a length factor.
 
 use crate::{FormatError, Result};
 

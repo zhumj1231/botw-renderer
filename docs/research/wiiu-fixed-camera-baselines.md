@@ -1122,6 +1122,91 @@ root inputs.
 Local evidence: `export-blade-summary0.py`, `blade-summary0.json`
 and `*-blade-summary0-*.rgba16`.
 
+###### Hillside DrawBlade root height and amount
+
+The native VS3 sampler uses linear magnification and minification,
+wrap on both axes and point mip selection. DrawBlade requests mip 0.
+The per-cell UV row gives `uv ≈ world_xz / 48 + (-65.5, 34.5)`
+before wrap. Evaluate eight positions per axis within each of the
+30 observed 3 m cells, using each cell's captured UV row and
+bilinear texel-center sampling. The 1,920 positions are a shared
+diagnostic lattice, independent of the emitted blade vertices.
+
+The viewer's 1 m grid has 40.2 mm height MAE against native B before
+its blade-root bias and 69.6 mm after the existing −40 mm bias.
+Direct texel-center sampling of the finest available asset tile
+gives 7.4 mm MAE on the same lattice. The independent height-only
+control uses that sampling without the bias and keeps the original
+placement, amount and normal inputs. Its foreground crop gets worse
+in both frames. Height therefore needs to be evaluated together with
+coverage and wind.
+
+The rain capture writes the 128² summary target in E95, E104, E107
+and E116. Their fragment shader bytes match the snow summary writer
+(`39f2299183ef3ed44474e42bd9b4a2f460278e5d66ceb1e9c4cb450ec24ec84a`).
+Let `m` be the edge-weighted blend of primary and secondary grass
+texture R and `n_y` the reconstructed vertical component of the
+PS2 normal. The writer stores this in summary A:
+
+```text
+amount = (0.3 * sat(10*m - 4.5) + 0.3 * sat(10*m - 6.5)
+          + 0.4 * sat(10*m - 8.5)) * sat(10*n_y - 6.2)
+```
+
+CPU replay of the writer at 1,024 texels in the captured scissors
+gives 941 within one R16 code. This includes zero-amount texels. The
+largest work remains at the nonzero transition in E107 and E116,
+each with about 35 codes mean error in its worst tested instance.
+On the 1,920-position comparison, the asset-only ramp with the
+texel-center map sample and a flat slope gate lowers amount MAE
+from 0.2150 to 0.0642, on a 0–1 scale. At the viewer's 4/255 blade
+threshold it reduces false-active positions from 757 to 70 and
+introduces 84 false-inactive positions. Changing the asset sampling
+phase without the writer equation still leaves 673 false-active
+positions. The native slope gate saturates to 1 over this sample,
+so this result does not validate slope handling in steeper scenes.
+
+The independent renderer uses baked grass data and its mesh-grid
+normal for this experiment. Set `"native_grass_amount":true`
+in `BOTW_BLADE_CAPTURE` for the three ramps and slope gate.
+Set `"texel_center_root_height":true` separately for the height
+control. Do not use captured summary textures as runtime inputs.
+Keep the same registered sky, moisture and camera volume settings.
+
+| Independent arm | 78333 environment / crop RGB8 MAE | 85916 environment / crop RGB8 MAE |
+| --- | ---: | ---: |
+| Stock | 8.602 / 12.336 | 5.340 / 11.521 |
+| Height | 8.626 / 13.309 | 5.414 / 12.610 |
+| Amount | 8.785 / 11.591 | 5.284 / 9.033 |
+| Amount + captured wind | 8.526 / 11.905 | 5.164 / 9.005 |
+| Amount + wind + height + near shortening | 8.320 / 12.016 | 5.164 / 9.979 |
+| Amount + captured wind + stone fixture | 8.566 / 11.947 | 5.172 / 9.005 |
+
+Amount + wind improves both environment and foreground crop in
+both frames. On the native blade cohort, median depth error falls
+from 0.417/0.391 m to 0.337/0.225 m. The environment fraction
+within four codes in every channel moves from 28.69% to 30.32%
+and from 19.66% to 21.76%. Exact RGB8 agreement moves from
+0.0500% to 0.0539% and from 0.0279% to 0.0414%.
+The height-only column comes from an earlier isolated build
+with stock crop MAE 12.332/11.529. The stock and amount
+comparisons use a fresh stock run from the amount build.
+The crop images still show missing pale stones and mismatched
+grass silhouettes. Repeating the stone fixture on the thinner
+amount + wind foreground changes final eye depth by more than
+1 mm at just 14 crop pixels in each frame. The native DrawStone
+ablation affects 93 and 147 pixels at that threshold, so thinning
+the grass did not recover the missing stone coverage. Compare
+the template's projected footprint, alpha discard and height
+before tuning stone lighting. Test the grass amount writer on
+the other baseline pairs before considering it for default rendering.
+
+Local evidence in `hillside-ground-owners/` includes
+`compare-blade-summary0-lattice.py`, `blade-summary0-lattice-score.json`,
+`hillside-summary-writers/`, `score-hillside-summary-writer.py`,
+`blade-amount-ab-scores.json`, and the contact sheet
+`hillside-blade-amount-ab.png`.
+
 ###### Cubemap source and receiver ablation
 
 For the Wii U JP v208 captures, export all faces of the published

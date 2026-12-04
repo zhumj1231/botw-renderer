@@ -819,7 +819,13 @@ The length of the blade of grass is two straight segments along `1.5H`, total **
 
 **voir** (2026-09-29, `grass.rs`, `grass/buffer.rs`, `grass.wgsl`; bundles -- `grass/cards.rs`, `grass_cards.wgsl`): same generator and cell pattern for both types, cells - on a grid of the world 3 m (section 15 m), the top carries the root on the ground, `Sem1`, `Sem8`, `(u/2, 1 − row/3)`, number in order 8 and middle of the cell; VS builds a blade of grass according to formulas above, fraction `f` - the distance from the middle of the cell at the height of the root (conclusion: writer) `h` Type material; type 0 areas are only visible at range. `T.1·S`share `f = w·m·r₃` cuts and height, and `v` textures; layout and shape - buffer game (from 2026-09-30, [higher](#beam-0x03709774-buffer-and-0x03705700-drawing-density-and-shape)Not executed: shortening at the camera; `Sem1` count `1/√`not `frsqrte` Before/after comparisons — cameras `grass_low`, `field_front_1400`, `field_west_1845`, `forest_in_e` (average difference of 6.87, worst 11.61): blades of grass in all directions, thicker and higher, FPS is not lower than before.
 
-**Not restored:** what `summary0.w` - byte of height `.grass.extm`/255 (conclusion): `summary1` - the raw color of the same record, `G₀` = normal color (24, 52, 8)/255; writer `summary0/1` Not found -- it's textures. `+0x29c…+0x18c` object of the species, probably drawn on the GPU; type `Blade1/2` (coincidentally) `T.1` and `lod_color.w`The density and shape of the beams. [buffer](#beam-0x03709774-buffer-and-0x03705700-drawing-density-and-shape) (`0x03925f64` He only paints grass.
+The GPU summary writer mixes the primary and secondary grass tile samples,
+then maps the mixed height byte and surface normal into `summary0.w`.
+It writes the mixed grass color into `summary1.rgb`; the common source
+color is (24, 52, 8)/255. See the [Hillside writer and asset-only
+controls](wiiu-fixed-camera-baselines.md#hillside-drawblade-root-height-and-amount).
+The species object fields at `+0x29c…+0x18c` and their relationship to the
+two Blade variants remain open.
 
 ### Map of the sky from above: `gsys_depth_shadow_quarter` and `e39` (`vis`)
 

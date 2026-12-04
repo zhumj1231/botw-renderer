@@ -241,6 +241,8 @@ pub struct GrassSettings {
 struct BladeCapture {
     wind: Option<[[f32; 4]; 3]>,
     near_shortening: f32,
+    texel_center_root_height: bool,
+    native_grass_amount: bool,
 }
 
 impl BladeCapture {
@@ -571,6 +573,7 @@ fn show_color_map(
 fn update_chunks(
     input: Option<Res<crate::viewer::ViewerInput>>,
     mut commands: Commands,
+    blade_capture: Res<BladeCapture>,
     mut grass: ResMut<Grass>,
     mut meshes: ResMut<Assets<Mesh>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -679,7 +682,11 @@ fn update_chunks(
     missing.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, key) in missing.into_iter().take(MAX_BUILDS_IN_FLIGHT - in_flight) {
         let sampler = grass.sampler.clone();
-        let task = AsyncComputeTaskPool::get().spawn(async move { build_chunk(&sampler, key) });
+        let texel_center_root_height = blade_capture.texel_center_root_height;
+        let native_grass_amount = blade_capture.native_grass_amount;
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            build_chunk(&sampler, key, texel_center_root_height, native_grass_amount)
+        });
         grass.chunks.insert(key, Chunk::Building(task));
     }
 }
@@ -754,8 +761,21 @@ impl Rng {
 static CELL_BLADES: LazyLock<[Vec<buffer::Blade>; 2]> =
     LazyLock::new(|| lod::BLADES_PER_SIDE.map(buffer::cell));
 
+/// Alpha of the Wii U terrain-summary writer used by DrawBlade.
+fn summary_grass_amount(source: f32, normal_y: f32) -> f32 {
+    let sat = |value: f32| value.clamp(0.0, 1.0);
+    let value = 10.0 * source;
+    let amount = 0.3 * sat(value - 4.5) + 0.3 * sat(value - 6.5) + 0.4 * sat(value - 8.5);
+    amount * sat(10.0 * normal_y - 6.2)
+}
+
 /// A chunk's blades of both types (offsets from its corner), cell by cell.
-fn build_chunk(sampler: &HeightSampler, key: IVec2) -> Option<Built> {
+fn build_chunk(
+    sampler: &HeightSampler,
+    key: IVec2,
+    texel_center_root_height: bool,
+    native_grass_amount: bool,
+) -> Option<Built> {
     let origin = key.as_vec2() * CHUNK;
     let mut grid = ChunkGrid {
         heights: Vec::with_capacity(GRID * GRID),
@@ -785,17 +805,38 @@ fn build_chunk(sampler: &HeightSampler, key: IVec2) -> Option<Built> {
             let corner = cell.as_vec2() * lod::CELL;
             for (index, blade) in blades.iter().enumerate() {
                 let place = corner + Vec2::from(blade.place.map(|b| b as f32 / 255.0)) * lod::CELL;
+                let world = origin + place;
                 let (amount, color) = grid.grass(place.x, place.y);
+                if !native_grass_amount && amount < LEAST_GRASS {
+                    continue;
+                }
+                let normal = grid.normal(place.x, place.y);
+                let amount = if native_grass_amount {
+                    let source = sampler
+                        .grass_at_with_phase(world.x, world.y, true)
+                        .map_or(amount, |grass| grass.height);
+                    summary_grass_amount(source / 255.0, normal.y) * 255.0
+                } else {
+                    amount
+                };
                 if amount < LEAST_GRASS {
                     continue;
                 }
+                let default_height = grid.height(place.x, place.y) - 0.04;
+                let height = if texel_center_root_height {
+                    sampler
+                        .height_at_with_phase(world.x, world.y, true)
+                        .unwrap_or(default_height)
+                } else {
+                    default_height
+                };
                 mesh.push(
                     kind,
                     blade,
                     BladeRoot {
                         // SI-GRS-03: grass heights and normals from our own 1 m grid.
-                        position: Vec3::new(place.x, grid.height(place.x, place.y) - 0.04, place.y),
-                        normal: grid.normal(place.x, place.y),
+                        position: Vec3::new(place.x, height, place.y),
+                        normal,
                         cell: corner + lod::CELL / 2.0,
                         grass: amount / 255.0,
                         // The data's colour as the game's grass shaders read it
@@ -819,7 +860,7 @@ struct BladeRoot {
     normal: Vec3,
     /// The middle of its 3 m cell (X, Z).
     cell: Vec2,
-    /// The map's grass there (`.grass.extm` height / 255: `summary0.w`).
+    /// The normalized amount used by DrawBlade (`summary0.w` in the game).
     grass: f32,
     /// The map's grass colour there (`.grass.extm`, 0-1).
     color: Vec3,
