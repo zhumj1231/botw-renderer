@@ -1201,6 +1201,18 @@ the template's projected footprint, alpha discard and height
 before tuning stone lighting. Test the grass amount writer on
 the other baseline pairs before considering it for default rendering.
 
+The registered material-parameter stone fixture also changes
+depth by more than 1 mm at 14 pixels per frame, with zero overlap
+with the 93/147 native stone knockout pixels. At every one of
+those native pixels the viewer without the stone fixture has a
+surface more than 1 mm closer than the native stone. The same
+pattern holds with 1% viewer grass reach. This constrains depth
+ownership and leaves the identity of the occluder open. All 37
+rain DrawStone Post-VS outputs and their index remaps were saved
+for the projection audit. The rain fragment SPIR-V contains no
+`OpKill`, `OpTerminateInvocation` or `OpDemoteToHelperInvocation`.
+Local records: `stone-projection-ab.json` and `stone-projected/`.
+
 Local evidence in `hillside-ground-owners/` includes
 `compare-blade-summary0-lattice.py`, `blade-summary0-lattice-score.json`,
 `hillside-summary-writers/`, `score-hillside-summary-writer.py`,

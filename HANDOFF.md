@@ -25,6 +25,31 @@ Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
 night/day. End-to-end acceptance remains 0/3.
 
+## Pause checkpoint, 2026-12-04
+
+Start with the [Hillside DrawBlade writer and DrawStone diagnostics](docs/research/wiiu-fixed-camera-baselines.md#hillside-drawblade-root-height-and-amount).
+The asset-only grass-amount writer and registered wind reduce the
+96 × 96 Hillside crop RGB8 MAE from 12.336 to 11.905 in clear
+and from 11.521 to 9.005 in rain. Keep the blade controls opt-in
+until they pass the other pairs. The scope is the shared terrain
+summary path used by foliage across scenes.
+
+The latest DrawStone controls use both measured and asset-derived
+material profiles. The foreground remains occluded at the native
+stone pixels in the tiny-grass control. Rain Post-VS exports for
+all 37 native stone draws are available in the local transfer pack.
+Compare the native projected footprint to the corresponding runtime
+draw and identify the nearer surface. The native fragment shader
+has no fragment-discard instruction in this capture, so begin with
+position, depth order and terrain coverage.
+
+For Intel integrated graphics, follow the separate transfer pack's
+Intel checklist. Validate the adapter and driver with a regular
+renderer screenshot before attempting Vulkan replay. Six original
+PNGs and selected raw readbacks support CPU-only investigations if
+NVIDIA captures cannot replay on the Intel driver. RenderDoc 1.38
+was used on the source machine.
+
 ## Pause checkpoint, 2026-12-03
 
 Use the [same-build six-frame checkpoint](docs/research/README.md#same-build-visual-checkpoint-2026-12-03)
