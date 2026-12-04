@@ -10,10 +10,16 @@
 
 use std::path::PathBuf;
 
-use bevy::camera::RenderTarget;
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::{CameraMainTextureUsages, RenderTarget};
 use bevy::prelude::*;
+use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
-use bevy::render::render_resource::TextureFormat;
+use bevy::render::render_resource::{
+    CommandEncoder, Extent3d, TexelCopyBufferInfo, TexelCopyBufferLayout, Texture, TextureAspect,
+    TextureFormat, TextureUsages,
+};
+use bevy::render::storage::ShaderBuffer;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use bevy::ui::IsDefaultUiCamera;
 use bevy::window::PrimaryWindow;
@@ -55,10 +61,12 @@ impl Plugin for CapturePlugin {
             state: State::Waiting,
             target: Handle::default(),
             cube_audit: cube_audit_enabled(),
-            cube_reads_pending: 0,
-            cube_audit_started: 0.0,
-            cube_audit_failed: false,
+            scene_audit: std::env::var_os("BOTW_CAPTURE_SCENE").as_deref() == Some("1".as_ref()),
+            reads_pending: 0,
+            audit_started: 0.0,
+            audit_failed: false,
         })
+        .add_plugins(ExtractResourcePlugin::<SceneReadback>::default())
         .add_systems(PostStartup, render_offscreen)
         .add_systems(Last, capture.after(ReadySystems));
         #[cfg(windows)]
@@ -90,9 +98,10 @@ struct Capture {
     /// What the main view draws into.
     target: Handle<Image>,
     cube_audit: bool,
-    cube_reads_pending: u8,
-    cube_audit_started: f64,
-    cube_audit_failed: bool,
+    scene_audit: bool,
+    reads_pending: u8,
+    audit_started: f64,
+    audit_failed: bool,
 }
 
 pub(crate) fn cube_audit_enabled() -> bool {
@@ -106,7 +115,10 @@ fn read_cube_mip0(
     label: &str,
     handle: &Handle<Image>,
 ) -> Result<(), &'static str> {
-    let descriptor = &images.get(handle).ok_or("missing image")?.texture_descriptor;
+    let descriptor = &images
+        .get(handle)
+        .ok_or("missing image")?
+        .texture_descriptor;
     let (tag, bytes_per_texel) = match descriptor.format {
         TextureFormat::Rgba16Float => ("rgba16f", 8),
         TextureFormat::Rg11b10Ufloat => ("r11g11b10f", 4),
@@ -118,25 +130,110 @@ fn read_cube_mip0(
     }
     let expected = (size.width * size.height * 6 * bytes_per_texel) as usize;
     let path = capture.path.with_extension(format!("{label}.cube0.{tag}"));
-    capture.cube_reads_pending += 1;
-    commands.spawn(Readback::texture(handle.clone())).observe(
+    read_attachment(
+        commands,
+        capture,
+        Readback::texture(handle.clone()),
+        path,
+        expected,
+    );
+    Ok(())
+}
+
+fn read_attachment(
+    commands: &mut Commands,
+    capture: &mut Capture,
+    request: Readback,
+    path: PathBuf,
+    expected: usize,
+) {
+    capture.reads_pending += 1;
+    commands.spawn(request).observe(
         move |event: On<ReadbackComplete>, mut capture: ResMut<Capture>, mut commands: Commands| {
             if event.data.len() != expected {
                 error!(
-                    "cube mip 0 {}: expected {expected} bytes, saw {}",
+                    "readback {}: expected {expected} bytes, saw {}",
                     path.display(),
                     event.data.len()
                 );
-                capture.cube_audit_failed = true;
+                capture.audit_failed = true;
             } else if let Err(error) = std::fs::write(&path, &event.data) {
-                error!("cube mip 0 {}: {error}", path.display());
-                capture.cube_audit_failed = true;
+                error!("readback {}: {error}", path.display());
+                capture.audit_failed = true;
             }
-            capture.cube_reads_pending -= 1;
+            capture.reads_pending -= 1;
             commands.entity(event.entity).despawn();
         },
     );
-    Ok(())
+}
+
+#[derive(Resource, ExtractResource, Clone)]
+pub(crate) struct SceneReadback {
+    pub(crate) buffer: Handle<ShaderBuffer>,
+    width: u32,
+    height: u32,
+}
+
+impl SceneReadback {
+    fn row_pitch(&self, bytes_per_texel: u32) -> u32 {
+        (self.width * bytes_per_texel).next_multiple_of(256)
+    }
+
+    fn hdr_bytes(&self) -> u64 {
+        u64::from(self.row_pitch(8)) * u64::from(self.height)
+    }
+
+    fn bytes(&self) -> u64 {
+        self.hdr_bytes() + u64::from(self.row_pitch(4)) * u64::from(self.height)
+    }
+
+    pub(crate) fn copy(
+        &self,
+        encoder: &mut CommandEncoder,
+        buffer: &bevy::render::render_resource::Buffer,
+        hdr: &Texture,
+        depth: &Texture,
+    ) {
+        let size = Extent3d {
+            width: self.width,
+            height: self.height,
+            depth_or_array_layers: 1,
+        };
+        if hdr.format() != TextureFormat::Rgba16Float
+            || depth.format() != TextureFormat::Depth32Float
+            || hdr.size() != size
+            || depth.size() != size
+            || hdr.sample_count() != 1
+            || depth.sample_count() != 1
+        {
+            error!("scene readback: expected full-viewport, single-sample RGBA16F and D32");
+            return;
+        }
+        for (texture, offset, pitch, aspect) in [
+            (hdr, 0, self.row_pitch(8), TextureAspect::All),
+            (
+                depth,
+                self.hdr_bytes(),
+                self.row_pitch(4),
+                TextureAspect::DepthOnly,
+            ),
+        ] {
+            let mut source = texture.as_image_copy();
+            source.aspect = aspect;
+            encoder.copy_texture_to_buffer(
+                source,
+                TexelCopyBufferInfo {
+                    buffer,
+                    layout: TexelCopyBufferLayout {
+                        offset,
+                        bytes_per_row: Some(pitch),
+                        rows_per_image: None,
+                    },
+                },
+                size,
+            );
+        }
+    }
 }
 
 /// Points the main view (and the overlay) at an image of the window's size.
@@ -145,7 +242,7 @@ fn render_offscreen(
     mut capture: ResMut<Capture>,
     mut images: ResMut<Assets<Image>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    views: Query<Entity, With<MainView>>,
+    mut views: Query<(Entity, &mut Camera3d, Option<&CameraMainTextureUsages>), With<MainView>>,
 ) {
     let size = windows
         .single()
@@ -156,7 +253,13 @@ fn render_offscreen(
         TextureFormat::Rgba8UnormSrgb,
         None,
     ));
-    for view in &views {
+    for (view, mut camera, usage) in &mut views {
+        if capture.scene_audit {
+            let usage = usage.copied().unwrap_or_default().0 | TextureUsages::COPY_SRC;
+            commands.entity(view).insert(CameraMainTextureUsages(usage));
+            camera.depth_texture_usages =
+                (TextureUsages::from(camera.depth_texture_usages) | TextureUsages::COPY_SRC).into();
+        }
         commands.entity(view).insert((
             RenderTarget::Image(capture.target.clone().into()),
             IsDefaultUiCamera,
@@ -187,6 +290,7 @@ fn capture(
     cubes: Option<Res<CubeTargets>>,
     maps: Query<&EnvironmentMapLight, MainCamera>,
     images: Res<Assets<Image>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut exit: MessageWriter<AppExit>,
     #[cfg(windows)] mut renderdoc: Option<ResMut<renderdoc::Request>>,
 ) {
@@ -214,7 +318,10 @@ fn capture(
                 capture.state = State::Measuring(0, now);
                 follow.interval = WaterFollow::default().interval;
             } else if now >= TIMEOUT_SECS {
-                error!("capture: readiness timed out; pending {:?}", world.pending());
+                error!(
+                    "capture: readiness timed out; pending {:?}",
+                    world.pending()
+                );
                 exit.write(AppExit::error());
             }
         }
@@ -230,9 +337,7 @@ fn capture(
             );
             info!(
                 "shot: {} tiles resident, {} loading, {:.1} s",
-                stats.resident,
-                stats.loading,
-                elapsed
+                stats.resident, stats.loading, elapsed
             );
             follow.interval = 0.0;
             capture.state = State::Settling(now);
@@ -255,8 +360,28 @@ fn capture(
                 }
             }
             capture.state = State::Requested;
+            capture.audit_started = now;
+            if capture.scene_audit {
+                let size = images.get(&capture.target).unwrap().texture_descriptor.size;
+                let mut scene = SceneReadback {
+                    buffer: Handle::default(),
+                    width: size.width,
+                    height: size.height,
+                };
+                let bytes = scene.bytes() as usize;
+                scene.buffer =
+                    buffers.add(ShaderBuffer::with_size(bytes, RenderAssetUsages::all()));
+                let path = capture.path.with_extension("postfx-input.rgba16f-d32.bin");
+                read_attachment(
+                    &mut commands,
+                    &mut capture,
+                    Readback::buffer(scene.buffer.clone()),
+                    path,
+                    bytes,
+                );
+                commands.insert_resource(scene);
+            }
             if capture.cube_audit {
-                capture.cube_audit_started = now;
                 let start = (|| {
                     let cube = cubes.as_ref().ok_or("missing capture cube")?;
                     let map = maps
@@ -264,7 +389,13 @@ fn capture(
                         .next()
                         .ok_or("requires temporal cubemap publication")?;
                     read_cube_mip0(&mut commands, &mut capture, &images, "raw", &cube.cube)?;
-                    read_cube_mip0(&mut commands, &mut capture, &images, "published", &map.specular_map)
+                    read_cube_mip0(
+                        &mut commands,
+                        &mut capture,
+                        &images,
+                        "published",
+                        &map.specular_map,
+                    )
                 })();
                 if let Err(error) = start {
                     error!("cube mip 0 audit: {error}");
@@ -287,15 +418,14 @@ fn capture(
         // `save_to_disk` writes on its own; give it a few frames.
         State::Saved(frames) if frames < 5 => capture.state = State::Saved(frames + 1),
         State::Saved(_) => {
-            if capture.cube_audit_failed
-                || (capture.cube_reads_pending > 0
-                    && now - capture.cube_audit_started >= TIMEOUT_SECS)
+            if capture.audit_failed
+                || (capture.reads_pending > 0 && now - capture.audit_started >= TIMEOUT_SECS)
             {
-                error!("cube mip 0 audit failed or timed out");
+                error!("capture readback failed or timed out");
                 exit.write(AppExit::error());
                 return;
             }
-            if capture.cube_reads_pending > 0 {
+            if capture.reads_pending > 0 {
                 return;
             }
             #[cfg(windows)]
@@ -335,6 +465,7 @@ mod tests {
                 .init_resource::<TerrainStats>()
                 .init_resource::<WaterFollow>()
                 .init_resource::<Assets<Image>>()
+                .init_resource::<Assets<ShaderBuffer>>()
                 .insert_resource(Capture {
                     path: PathBuf::new(),
                     freeze_animation: true,
@@ -343,19 +474,21 @@ mod tests {
                     state,
                     target: Handle::default(),
                     cube_audit: false,
-                    cube_reads_pending: 0,
-                    cube_audit_started: 0.0,
-                    cube_audit_failed: false,
+                    scene_audit: false,
+                    reads_pending: 0,
+                    audit_started: 0.0,
+                    audit_failed: false,
                 })
                 .add_systems(Last, capture.after(ReadySystems));
 
             app.update();
             assert!(app.should_exit().is_none());
-            assert!(app
-                .world()
-                .resource::<WorldReady>()
-                .pending()
-                .contains(&"terrain tiles"));
+            assert!(
+                app.world()
+                    .resource::<WorldReady>()
+                    .pending()
+                    .contains(&"terrain tiles")
+            );
 
             app.world_mut()
                 .resource_mut::<Time<Real>>()

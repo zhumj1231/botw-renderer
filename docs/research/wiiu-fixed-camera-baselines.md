@@ -711,6 +711,68 @@ Local reproduction: `wood-texture-audit/texture-digests.json`,
 `run-tarrey-packed-normal-stock-bindings.ps1`. Originals were
 restored and verified after the experiment.
 
+###### Direct viewer HDR and depth checkpoint
+
+Enable `BOTW_CAPTURE_SCENE=1` with the ordinary fixed baseline
+screenshot command. The viewer exports its main-view RGBA16F and
+D32 together immediately before `game_postfx`. Both use little-endian
+GPU layout, row strides rounded up to 256 bytes, and HDR first.
+The D32 rows follow the final padded HDR row. This capture does not
+require RenderDoc. It is the input to the viewer's HDR post-process,
+before its optional replay overlay, bloom and tone mapping.
+
+The native comparison uses the tone input of E13867 / E12258
+and the earlier class-4 compose result at E12911 / E11236.
+The native renderer and viewer store HDR in different formats
+(R11G11B10F / RGBA16F). Decode both to linear RGB. Select
+native RT0 class 4 and forward-depth agreement within 2 cm
+using the same viewport. The viewer depth comes from this
+capture, and the native depth from the retained G-buffer.
+Depth agreement is consistent with the same opaque surface.
+Other later draws, including particles, can cover that surface.
+
+| Frame | Crop | Matched pixels | Median depth difference (mm) | Viewer minus native linear RGB, median | Native late RGB MAE | Final RGB8 MAE |
+| --- | --- | ---: | ---: | --- | ---: | ---: |
+| 4188 | Right edge | 2638 | 0.324 | +.0291 / +.0230 / +.0154 | .0165 | 13.963 |
+| 12902 | Right edge | 2639 | 0.321 | +.0049 / +.0172 / +.0255 | .0036 | 11.631 |
+| 4188 | Fence | 7552 | 0.404 | +.0163 / +.0159 / +.0081 | .0442 | 10.323 |
+| 12902 | Fence | 7553 | 0.864 | +.0034 / +.0098 / +.0103 | .0281 | 10.943 |
+
+The right-edge bias exists at the tone input. It is bright in all
+three channels during the day and predominantly blue-green at
+night. Native late MAE is the absolute change between the class-4
+compose and tone-input images. Its smaller magnitude bounds the
+native late contribution in this crop, but does not separate the
+viewer's own opaque and late passes. Fence HDR mean red is dominated
+by sparse bright outliers. The highest 1% of signed red errors
+average +32.36 / +31.82 in linear red, while the other 99% average
+−.0412 / −.0737. Use the distribution before fitting the fence
+color to its mean.
+
+Suppress only authored light injection into viewer object receivers.
+The depth selection counts stay the same, and right-edge HDR MAE
+changes .0781 → .0781 by day and .0172 → .0180 by night.
+Fence HDR MAE changes .1621 → .1603 and .1508 → .1505.
+The test keeps the terrain receivers active and neither removes
+the core right-edge bias nor accounts for the fence outliers.
+Local data: `scene-readback-current/scene-readback-scores.json`
+and `scene-readback-no-object-receivers/scene-readback-scores.json`
+under the Tarrey cloud study directory.
+
+For the same depth cohort, suppressing cubemap specular on 4188
+changes right-edge HDR MAE .0781 → .0749 and presented RGB8 MAE
+13.963 → 13.161. Environment MAE rises 8.546 → 8.817.
+Suppressing cubemap diffuse on 12902 changes right-edge HDR MAE
+.0172 → .0076 and presented RGB8 MAE 11.631 → 4.418, while
+environment MAE falls 7.525 → 7.010. The night signed mean reaches
+(−.0046, −.0055, +.0018) before tone mapping. This is a receiver
+ablation with the view's diffuse term removed, rather than a
+replacement model for the original's ambient lighting.
+Compare the native Pre-Shading diffuse and reduced guide on
+the matched wood, then isolate the normalization, direction and
+sky-visibility contribution in the live path. Raw and presented
+night artifacts are in `scene-readback-cube-lobes`.
+
 ###### Cubemap source and receiver ablation
 
 For the Wii U JP v208 captures, export all faces of the published

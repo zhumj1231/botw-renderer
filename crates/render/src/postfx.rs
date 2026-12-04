@@ -37,8 +37,9 @@ use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
+use bevy::render::storage::GpuShaderBuffer;
 use bevy::render::texture::{CachedTexture, GpuImage, TextureCache};
-use bevy::render::view::ViewTarget;
+use bevy::render::view::{ViewDepthTexture, ViewTarget};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 
 use crate::daynight::{Environment, Sky};
@@ -485,6 +486,7 @@ fn game_postfx(
         &DynamicUniformIndex<PostFx>,
         Option<&BloomLevels>,
         Option<&VolumeMaskTextures>,
+        Option<&ViewDepthTexture>,
     )>,
     pipelines: Res<PostFxPipelines>,
     pipeline_cache: Res<PipelineCache>,
@@ -492,10 +494,12 @@ fn game_postfx(
     overlay: Option<Res<overlay::OverlayReplay>>,
     reduced: Option<Res<ReducedFrame>>,
     images: Res<RenderAssets<GpuImage>>,
+    probe: Option<Res<crate::capture::SceneReadback>>,
+    buffers: Res<RenderAssets<GpuShaderBuffer>>,
     queue: Res<RenderQueue>,
     mut ctx: RenderContext,
 ) {
-    let (target, settings, uniform_index, levels, volume) = view.into_inner();
+    let (target, settings, uniform_index, levels, volume, depth) = view.into_inner();
     let Some(uniform) = uniforms.binding() else {
         return;
     };
@@ -522,6 +526,17 @@ fn game_postfx(
         )
     };
 
+    if let Some(probe) = probe
+        && let Some(buffer) = buffers.get(&probe.buffer)
+        && let Some(depth) = depth
+    {
+        probe.copy(
+            ctx.command_encoder(),
+            &buffer.buffer,
+            target.main_texture(),
+            &depth.texture,
+        );
+    }
     let post_process = target.post_process_write();
     let bases = volume
         .zip(reduced.as_deref())
