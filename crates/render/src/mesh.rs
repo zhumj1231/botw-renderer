@@ -124,12 +124,23 @@ pub fn build(
     height_grid: HeightGrid,
     mode: ColorMode,
     clipmap: Option<&HeightClipmap>,
+    excluded_quadrant: Option<usize>,
 ) -> TileMesh {
     let res = height_grid.resolution();
     let half = res / 2;
     let quadrants: [Patch; 4] = std::array::from_fn(|q| {
         let (i0, j0) = ((q & 1) * half, (q >> 1) * half);
-        build_patch(tile, data, height_grid, i0, j0, half, mode, clipmap)
+        build_patch(
+            tile,
+            data,
+            height_grid,
+            i0,
+            j0,
+            half,
+            mode,
+            clipmap,
+            excluded_quadrant == Some(q),
+        )
     });
     let size = tile.world_size();
     let world_origin = Vec2::from(tile.world_min());
@@ -275,6 +286,23 @@ fn build_water_patch(
     })
 }
 
+/// Keep common boundaries in the stock height field.
+fn clipmap_exclusion_weight(position: Vec2, patch_min: Vec2, patch_max: Vec2) -> f32 {
+    const FEATHER_METRES: f32 = 4.0;
+    let edge_distance = (position - patch_min).min(patch_max - position).min_element();
+    (edge_distance / FEATHER_METRES).clamp(0.0, 1.0)
+}
+
+fn exclude_clipmap(stock: f32, base: f32, weight: f32) -> f32 {
+    if weight == 0.0 {
+        stock
+    } else if weight == 1.0 {
+        base
+    } else {
+        stock + (base - stock) * weight
+    }
+}
+
 /// Builds `count × count` quads of the tile's `res × res` grid starting at
 /// grid vertex `(i0, j0)`, plus skirts. Positions are relative to the tile's
 /// minimum corner, so every quadrant of a tile shares one transform.
@@ -287,6 +315,7 @@ fn build_patch(
     count: usize,
     mode: ColorMode,
     clipmap: Option<&HeightClipmap>,
+    exclude: bool,
 ) -> Patch {
     let verts_per_edge = count + 1;
     let size = tile.world_size();
@@ -302,28 +331,42 @@ fn build_patch(
     let mut normals = Vec::with_capacity(positions.capacity());
     let mut colors = Vec::with_capacity(positions.capacity());
     let (mut min_height, mut max_height) = (f32::MAX, f32::MIN);
+    let mut ground_min = f32::MAX;
+    let patch_min = Vec2::new(i0 as f32, j0 as f32) / res as f32 * size;
+    let patch_max = Vec2::new((i0 + count) as f32, (j0 + count) as f32) / res as f32 * size;
 
     for j in j0..=j0 + count {
         for i in i0..=i0 + count {
             let (u, v) = (height_sample(i), height_sample(j));
             let local = Vec2::new(i as f32 / res as f32 * size, j as f32 / res as f32 * size);
-            let sample = |su, sv| {
+            // At shared vertices use the stock normal as well as stock height.
+            let feather = exclude && clipmap_exclusion_weight(local, patch_min, patch_max) > 0.0;
+            let sample_heights = |su, sv| {
                 let base = data.height.sample(su, sv);
-                clipmap.map_or(base, |clipmap| {
-                    let world = origin + local + Vec2::new(su - u, sv - v) * sample_spacing;
-                    clipmap.blend(world, base)
-                })
+                let delta = Vec2::new(su - u, sv - v) * sample_spacing;
+                let stock = clipmap.map_or(base, |clipmap| {
+                    clipmap.blend(origin + local + delta, base)
+                });
+                let height = if feather {
+                    let weight = clipmap_exclusion_weight(local + delta, patch_min, patch_max);
+                    exclude_clipmap(stock, base, weight)
+                } else {
+                    stock
+                };
+                (height, stock)
             };
-            let h = sample(u, v);
+            let (h, stock) = sample_heights(u, v);
             min_height = min_height.min(h);
             max_height = max_height.max(h);
+            // Inherited water culling continues to use the stock terrain.
+            ground_min = ground_min.min(stock);
             // Central differences, one-sided at tile edges (divided by the
             // actual span so edge normals match the neighbour's).
             let (u0, u1) = ((u - 1.0).max(0.0), (u + 1.0).min(last_sample));
             let (v0, v1) = ((v - 1.0).max(0.0), (v + 1.0).min(last_sample));
-            let dhdx = (sample(u1, v) - sample(u0, v))
+            let dhdx = (sample_heights(u1, v).0 - sample_heights(u0, v).0)
                 / ((u1 - u0) * sample_spacing);
-            let dhdz = (sample(u, v1) - sample(u, v0))
+            let dhdz = (sample_heights(u, v1).0 - sample_heights(u, v0).0)
                 / ((v1 - v0) * sample_spacing);
             let normal = Vec3::new(-dhdx, 1.0, -dhdz).normalize();
 
@@ -388,7 +431,6 @@ fn build_patch(
             indices.extend_from_slice(&[t0, t1, s0, s0, t1, s1]);
         }
     }
-    let ground_min = min_height;
     min_height -= skirt_depth;
 
     let mesh = Mesh::new(
@@ -506,6 +548,32 @@ mod tests {
     }
 
     #[test]
+    fn clipmap_exclusion_preserves_edges_and_feathers_to_baked_height() {
+        let min = Vec2::new(0.0, 62.5);
+        let max = Vec2::new(62.5, 125.0);
+        for boundary in [
+            Vec2::new(0.0, 80.0),
+            Vec2::new(62.5, 80.0),
+            Vec2::new(20.0, 62.5),
+            Vec2::new(20.0, 125.0),
+        ] {
+            let weight = clipmap_exclusion_weight(boundary, min, max);
+            assert_eq!(
+                exclude_clipmap(302.5, 301.5, weight).to_bits(),
+                302.5_f32.to_bits()
+            );
+        }
+        let feather = clipmap_exclusion_weight(Vec2::new(2.0, 80.0), min, max);
+        assert_eq!(feather, 0.5);
+        assert_eq!(exclude_clipmap(302.5, 301.5, feather), 302.0);
+        let interior = clipmap_exclusion_weight(Vec2::new(4.0, 80.0), min, max);
+        assert_eq!(
+            exclude_clipmap(302.5, 301.5, interior).to_bits(),
+            301.5_f32.to_bits()
+        );
+    }
+
+    #[test]
     fn game_flow_spans_the_normalized_channel() {
         assert_eq!(game_flow(-32768.0), -1.0);
         assert_eq!(game_flow(32767.0), 1.0);
@@ -518,7 +586,7 @@ mod tests {
         let tile = TileId::from_grid(4, 5, 9).unwrap();
         let data = data(true);
         for mode in [ColorMode::Natural, ColorMode::Materials] {
-            let built = build(tile, &data, None, HeightGrid::EdgeAligned(16), mode, None);
+            let built = build(tile, &data, None, HeightGrid::EdgeAligned(16), mode, None, None);
             for (q, patch) in built.quadrants.iter().enumerate() {
                 let Some(VertexAttributeValues::Float32x3(positions)) =
                     patch.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -547,13 +615,13 @@ mod tests {
         let root = TileId::ROOT;
         let low = (root, Arc::new(flat_water(0.0)));
         assert!(
-            build(tile, &data, Some(low), HeightGrid::EdgeAligned(8), ColorMode::Natural, None)
+            build(tile, &data, Some(low), HeightGrid::EdgeAligned(8), ColorMode::Natural, None, None)
                 .water
                 .iter()
                 .all(Option::is_none)
         );
         let high = (root, Arc::new(flat_water(900.0)));
-        let built = build(tile, &data, Some(high), HeightGrid::EdgeAligned(8), ColorMode::Natural, None);
+        let built = build(tile, &data, Some(high), HeightGrid::EdgeAligned(8), ColorMode::Natural, None, None);
         for patch in &built.water {
             let patch = patch.as_ref().expect("water above the terrain everywhere");
             assert!(patch.water.is_some() && patch.lava.is_none());
@@ -564,7 +632,7 @@ mod tests {
     fn quadrant_edges_agree() {
         let tile = TileId::from_grid(3, 2, 2).unwrap();
         let data = data(false);
-        let built = build(tile, &data, None, HeightGrid::EdgeAligned(8), ColorMode::Natural, None);
+        let built = build(tile, &data, None, HeightGrid::EdgeAligned(8), ColorMode::Natural, None, None);
         let positions = |q: usize| match built.quadrants[q].mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         {
             Some(VertexAttributeValues::Float32x3(p)) => p.clone(),

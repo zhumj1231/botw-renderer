@@ -39,6 +39,7 @@ use bevy::render::render_resource::binding_types::{
 };
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
+use bevy::render::storage::GpuShaderBuffer;
 use bevy::render::texture::GpuImage;
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthTexture, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
@@ -405,6 +406,9 @@ fn follow_frame(
         // nothing (f16 1.0 = 0x3c00).
         let mut color = target(half, COLOR_FORMAT, &[0, 0, 0, 0, 0, 0, 0x00, 0x3c]);
         color.sampler = ImageSampler::linear();
+        if crate::capture::reduced_haze_audit_enabled() {
+            color.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+        }
         reduced.color = images.add(color);
         reduced.full = images.add(target(frame, FULL_FORMAT, &[0, 0]));
         reduced.half = images.add(target(half, HALF_FORMAT, &[0, 0, 0, 0]));
@@ -680,6 +684,8 @@ fn draw_reduced_clouds(
     live_haze: Option<Res<haze_live::LiveHaze>>,
     haze_inputs: haze_live::Inputs,
     mut field_haze: haze_field::ReducedFieldHaze,
+    haze_readback: Option<Res<crate::capture::ReducedHazeReadback>>,
+    storage: Res<RenderAssets<GpuShaderBuffer>>,
     queue: Res<RenderQueue>,
     mut texture_cache: ResMut<TextureCache>,
     mut ctx: RenderContext,
@@ -768,7 +774,17 @@ fn draw_reduced_clouds(
     };
     // The two Camera layers precede the projected Fog01 in the native pass.
     draw_field(HazeStage::DistantFieldHaze, encoder);
+    let readback = haze_readback.as_deref().and_then(|probe| {
+        storage.get(&probe.buffer).map(|buffer| (probe, &buffer.buffer))
+    });
+    let copy_haze_plane = |encoder: &mut CommandEncoder, plane| {
+        if let Some((probe, buffer)) = readback {
+            probe.copy_plane(encoder, buffer, &color.texture, plane);
+        }
+    };
+    copy_haze_plane(encoder, 0);
     draw_field(HazeStage::NearFieldHaze, encoder);
+    copy_haze_plane(encoder, 1);
     if let (Some(haze), Some(volume), Some(postfx)) = (live_haze, volume, postfx) {
         haze.draw(
             encoder,
@@ -784,7 +800,9 @@ fn draw_reduced_clouds(
             postfx.haze_palette,
         );
     }
+    copy_haze_plane(encoder, 2);
     draw_field(HazeStage::FieldHaze, encoder);
+    copy_haze_plane(encoder, 3);
     encoder.pop_debug_group();
 }
 

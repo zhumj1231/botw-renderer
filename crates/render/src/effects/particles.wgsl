@@ -349,6 +349,9 @@ struct Varyings {
 #ifdef BOTW_LIVE_HAZE
     @location(8) projected: vec3<f32>,
 #endif
+#ifdef BOTW_NEAR_HAZE_VERTEX_ANALYZER
+    @location(10) analyzer_height_mix: f32,
+#endif
 }
 
 fn dead() -> Varyings {
@@ -754,6 +757,15 @@ fn vertex(in: Vertex) -> Varyings {
     out.uv2 = slot_uv(2u, texture_corner, age, life, r);
     out.vertex_color = in.color;
     out.normal = n;
+#ifdef BOTW_NEAR_HAZE_VERTEX_ANALYZER
+    // Perspective interpolation of the weight is equivalent to
+    // interpolating the linear mix of the two analyzer colors.
+    var screen_v = 0.5;
+    if abs(out.clip.w) > 1e-6 {
+        screen_v -= 0.5 * out.clip.y / out.clip.w;
+    }
+    out.analyzer_height_mix = 1.0 - saturate((1.0 - screen_v) * 0.7 + 0.15);
+#endif
 
     return out;
 }
@@ -934,8 +946,12 @@ fn camera_field_haze(in: Varyings) -> vec4<f32> {
         discard;
     }
     let color = in.vertex_color.rgb * mix(in.color1.rgb, in.color0.rgb, detail.rgb * detail.rgb);
+#ifdef BOTW_NEAR_HAZE_VERTEX_ANALYZER
+    let height_mix = in.analyzer_height_mix;
+#else
     let screen_v = in.clip.y / f32(textureDimensions(field_haze_depth).y);
     let height_mix = 1.0 - saturate((1.0 - screen_v) * 0.7 + 0.15);
+#endif
 #ifdef BOTW_DISTANT_FIELD_HAZE
     // The distant shader combines analyzer lighting with a directional
     // cube lobe. Approximate the three native fog blends with the shared
@@ -943,7 +959,13 @@ fn camera_field_haze(in: Varyings) -> vec4<f32> {
     let amb = field_ambient(cube_means);
     let light = mix(amb.up, amb.down, height_mix) + dyn.reserved[0].y * cube_at(normalize(in.normal), 0.0);
 #else
+#ifdef BOTW_NEAR_HAZE_CUBE_MIP16
+    // Native PS samples the top level of a 16×16 cube. Logical mip 2
+    // selects that footprint in the viewer's published chain.
+    let light = effect_light(height_mix) + dyn.reserved[0].y * cube_at(normalize(in.normal), 2.0);
+#else
     let light = effect_light(height_mix) + dyn.reserved[0].y * cube_at(normalize(in.normal), 0.0);
+#endif
 #endif
     let look = read_look_at(look_texture, in.world);
     let haze = apply_haze(look, color * light, in.world, normalize(in.world - view.world_position));

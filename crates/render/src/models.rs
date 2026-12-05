@@ -604,6 +604,15 @@ fn fmat_sampler(words: [u32; 3]) -> Result<(bevy::image::ImageSampler, f32), Str
     Ok((sampler, bias))
 }
 
+/// The object shader supports unbiased, non-anisotropic FMAT samplers.
+fn object_sampler(words: &[u32; 3]) -> bool {
+    words[0] & (7 << 19) == 0
+        && words[1] >> 20 == 0
+        && (words[1] & 1023) <= ((words[1] >> 10) & 1023)
+        && words[2] == 0x8000_0000
+        && fmat_sampler(*words).is_ok()
+}
+
 impl CpuFolder {
     fn upload(
         self,
@@ -789,13 +798,9 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&TerrainTextures>) 
             let textures = &info.textures;
             // The object shader currently uses the same unbiased sampler for
             // both UVs and both maps. Preserve legacy sampling for other states.
-            let authored = info.dual_uv_sampler.filter(|words| {
-                words[0] & (7 << 19) == 0
-                    && words[1] >> 20 == 0
-                    && (words[1] & 1023) <= ((words[1] >> 10) & 1023)
-                    && words[2] == 0x8000_0000
-                    && fmat_sampler(*words).is_ok()
-            });
+            let authored = info.dual_uv_sampler.filter(object_sampler);
+            let albedo_sampler = authored.or_else(|| info.albedo_sampler.filter(object_sampler));
+            let normal_sampler = authored.or_else(|| info.normal_sampler.filter(object_sampler));
             // Rocks and cliffs sample a layer of the terrain's material array.
             let terrain_albedo_blend = info.terrain_albedo_blend_layer.filter(|_| {
                 terrain.is_some_and(|textures| textures.blend_albedo)
@@ -813,14 +818,15 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&TerrainTextures>) 
             let albedo = match info.terrain_layer {
                 Some(layer) => albedo_layer(layer),
                 None => texture(
-                    dir, &textures.albedo, authored, &mut image_cache, &mut folder.images,
+                    dir, &textures.albedo, albedo_sampler, &mut image_cache, &mut folder.images,
                 ),
             };
-            let mut sample = |name: &Option<String>| {
-                texture(dir, name, authored, &mut image_cache, &mut folder.images)
-            };
-            let normal = sample(&textures.normal);
-            let gloss = sample(&textures.gloss);
+            let normal = texture(
+                dir, &textures.normal, normal_sampler, &mut image_cache, &mut folder.images,
+            );
+            let gloss = texture(
+                dir, &textures.gloss, normal_sampler, &mut image_cache, &mut folder.images,
+            );
             let mut normal_layer = |layer| {
                 *normal_layer_cache.entry(layer).or_insert_with(|| {
                     let image = texture_layer_image(terrain?.normal_gloss.as_ref()?, layer)?;
@@ -1005,7 +1011,7 @@ fn emission_nits() -> f32 {
 
 /// The material's values (the viewer's `cpu_material`); `albedo` is its
 /// albedo image, if it has one.
-// SI-MAT-01: alpha test and samplers are not the FMAT ones.
+// SI-MAT-01: FMAT albedo sampling is applied separately in load_folder.
 fn cpu_material(info: &MaterialInfo, albedo: Option<usize>) -> CpuMaterial {
     let alpha = match info.alpha() {
         Alpha::Opaque => AlphaMode::Opaque,
@@ -1558,6 +1564,21 @@ fn build_skinned_mesh(shape: &asset_format::model::Shape) -> Option<Mesh> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn static_albedo_sampler_accepts_mirrored_uv_and_rejects_bias() {
+        use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler};
+        let words = [0x0202_1289, 0x000d_0000, 0x8000_0000];
+        assert!(object_sampler(&words));
+        assert!(!object_sampler(&[words[0], words[1] | (64 << 20), words[2]]));
+        let (ImageSampler::Descriptor(sampler), _) = fmat_sampler(words).unwrap() else {
+            panic!("expected an explicit sampler");
+        };
+        assert_eq!(sampler.address_mode_u, ImageAddressMode::MirrorRepeat);
+        assert_eq!(sampler.address_mode_v, ImageAddressMode::MirrorRepeat);
+        assert_eq!(sampler.mipmap_filter, ImageFilterMode::Nearest);
+        assert_eq!(sampler.lod_max_clamp, 13.0);
+    }
 
     #[test]
     fn face_sampler_preserves_mirror_clamp_nearest_mip_and_signed_lod_bias() {

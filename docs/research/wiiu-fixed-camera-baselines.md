@@ -1213,6 +1213,73 @@ for the projection audit. The rain fragment SPIR-V contains no
 `OpKill`, `OpTerminateInvocation` or `OpDemoteToHelperInvocation`.
 Local records: `stone-projection-ab.json` and `stone-projected/`.
 
+The [offline Post-VS audit](../../tools/research/validate_hillside_stone_projection.py)
+reads the handoff ZIP directly. Pixel-center rasterization of the 37
+remapped draws assigns all 147 rain knockout pixels to E3970 within
+1 mm of the captured D32 eye depth. The median error is 0.018 mm and
+the maximum is 0.187 mm. The opposite winding matches zero pixels
+within 1 mm. E3970 is the 3 m cell at world XZ `[3180, -1650]`, with 48
+blocks. It is cell index 10 in both `85916-cells.json` and
+`85916-authored.json`. Compare this cell first in the viewer stone draw.
+The Intel Iris Xe Vulkan run at 1280×720 repeats the depth result
+with only that cell and 1% grass reach. It changes 14 pixels in the
+crop. None intersect the native knockout mask. The stone-free viewer
+surface remains 0.097–0.205 m closer than the native stones across the
+147 pixels. This run omits the registered cloud state. All 9,216 crop
+depths in each Intel run match their archived counterparts within 1 mm.
+The viewer D32 is already closer at field geometry entry E18719. It
+stays bit-identical across the crop up to E19182. Replay snapshots of
+the prior depth-target draws identify E15927 as the last writer on all
+147 pixels. Its index buffer and 6,912-index range, index offset and
+base vertex match the same terrain mesh in E19161. The isolated stone
+draw E19183 writes only the 14 pixels outside the native mask.
+
+The same viewer draw has 576 Post-VS vertices and the same 2,880
+remapped indices as native E3970. Rasterizing each draw with its signed
+viewport, with depth testing disabled, gives 430 native and 310 viewer
+pixels in the crop, with 10 in common. The viewer geometry covers only
+5 of 147 native visible pixels. Rasterizing the viewer's front faces
+reproduces all 14 D32 changes within 0.182 mm eye depth. Both the
+terrain prepass depth and the stone projection require investigation.
+
+Recovered tint and UV fingerprints separate the 37 native draws
+into two shared template prefixes. All eight layer 0/1 draws match
+the default template, including 102 blocks at E4013. All 29 layer 3
+draws match the alternate prefix, including E3970 and the 64-block
+E3985. None of those 64 alternate fingerprints occur in the 256-block
+default template. The viewer currently uses the default template
+for every cell. The observed atlas-layer association leaves the
+native template selector open.
+The clustered roots use the existing five-center distribution, a
+fresh occupancy grid, and the RNG stream after the default template's
+258 candidates. The computed roots match all 561 observed layer 3
+blocks across the 29 draws. The fixture permits `"template": "clustered"`
+on a cell or authored submission. The 64-block E3985 FNV-1a check
+covers root XZ, atlas UV scale and center, and tint.
+
+At the 147 viewer terrain hits, the captured native summary B
+samples sit a median 45 mm below the viewer surface at the same XZ.
+The native no-stone hit differs from the same summary sampler by
+a median −0.9 mm at its own XZ. The 45 mm height difference and the
+median 0.192 m eye-depth difference to the native no-stone hit use
+different coordinates along the same camera rays. Compare the live
+terrain mesh's height source and LOD selection on this tile.
+
+With the clipmap enabled, the isolated clustered fixture writes zero
+crop-depth pixels. Disabling the clipmap without stones lowers native
+no-stone eye-depth MAE at the cohort from 0.185 to 0.016 m. Adding the
+clustered fixture then recovers 140 of 147 pixels occupied by native
+stones, at 8.8 mm eye-depth MAE. It writes 176 additional pixels, of
+which 115 are inside the native E3970 footprint. The crop display MAE
+improves from 8.300 to 7.800 with the clustered fixture when the clipmap
+is removed. The no-stone display control shows a whole-environment
+regression when the clipmap is removed, so the depth result does not
+validate dropping it globally.
+Switching to a 64-step texel-centered terrain grid with the clipmap
+disabled restores the nearer terrain on all 147 pixels and rejects all
+clustered stone writes in the crop. This phase control does not recover
+the original occlusion boundary.
+
 Local evidence in `hillside-ground-owners/` includes
 `compare-blade-summary0-lattice.py`, `blade-summary0-lattice-score.json`,
 `hillside-summary-writers/`, `score-hillside-summary-writer.py`,
@@ -5849,6 +5916,17 @@ The independent object path still shades forward after the class-5
 prepass whereas the original uses the full field G-buffer.
 
 [Day/night dual-layer comparison](../../captures/research-figures/snow-rock-two-material-layers.png).
+
+On the Intel transfer bake, retest only `BOTW_TERRAIN_OBJECT_BLEND=1`
+with the same fixed camera, precise daytime clock, YFog and FieldHaze.
+Leave the normal/gloss experiment disabled. The two-layer albedo
+reduces environment RGB8 MAE from 4.934 to 4.394 at night and from
+6.364 to 5.788 by day. The right-slope crop x=[1120,1280), y=[90,270)
+improves from 7.586 to 4.002 and from 4.051 to 3.465. The foreground
+x=[864,930), y=[672,720) remains at 10.443 and 16.316. The two-layer
+material uses the bake's vertex colors and UV1, with the color-space
+conventions documented in the [glTF 2.0 specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#reference-material-pbrmetallicroughness).
+
 Local reproduction: `render-snow-rock-material-blend.ps1`,
 `score-rock-material-array-ab.py`, `snow-rock-full-material/`, and
 `worker-cliff-normal-verify/report-bevy-basis.json`.

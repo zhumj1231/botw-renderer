@@ -10,9 +10,12 @@
 }
 #import botw::clouds::{CloudParams, cloud_shadow}
 #import botw::look::{read_look, read_look_at, sky_cover, field_wetness_at, haze_terms}
+#ifdef FIELD_HEIGHT_FOG_MIP1
+#import botw::look::{LOOK_NOISE, noise_at_level}
+#endif
 #import botw::deferred_light::{
     FieldSurface, Frame, MainLight, field_footprint, field_ssao, ssao_sample_z, game_frame, scene_depth,
-    main_light_source, receives_main_shadow, field_surface_shadow, field_shadow_depth, field_shadow_range, four_shadow_comparisons,
+    main_light_source, receives_main_shadow, field_surface_shadow, field_shadow_depth, field_shadow_range, four_shadow_comparisons, four_shadow_comparisons_with_offset,
     wet_field, sky_visibility, field_ambient_at, field_ambient_radiance, field_ambient, field_compose,
 }
 #import botw::normal_map::{expand_receiver_normal, expand_receiver_bits}
@@ -257,7 +260,26 @@ fn shade_field(pixel: FieldPixel, visibility: vec4<f32>) -> PreShading {
     let shade = 1.0 - cloud_shadow(cloud_shadow_map, cloud_shadow_sampler, clouds, point);
     let sun = shade * visibility.x;
     let ambient = field_ambient_at(surface, z, visibility.z, open, cube_means);
-    let haze = haze_terms(look, point, -pbr.V);
+    var surface_look = look;
+#ifdef FIELD_ADHOC_CAPTURE_4188
+    // The reduced-cloud pass also reads Look. Use the measured terms only
+    // for the deferred surface.
+    surface_look.adhoc[0].w = 0.1620297;
+    surface_look.adhoc[2].x = 0.7777424;
+#endif
+#ifdef FIELD_HEIGHT_FOG_MIP1
+    // Native PS112 requests level zero through a sampler clamped to one.
+    if surface_look.spare[2].y > 0.5
+        && textureLoad(look_texture, vec2<i32>(2 * LOOK_NOISE - 1, 1), 0).r >= 1.0 {
+        surface_look.spare[2].x = noise_at_level(look_texture, point.xz * 0.001, 1);
+    }
+#endif
+#ifdef FIELD_NATIVE_HEIGHT_FOG_RANGE
+    // The measured Tarrey field records use 20 to 160 metres of drop.
+    surface_look.spare[1].x = 1.0 / 140.0;
+    surface_look.spare[1].y = 20.0;
+#endif
+    let haze = haze_terms(surface_look, point, -pbr.V);
     return PreShading(vec4(sun, wetness, haze.transmission, open), vec4(haze.scattering, 0.0),
         vec4(ambient, 0.0),
 #ifdef FIELD_AMBIENT_AUDIT
@@ -327,7 +349,11 @@ fn expand_shadow(light: MainLight, uv: vec2<f32>, step: vec2<f32>, leaf: bool) -
                 let char_depth = min(1.0 - 0.00001, saturate(coord.z + 0.0015 + 0.05 * T));
                 let depth = select(char_depth, field_shadow_depth(coord.z, cascade), leaf);
                 let layer = i32((*state).depth_texture_base_index + cascade);
+#ifdef FIELD_NATIVE_SHADOW_PCF
+                var visibility = four_shadow_comparisons_with_offset(coord.xy, depth, layer, vec2(0.5 / 720.0));
+#else
                 var visibility = four_shadow_comparisons(coord.xy, depth, layer);
+#endif
                 if leaf && cascade > 0u && visibility < 1.0 {
                     let previous = world_to_directional_light_local(light.index, cascade - 1u, world);
                     if previous.w > 0.0 {

@@ -902,6 +902,11 @@ impl LoadingEnvironment {
     pub fn is_loading(&self) -> bool {
         self.0.is_some()
     }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(pool: &bevy::tasks::TaskPool, pending: bool) -> Self {
+        Self(pending.then(|| pool.spawn(std::future::pending())))
+    }
 }
 
 fn finish_loading(

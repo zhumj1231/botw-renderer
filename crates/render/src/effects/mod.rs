@@ -177,13 +177,17 @@ struct AuthoredEffectProbe {
     #[serde(default)]
     rotation_radians: [f32; 3],
     warm_ticks: u16,
+    random_seed: Option<u32>,
     emission_rate: Option<f32>,
     alpha: Option<f32>,
     life_scale: Option<f32>,
 }
 
 #[derive(Component)]
-pub(super) struct EffectWarmTicks(i32);
+pub(super) struct EffectProbeWarmup {
+    ticks: i32,
+    random_seed: Option<u32>,
+}
 
 /// A persistent effect already active when the map loads.
 #[derive(Component)]
@@ -233,7 +237,10 @@ pub(crate) fn install_authored_effect_probe(
                 ..EffectSet::new(&probe.file, &probe.set)
             },
             transform,
-            EffectWarmTicks(i32::from(probe.warm_ticks)),
+            EffectProbeWarmup {
+                ticks: i32::from(probe.warm_ticks),
+                random_seed: probe.random_seed,
+            },
             Visibility::Inherited,
         ));
     });

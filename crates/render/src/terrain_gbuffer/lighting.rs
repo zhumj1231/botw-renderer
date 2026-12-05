@@ -98,6 +98,8 @@ pub(crate) struct FieldPreshading {
     pub shadow: Option<Handle<Image>>,
     pub expand: Option<Handle<Image>>,
     pub ambient_audit: Option<Handle<Image>>,
+    pub fog_audit: Option<Handle<Image>>,
+    pub preshade_diffuse_audit: Option<Handle<Image>>,
     size: UVec2,
     local_light_test: bool,
     local_light_fixture: bool,
@@ -152,6 +154,12 @@ fn resize_preshading(
     shared.guides = Some(images.add(target(FIELD_GUIDES)));
     shared.shadow = Some(images.add(target(SHADOW)));
     shared.ambient_audit = dump.then(|| images.add(target(TextureFormat::Rgba16Float)));
+    shared.fog_audit = dump.then(|| images.add(target(INDIRECT)));
+    shared.preshade_diffuse_audit = dump.then(|| {
+        let mut image = target(diffuse_format);
+        image.texture_descriptor.usage |= TextureUsages::COPY_DST;
+        images.add(image)
+    });
     shared.expand = foliage_expand_enabled().then(|| {
         images.add(Image::new_target_texture(size.x, size.y, EXPAND, None))
     });
@@ -337,6 +345,23 @@ fn queue_pipelines(
         if super::field_upper_left_enabled() {
             shader_defs.push("FIELD_UPPER_LEFT".into());
         }
+        if name == "expand"
+            && std::env::var_os("BOTW_FIELD_PCF_720").as_deref() == Some("1".as_ref())
+        {
+            shader_defs.push("FIELD_NATIVE_SHADOW_PCF".into());
+        }
+        if matches!(name, "preshade" | "compose") {
+            for (variable, shader_def) in [
+                ("BOTW_FIELD_ADHOC_CAPTURE_4188", "FIELD_ADHOC_CAPTURE_4188"),
+                ("BOTW_FIELD_HEIGHT_FOG_MIP1", "FIELD_HEIGHT_FOG_MIP1"),
+                ("BOTW_FIELD_BLACK_FAR_AMBIENT", "FIELD_BLACK_FAR_AMBIENT"),
+                ("BOTW_FIELD_NATIVE_HEIGHT_FOG_RANGE", "FIELD_NATIVE_HEIGHT_FOG_RANGE"),
+            ] {
+                if std::env::var_os(variable).as_deref() == Some("1".as_ref()) {
+                    shader_defs.push(shader_def.into());
+                }
+            }
+        }
         if name == "compose" && shared.local_light_fixture {
             shader_defs.push(bevy::shader::ShaderDefVal::Bool(
                 "FIELD_LOCAL_LIGHT_SECONDARY".to_owned(),
@@ -449,6 +474,8 @@ pub(super) struct LightingPasses {
     compose_inputs: BindGroup,
     diffuse: TextureView,
     ambient_audit: Option<TextureView>,
+    fog: TextureView,
+    preshade_diffuse_audit: Option<(Texture, Texture)>,
     local_light: Option<LocalLightPass>,
     guides: TextureView,
     shadow: TextureView,
@@ -635,11 +662,31 @@ fn prepare_lighting(
         &cache.get_bind_group_layout(&layouts.pre),
         &pre_inputs,
     );
+    let fog = match &shared.fog_audit {
+        Some(handle) => {
+            let Some(image) = images.get(handle) else { return };
+            if image.texture.size() != out_lit.fog.texture.size() {
+                return;
+            }
+            &image.texture_view
+        }
+        None => &out_lit.fog.default_view,
+    };
+    let preshade_diffuse_audit = match &shared.preshade_diffuse_audit {
+        Some(handle) => {
+            let Some(image) = images.get(handle) else { return };
+            if image.texture.size() != diffuse.texture.size() {
+                return;
+            }
+            Some((diffuse.texture.clone(), image.texture.clone()))
+        }
+        None => None,
+    };
     let mut compose_inputs = base.to_vec();
     compose_inputs.extend(
         BindGroupEntries::with_indices((
             (8, &shadow.texture_view),
-            (9, &out_lit.fog.default_view),
+            (9, fog),
             (10, &diffuse.texture_view),
             (11, &guides.texture_view),
         ))
@@ -692,6 +739,8 @@ fn prepare_lighting(
         compose_inputs,
         diffuse: diffuse.texture_view.clone(),
         ambient_audit,
+        fog: fog.clone(),
+        preshade_diffuse_audit,
         local_light,
         guides: guides.texture_view.clone(),
         shadow: shadow.texture_view.clone(),
@@ -744,6 +793,8 @@ fn draw_lighting(
         compose_inputs,
         diffuse,
         ambient_audit,
+        fog,
+        preshade_diffuse_audit,
         local_light,
         guides,
         shadow,
@@ -773,12 +824,19 @@ fn draw_lighting(
         &[FIELD_CLASS, FIELD_OBJECT_CLASS],
         &[
             color(shadow),
-            color(&out_lit.fog.default_view),
+            color(fog),
             color(diffuse),
             ambient_audit.as_ref().and_then(color),
             color(guides),
         ],
     );
+    if let Some((source, snapshot)) = preshade_diffuse_audit {
+        render.command_encoder().copy_texture_to_texture(
+            source.as_image_copy(),
+            snapshot.as_image_copy(),
+            source.size(),
+        );
+    }
     if let Some(LocalLightPass { pipeline, layer1, lights, synthetic }) = local_light {
         let mut layer0 = color(diffuse).unwrap();
         layer0.ops.load = LoadOp::Load;

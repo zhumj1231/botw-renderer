@@ -115,6 +115,7 @@ usage: render [options]
   --grass-reach <scale>  multiply the grass LOD distances (default 1)
   --terrain-centered-grid <quads>  experiment with texel-centered heights at LOD 7/8
   --terrain-clipmap-height         use the baked near clipmap for fixed-camera terrain and grass
+  --terrain-clipmap-exclude <tile>:<quadrant>  feather out clipmap height on one terrain quadrant (0–3)
   --local-light-test  add synthetic two-layer lighting with --terrain-deferred
   --local-light-fixture <json>  replay a captured sphere light with --terrain-deferred (repeatable)
   --local-light-generated-lut  generate a shared sphere LUT for compatible local-light fixtures
@@ -206,6 +207,7 @@ struct Args {
     grass_reach: f32,
     terrain_centered_grid: Option<u32>,
     terrain_clipmap_height: bool,
+    terrain_clipmap_exclusion: Option<terrain::ClipmapExclusion>,
     screenshot: Option<PathBuf>,
     freeze_animation: bool,
     warm_precipitation: bool,
@@ -256,6 +258,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         grass_reach: 1.0,
         terrain_centered_grid: None,
         terrain_clipmap_height: false,
+        terrain_clipmap_exclusion: None,
         local_light_test: false,
         authored_local_lights: false,
         local_light_occlusion_bake: None,
@@ -474,6 +477,9 @@ fn parse_args() -> Result<Option<Args>, String> {
                 args.terrain_centered_grid = Some(quads);
             }
             "--terrain-clipmap-height" => args.terrain_clipmap_height = true,
+            "--terrain-clipmap-exclude" => {
+                args.terrain_clipmap_exclusion = Some(terrain::ClipmapExclusion::parse(&value()?)?);
+            }
             "--screenshot" => args.screenshot = Some(value()?.into()),
             "--freeze-animation" => args.freeze_animation = true,
             "--warm-precipitation" => args.warm_precipitation = true,
@@ -543,6 +549,9 @@ fn parse_args() -> Result<Option<Args>, String> {
     }
     if args.terrain_clipmap_height && (args.camera.is_none() || args.screenshot.is_none()) {
         return Err("--terrain-clipmap-height requires --camera and --screenshot".into());
+    }
+    if args.terrain_clipmap_exclusion.is_some() && !args.terrain_clipmap_height {
+        return Err("--terrain-clipmap-exclude requires --terrain-clipmap-height".into());
     }
     if args.local_light_test
         && !matches!(args.terrain_gbuffer, Some(terrain_gbuffer::TerrainGBuffer::Lighting))
@@ -1071,6 +1080,7 @@ fn main() -> AppExit {
                     },
                     centered_fine_grid: args.terrain_centered_grid,
                     near_height_clipmap,
+                    clipmap_exclusion: args.terrain_clipmap_exclusion,
                     ..default()
                 },
             },

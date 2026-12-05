@@ -41,6 +41,21 @@ impl SeadRandom {
     }
 }
 
+pub(super) fn gaussian_pair(rng: &mut SeadRandom) -> bevy::math::Vec2 {
+    let mut sample = || {
+        let u = rng.unit();
+        let u = if u == 0.0 { 0.5 } else { u };
+        let v = rng.unit();
+        (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * v).sin()
+    };
+    bevy::math::Vec2::new(sample(), sample())
+}
+
+pub(super) fn cluster_centers() -> [bevy::math::Vec2; 5] {
+    let mut random = SeadRandom::new(0x9876_5432);
+    std::array::from_fn(|_| 0.8 * gaussian_pair(&mut random))
+}
+
 /// One blade of the buffer, as its vertex bytes hold it.
 #[derive(Clone, Copy, Debug)]
 pub struct Blade {

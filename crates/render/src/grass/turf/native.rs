@@ -274,16 +274,6 @@ impl Summary<'_> {
     }
 }
 
-fn gaussian_pair(rng: &mut SeadRandom) -> Vec2 {
-    let mut sample = || {
-        let u = rng.unit();
-        let u = if u == 0.0 { 0.5 } else { u };
-        let v = rng.unit();
-        (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * v).sin()
-    };
-    Vec2::new(sample(), sample())
-}
-
 fn morton_bin(record: &[u8; 6]) -> u8 {
     let [x, z] = [record[0], record[1]].map(|code| (code.saturating_sub(64) / 32).min(3));
     (x & 1) | ((z & 1) << 1) | ((x & 2) << 1) | ((z & 2) << 2)
@@ -294,9 +284,10 @@ pub(super) fn unpack_uv(x: u8, z: u8) -> Vec2 {
 }
 
 pub(super) fn templates() -> [Vec<[u8; 6]>; 2] {
+    use crate::grass::buffer::{cluster_centers, gaussian_pair};
+
     let mut rng = SeadRandom::new(0x0123_4567);
-    let mut cluster_rng = SeadRandom::new(0x9876_5432);
-    let centers: [Vec2; 5] = std::array::from_fn(|_| 0.8 * gaussian_pair(&mut cluster_rng));
+    let centers = cluster_centers();
     [false, true].map(|clustered| {
         let mut accepted = Vec::with_capacity(TEMPLATE_SIZE);
         let mut occupied = [false; 128 * 128];

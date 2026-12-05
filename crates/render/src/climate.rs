@@ -1152,6 +1152,7 @@ fn dampen(
     real: Res<Time>,
     epoch: Option<Res<crate::ready::SceneEpoch>>,
     time: Res<TimeOfDay>,
+    loading: Option<Res<crate::daynight::LoadingEnvironment>>,
     environment: Res<Environment>,
     weather: Res<Weather>,
     mut moisture: ResMut<Moisture>,
@@ -1159,6 +1160,11 @@ fn dampen(
     // A new scene (the next camera of a batch) starts afresh.
     if epoch.is_some_and(|epoch| epoch.is_changed()) {
         moisture.clock = None;
+    }
+    // Start from the authored weather influences. A frozen camera has zero
+    // virtual frame delta, so a chase started on fallback values stays there.
+    if loading.as_deref().is_some_and(crate::daynight::LoadingEnvironment::is_loading) {
+        return;
     }
     let clock = time.day as f32 * 24.0 + time.hours;
     moisture.update(
@@ -1369,6 +1375,36 @@ mod tests {
         set.force(Some(RAIN));
         set.step(RAIN, 1.0, false);
         assert_eq!((set.cloudiness, set.sky.to), (1.0, SKY_OVERCAST));
+    }
+
+    #[test]
+    fn frozen_weather_waits_for_authored_bloom_influences() {
+        use crate::daynight::LoadingEnvironment;
+
+        let pool = bevy::tasks::TaskPoolBuilder::new().num_threads(1).build();
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(TimeOfDay { hours: 4.0, day: 0, speed: 0.0 })
+            .insert_resource(Weather::settled(SNOW))
+            .insert_resource(Environment::fallback())
+            .insert_resource(LoadingEnvironment::for_test(&pool, true))
+            .init_resource::<Moisture>()
+            .add_systems(Update, dampen);
+        app.update();
+        let moisture = app.world().resource::<Moisture>();
+        assert_eq!(moisture.clock, None);
+        assert_eq!((moisture.bloom_threshold, moisture.bloom_intensity), (1.0, 1.0));
+
+        app.world_mut().resource_mut::<Environment>().weather_influences[2] = Influence {
+            bloom_threshold: 0.5,
+            bloom_intensity: 1.25,
+            ..default()
+        };
+        app.insert_resource(LoadingEnvironment::for_test(&pool, false));
+        app.update();
+        let moisture = app.world().resource::<Moisture>();
+        assert_eq!(moisture.clock, Some(4.0));
+        assert_eq!((moisture.bloom_threshold, moisture.bloom_intensity), (0.5, 1.25));
     }
 
     #[test]

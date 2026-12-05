@@ -169,7 +169,7 @@ pub fn run_sets(
         Option<&mut SetRun>,
         Option<&super::FieldHazePlusProbe>,
         Option<&CameraWeatherEffect>,
-        Option<&super::EffectWarmTicks>,
+        Option<&super::EffectProbeWarmup>,
         Option<&super::InitiallyBurningEffect>,
     )>,
     draws: Query<&EmitterDraw>,
@@ -209,7 +209,9 @@ pub fn run_sets(
     uploads.0.clear();
     let env = stream_out_env(&mut runtime, grass_wind.as_deref(), frames);
     let (mut emitter_count, mut particle_count) = (0, 0);
-    for (entity, set, transform, run, field_haze_probe, camera_effect, warm_ticks, burning) in &mut sets {
+    for (entity, set, transform, run, field_haze_probe, camera_effect, probe_warmup, burning) in
+        &mut sets
+    {
         let camera_precipitation =
             matches!(camera_effect, Some(CameraWeatherEffect::Precipitation));
         let warm_camera_effect = camera_effect.is_some() && warm_precipitation.is_some();
@@ -258,7 +260,7 @@ pub fn run_sets(
             let warmup = mask_warmup
                 .map(|(ticks, _)| ticks)
                 .or_else(|| haze_warmup.map(|(ticks, _, _)| ticks))
-                .or_else(|| warm_ticks.map(|ticks| ticks.0))
+                .or_else(|| probe_warmup.map(|probe| probe.ticks))
                 .or_else(|| {
                     should_warm.then(|| {
                         file.file.sets[index]
@@ -274,8 +276,12 @@ pub fn run_sets(
                 .emitters
                 .iter()
                 .any(|emitter| emitter.params.custom_switches[1] & 0x40 != 0);
-            let mut burn_random = frozen_burn.map(|burn| SeadRandom::new(burn.0));
-            let random = burn_random.as_mut().unwrap_or(&mut runtime.random);
+            // Explicit probe seeds keep A/B captures independent of asynchronous effect loads.
+            let seed = probe_warmup
+                .and_then(|probe| probe.random_seed)
+                .or_else(|| frozen_burn.map(|burn| burn.0));
+            let mut local_random = seed.map(SeadRandom::new);
+            let random = local_random.as_mut().unwrap_or(&mut runtime.random);
             let set_random = random.next();
             let mut params = set_params(set, field_haze_probe, camera_effect);
             if let Some((_, seed)) = mask_warmup {

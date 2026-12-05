@@ -8,6 +8,7 @@ param(
     [ValidateSet(4188, 12902, 78333, 85916, 133790, 142924)] [int[]] $Frame = @(4188, 12902, 78333, 85916, 133790, 142924),
     [ValidateSet('registered', 'stock')] [string] $Mode = 'registered',
     [string] $RenderDocCmd,
+    [ValidateRange(1, 86400)] [int] $RendererTimeoutSeconds = 480,
     [switch] $WarmPrecipitation,
     [switch] $ObservedMoisture,
     [switch] $CubeTerrainDiffuse,
@@ -33,6 +34,61 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (!$RenderDocCmd -and !$PSBoundParameters.ContainsKey('RendererTimeoutSeconds') -and $env:BOTW_RENDERER_TIMEOUT_SECS) {
+    $configuredTimeout = 0
+    if (![int]::TryParse($env:BOTW_RENDERER_TIMEOUT_SECS, [ref] $configuredTimeout) -or
+        $configuredTimeout -lt 1 -or $configuredTimeout -gt 86400) {
+        throw 'BOTW_RENDERER_TIMEOUT_SECS must be an integer from 1 to 86400.'
+    }
+    $RendererTimeoutSeconds = $configuredTimeout
+}
+
+function Invoke-DirectBaselineRenderer {
+    param([string] $Executable, [string[]] $Arguments, [string] $LogDirectory, [int] $FrameId, [int] $TimeoutSeconds)
+
+    # Quote Windows arguments, doubling backslashes before embedded and closing quotes.
+    $commandLine = ($Arguments | ForEach-Object {
+        '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+    }) -join ' '
+    $attempt = [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $stdout = Join-Path $LogDirectory "$FrameId-$attempt.out.log"
+    $stderr = Join-Path $LogDirectory "$FrameId-$attempt.err.log"
+    if ($stdout.Length -ge 260 -or $stderr.Length -ge 260) {
+        throw "Renderer log path is too long. Use a shorter output directory than $LogDirectory."
+    }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $process = Start-Process -FilePath $Executable -ArgumentList $commandLine `
+        -WorkingDirectory (Get-Location).ProviderPath -WindowStyle Hidden `
+        -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+    try {
+        # Keep the original process handle until cleanup finishes.
+        $null = $process.Handle
+        Write-Host "Renderer PID $($process.Id), timeout ${TimeoutSeconds}s, logs $stdout and $stderr"
+        while ($true) {
+            $remaining = [Math]::Max(0, 1000 * $TimeoutSeconds - $clock.ElapsedMilliseconds)
+            if ($process.WaitForExit([int] [Math]::Min(250, $remaining))) {
+                return [pscustomobject] @{ ExitCode = $process.ExitCode; TimedOut = $false; Stdout = $stdout; Stderr = $stderr }
+            }
+            if ($remaining -eq 0) {
+                Write-Warning "Renderer PID $($process.Id) reached its wall-clock deadline."
+                return [pscustomobject] @{ ExitCode = 124; TimedOut = $true; Stdout = $stdout; Stderr = $stderr }
+            }
+        }
+    } finally {
+        try {
+            if (!$process.HasExited) {
+                try { $process.Kill() } catch { if (!$process.HasExited) { throw } }
+                if (!$process.WaitForExit(10000)) {
+                    throw "Could not confirm exit of owned renderer PID $($process.Id)."
+                }
+                Write-Host "Confirmed exit of owned renderer PID $($process.Id)."
+            }
+        } finally {
+            $process.Dispose()
+        }
+    }
+}
+
 if ($LocalLightOcclusionBake -and !$AuthoredLocalLights) {
     throw '-LocalLightOcclusionBake requires -AuthoredLocalLights.'
 }
@@ -240,12 +296,19 @@ try {
         Write-Host "Rendering $frameLabel frame $id ($($case.Time), $($case.Weather)) using $($case.Assets)"
         if ($launcher) {
             & $launcher capture -w -c $stem -d (Split-Path -Parent $rendererPath) $rendererPath @renderArgs --renderdoc
+            $rendererExit = $LASTEXITCODE
         } else {
-            & $rendererPath @renderArgs
+            $rendererResult = Invoke-DirectBaselineRenderer -Executable $rendererPath -Arguments $renderArgs `
+                -LogDirectory $out -FrameId $id -TimeoutSeconds $RendererTimeoutSeconds
+            if ($rendererResult.TimedOut) {
+                # The helper reports status 124. The baseline runner propagates a terminating PowerShell error.
+                throw "Renderer deadline reached for frame $id (status $($rendererResult.ExitCode)). Logs: $($rendererResult.Stdout) and $($rendererResult.Stderr)."
+            }
+            $rendererExit = $rendererResult.ExitCode
         }
-        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $shot) -or
+        if ($rendererExit -ne 0 -or !(Test-Path -LiteralPath $shot) -or
             ($launcher -and !(Test-Path -LiteralPath $rdc))) {
-            throw "Renderer exited with code $LASTEXITCODE or lacked a required artifact for frame $id."
+            throw "Renderer exited with code $rendererExit or lacked a required artifact for frame $id."
         }
         Get-Item -LiteralPath $shot
         if ($launcher) { Get-Item -LiteralPath $rdc }

@@ -49,6 +49,7 @@ pub struct TerrainSettings {
     /// Optional texel-centered grid on the two finest levels.
     pub centered_fine_grid: Option<u32>,
     pub near_height_clipmap: Option<Arc<crate::heights::HeightClipmap>>,
+    pub(crate) clipmap_exclusion: Option<ClipmapExclusion>,
     /// Split a tile when the camera is closer than `world_size × split_factor`.
     pub split_factor: f32,
     pub max_lod: u8,
@@ -66,6 +67,7 @@ impl Default for TerrainSettings {
             mesh_resolution: 64,
             centered_fine_grid: None,
             near_height_clipmap: None,
+            clipmap_exclusion: None,
             split_factor: 2.0,
             max_lod: MAX_LOD,
             max_loads_in_flight: 12,
@@ -73,6 +75,28 @@ impl Default for TerrainSettings {
             color_mode: ColorMode::default(),
             cube_shading: CubeTerrainShading::Field,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClipmapExclusion {
+    tile: TileId,
+    quadrant: usize,
+}
+
+impl ClipmapExclusion {
+    pub(crate) fn parse(value: &str) -> Result<Self, String> {
+        let invalid = || "--terrain-clipmap-exclude needs <tile>:<quadrant 0–3>".to_owned();
+        let (tile, quadrant) = value.split_once(':').ok_or_else(invalid)?;
+        let tile = TileId::parse_stem(tile).ok_or_else(invalid)?;
+        let quadrant = match quadrant {
+            "0" => 0,
+            "1" => 1,
+            "2" => 2,
+            "3" => 3,
+            _ => return Err(invalid()),
+        };
+        Ok(Self { tile, quadrant })
     }
 }
 
@@ -435,6 +459,10 @@ fn update_tiles(
         };
         let mode = settings.color_mode;
         let clipmap = settings.near_height_clipmap.clone();
+        let excluded_quadrant = settings
+            .clipmap_exclusion
+            .filter(|exclusion| exclusion.tile == tile)
+            .map(|exclusion| exclusion.quadrant);
         let inherited = match tile.parent().and_then(|parent| stream.tiles.get(&parent)) {
             Some(Slot::Ready { water, .. }) => water.clone(),
             _ => None,
@@ -445,7 +473,15 @@ fn update_tiles(
             };
             let own = data.water.take();
             let water = own.map(|w| (tile, Arc::new(w))).or(inherited);
-            Ok(Some(mesh::build(tile, &data, water, grid, mode, clipmap.as_deref())))
+            Ok(Some(mesh::build(
+                tile,
+                &data,
+                water,
+                grid,
+                mode,
+                clipmap.as_deref(),
+                excluded_quadrant,
+            )))
         });
         stream.tiles.insert(tile, Slot::Loading(task));
     }
@@ -531,6 +567,26 @@ fn distance_to_tile(eye: Vec3, tile: TileId, min_height: f32, max_height: f32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_clipmap_exclusion() {
+        assert_eq!(
+            ClipmapExclusion::parse("5700001B49:2").unwrap(),
+            ClipmapExclusion {
+                tile: TileId::new(7, 0x1B49).unwrap(),
+                quadrant: 2,
+            }
+        );
+        for invalid in [
+            "5700001B49",
+            "5700001B49:4",
+            "5700001B49:2:0",
+            "5900001B49:2",
+            "not-a-tile:2",
+        ] {
+            assert!(ClipmapExclusion::parse(invalid).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn distance_is_zero_inside_and_grows_outside() {

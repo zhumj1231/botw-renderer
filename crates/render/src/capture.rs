@@ -60,16 +60,23 @@ impl Plugin for CapturePlugin {
             freeze_animation: self.freeze_animation,
             cube_face: self.cube_face,
             settled_frames: 0,
+            readiness_timeout_secs: std::env::var("BOTW_CAPTURE_READY_TIMEOUT_SECS")
+                .ok()
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .unwrap_or(TIMEOUT_SECS),
             state: State::Waiting,
             target: Handle::default(),
             cube_audit: cube_audit_enabled(),
             field_audit: field_audit_enabled(),
             scene_audit: std::env::var_os("BOTW_CAPTURE_SCENE").as_deref() == Some("1".as_ref()),
+            reduced_haze_audit: reduced_haze_audit_enabled(),
             reads_pending: 0,
             audit_started: 0.0,
             audit_failed: false,
         })
         .add_plugins(ExtractResourcePlugin::<SceneReadback>::default())
+        .add_plugins(ExtractResourcePlugin::<ReducedHazeReadback>::default())
         .add_systems(PostStartup, render_offscreen)
         .add_systems(Last, capture.after(ReadySystems));
         #[cfg(windows)]
@@ -88,7 +95,7 @@ const MIN_SECS: f32 = 3.0;
 /// Frames drawn after loading before the shot; their mean frame time is
 /// logged (the overlay's FPS is a smoothed value of the same frames).
 const MEASURED_FRAMES: u32 = 300;
-/// Wall-clock limit for each readiness wait.
+/// Default wall-clock limit for capture waits.
 const TIMEOUT_SECS: f64 = 120.0;
 
 #[derive(Resource)]
@@ -97,12 +104,14 @@ struct Capture {
     freeze_animation: bool,
     cube_face: Option<u8>,
     settled_frames: u32,
+    readiness_timeout_secs: f64,
     state: State,
     /// What the main view draws into.
     target: Handle<Image>,
     cube_audit: bool,
     field_audit: bool,
     scene_audit: bool,
+    reduced_haze_audit: bool,
     reads_pending: u8,
     audit_started: f64,
     audit_failed: bool,
@@ -114,6 +123,10 @@ pub(crate) fn cube_audit_enabled() -> bool {
 
 pub(crate) fn field_audit_enabled() -> bool {
     std::env::var_os("BOTW_CAPTURE_FIELD").as_deref() == Some("1".as_ref())
+}
+
+pub(crate) fn reduced_haze_audit_enabled() -> bool {
+    std::env::var_os("BOTW_CAPTURE_REDUCED_HAZE").as_deref() == Some("1".as_ref())
 }
 
 fn read_image(
@@ -248,6 +261,53 @@ impl SceneReadback {
     }
 }
 
+/// ReducedBuffer RGBA16F planes in drawing order: before camera near haze,
+/// after camera near haze, after Fog01, and after the field haze.
+#[derive(Resource, ExtractResource, Clone)]
+pub(crate) struct ReducedHazeReadback {
+    pub(crate) buffer: Handle<ShaderBuffer>,
+    size: Extent3d,
+}
+
+impl ReducedHazeReadback {
+    fn row_pitch(&self) -> u32 {
+        (self.size.width * 8).next_multiple_of(256)
+    }
+
+    fn plane_bytes(&self) -> u64 {
+        u64::from(self.row_pitch()) * u64::from(self.size.height)
+    }
+
+    pub(crate) fn copy_plane(
+        &self,
+        encoder: &mut CommandEncoder,
+        buffer: &bevy::render::render_resource::Buffer,
+        texture: &Texture,
+        plane: u64,
+    ) {
+        if texture.format() != TextureFormat::Rgba16Float
+            || texture.size() != self.size
+            || texture.sample_count() != 1
+            || !texture.usage().contains(TextureUsages::COPY_SRC)
+        {
+            error_once!("reduced haze readback: expected a single-sample RGBA16F copy source");
+            return;
+        }
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer,
+                layout: TexelCopyBufferLayout {
+                    offset: plane * self.plane_bytes(),
+                    bytes_per_row: Some(self.row_pitch()),
+                    rows_per_image: None,
+                },
+            },
+            self.size,
+        );
+    }
+}
+
 /// Points the main view (and the overlay) at an image of the window's size.
 fn render_offscreen(
     mut commands: Commands,
@@ -331,7 +391,7 @@ fn capture(
             if ready {
                 capture.state = State::Measuring(0, now);
                 follow.interval = WaterFollow::default().interval;
-            } else if now >= TIMEOUT_SECS {
+            } else if now >= capture.readiness_timeout_secs {
                 error!(
                     "capture: readiness timed out; pending {:?}",
                     world.pending()
@@ -395,11 +455,37 @@ fn capture(
                 );
                 commands.insert_resource(scene);
             }
+            if capture.reduced_haze_audit {
+                let frame = images.get(&capture.target).unwrap().texture_descriptor.size;
+                let half = crate::clouds::reduced::reduced_size(UVec2::new(frame.width, frame.height));
+                let mut probe = ReducedHazeReadback {
+                    buffer: Handle::default(),
+                    size: Extent3d {
+                        width: half.x,
+                        height: half.y,
+                        depth_or_array_layers: 1,
+                    },
+                };
+                let bytes = (probe.plane_bytes() * 4) as usize;
+                probe.buffer =
+                    buffers.add(ShaderBuffer::with_size(bytes, RenderAssetUsages::all()));
+                let path = capture.path.with_extension("reduced-haze.rgba16f");
+                read_attachment(
+                    &mut commands,
+                    &mut capture,
+                    Readback::buffer(probe.buffer.clone()),
+                    path,
+                    bytes,
+                );
+                commands.insert_resource(probe);
+            }
             if capture.field_audit {
                 let start = (|| {
                     let field = field.as_ref().ok_or("requires deferred field lighting")?;
                     for (label, handle) in [
                         ("field-diffuse", &field.diffuse),
+                        ("field-preshade-diffuse", &field.preshade_diffuse_audit),
+                        ("field-fog", &field.fog_audit),
                         ("field-guides", &field.guides),
                         ("field-shadow", &field.shadow),
                         ("field-ambient", &field.ambient_audit),
@@ -507,11 +593,13 @@ mod tests {
                     freeze_animation: true,
                     cube_face: None,
                     settled_frames: 0,
+                    readiness_timeout_secs: TIMEOUT_SECS,
                     state,
                     target: Handle::default(),
                     cube_audit: false,
                     field_audit: false,
                     scene_audit: false,
+                    reduced_haze_audit: false,
                     reads_pending: 0,
                     audit_started: 0.0,
                     audit_failed: false,

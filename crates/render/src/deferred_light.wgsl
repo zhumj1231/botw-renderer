@@ -278,6 +278,10 @@ fn field_shadow_range(light_index: u32) -> f32 {
 
 fn four_shadow_comparisons(uv: vec2<f32>, depth: f32, layer: i32) -> f32 {
     let half_texel = 0.5 / vec2<f32>(textureDimensions(view_bindings::directional_shadow_textures));
+    return four_shadow_comparisons_with_offset(uv, depth, layer, half_texel);
+}
+
+fn four_shadow_comparisons_with_offset(uv: vec2<f32>, depth: f32, layer: i32, half_texel: vec2<f32>) -> f32 {
     return 0.25 * (
         sample_shadow_map_hardware(uv + half_texel, depth, layer) +
         sample_shadow_map_hardware(uv - half_texel, depth, layer) +
@@ -506,9 +510,16 @@ fn field_ambient_at(s: FieldSurface, z: f32, ao: f32, vis: f32, means: texture_2
     let x = saturate(saturate(sat + 0.1 * (1.0 - vis)) + occluded);
     let c_sat = M + (cn - M) * amb_in.sat_scale * pow(x, amb_in.sat) / max(sat, 1e-6);
     let near = c_sat * amb_in.scale * (1.0 + vis) * 0.5 * (1.0 - occluded);
+    let far_weight = saturate(0.01 * z - 0.5);
+#ifdef FIELD_BLACK_FAR_AMBIENT
+    // The 4188 PS112 surface capture binds a black far ambient texture.
+    if view.viewport.z != view.viewport.w {
+        return near * (1.0 - far_weight);
+    }
+#endif
     let hemi = mix(amb_in.up, amb_in.down, (1.0 - N.y) * 0.5);
     // SI-LGT-10: sky occlusion, ambient tint and specular terms simplified.
-    return mix(near, hemi, saturate(0.01 * z - 0.5));
+    return mix(near, hemi, far_weight);
 }
 
 struct FieldFootprint {

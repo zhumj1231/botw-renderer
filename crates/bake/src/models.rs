@@ -901,6 +901,9 @@ fn bake_material(
                 None => game_texture(&image),
             }
         })?;
+        if !skinned && dual_uv.is_none() && mask.is_none() && info.textures.albedo.is_some() {
+            info.albedo_sampler = sampler_words(material, "_a0");
+        }
     }
     if let Some(n) = material.sampler_texture("_n0") {
         let preserve_ordinary_gloss = !skinned
@@ -928,6 +931,9 @@ fn bake_material(
             Some(image) => textures.get(&format!("{n}.nrm"), || normal_map_texture(&image))?,
             None => None,
         };
+        if !skinned && dual_uv.is_none() && info.textures.normal.is_some() {
+            info.normal_sampler = sampler_words(material, "_n0");
+        }
     }
     // Placed objects' gloss, for the field's lighting: the blue of shader
     // slot `_s0` where it holds the normal map (the characters' comes from
@@ -1114,14 +1120,15 @@ fn dual_uv_srt(material: &Material) -> Option<TextureSrt> {
     })
 }
 
+fn sampler_words(material: &Material, name: &str) -> Option<[u32; 3]> {
+    material
+        .samplers
+        .iter()
+        .find_map(|(sampler, words)| (sampler == name).then_some(*words))
+}
+
 fn dual_uv_sampler(material: &Material) -> Option<[u32; 3]> {
-    let words = |slot| {
-        let (name, _) = material.slot_texture(slot)?;
-        material
-            .samplers
-            .iter()
-            .find_map(|(sampler, words)| (sampler == name).then_some(*words))
-    };
+    let words = |slot| sampler_words(material, material.slot_texture(slot)?.0);
     let first = words(0)?;
     (1..4).all(|slot| words(slot) == Some(first)).then_some(first)
 }

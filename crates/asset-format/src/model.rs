@@ -166,6 +166,12 @@ pub struct MaterialInfo {
     /// GX2 sampler words shared by the four dual-UV sample sites.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dual_uv_sampler: Option<[u32; 3]>,
+    /// GX2 sampler words for an ordinary static albedo texture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub albedo_sampler: Option<[u32; 3]>,
+    /// GX2 sampler words for an ordinary static normal texture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub normal_sampler: Option<[u32; 3]>,
     /// The colour without an albedo texture (`Material::albedo_constant`).
     pub albedo_constant: Option<[f32; 3]>,
     /// Malice (`Material::is_malice`): the game supplies its colour.
@@ -719,6 +725,8 @@ mod tests {
                 translation: [0.0; 2],
             }),
             dual_uv_sampler: Some([0x0202_1280, 0x000d_0000, 0x8000_0000]),
+            albedo_sampler: Some([0x0202_1289, 0x000d_0000, 0x8000_0000]),
+            normal_sampler: Some([0x0202_1280, 0x000d_0000, 0x8000_0000]),
             transmission: true,
             casts_shadows: true,
             look: MaterialLook {

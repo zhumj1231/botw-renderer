@@ -16,21 +16,32 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, TextureViewDescriptor, TextureViewDimension};
 use serde::Deserialize;
 
-use super::buffer::SeadRandom;
+use super::buffer::{SeadRandom, cluster_centers, gaussian_pair};
 use crate::heights::HeightSampler;
 
 pub(crate) const SHADER: Handle<Shader> = uuid_handle!("07360a48-e30f-414e-8b45-e1f67a3ed3e7");
 const CAPACITY: usize = 256;
 const TEXEL_METRES: f32 = 0.375;
+const TEMPLATE_SEED: u32 = 0x4123_4567;
 
 #[derive(Component)]
 pub(crate) struct StoneGeometry;
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StoneTemplate {
+    #[default]
+    Default,
+    Clustered,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cell {
     origin: [f32; 2],
     blocks: usize,
+    #[serde(default)]
+    template: StoneTemplate,
     shape: [f32; 3],
     size: [f32; 3],
     sink: f32,
@@ -54,6 +65,8 @@ enum State {
 struct Submission {
     origin: [f32; 2],
     blocks: usize,
+    #[serde(default)]
+    template: StoneTemplate,
     sink: f32,
     rt0_green: f32,
 }
@@ -88,6 +101,7 @@ fn authored_cells(
             Ok(Cell {
                 origin: cell.origin,
                 blocks: cell.blocks,
+                template: cell.template,
                 shape: profile.shape,
                 size: profile.size,
                 sink: cell.sink,
@@ -212,8 +226,8 @@ struct Stone {
     uv_center: Vec2,
 }
 
-fn template() -> Vec<Stone> {
-    let mut random = SeadRandom::new(0x4123_4567);
+fn generate_template(random: &mut SeadRandom, template: StoneTemplate) -> Vec<Stone> {
+    let centers = matches!(template, StoneTemplate::Clustered).then(cluster_centers);
     let mut seen = [false; 128 * 128];
     let mut stones = Vec::with_capacity(CAPACITY);
     let sample = |rng: &mut SeadRandom| {
@@ -224,17 +238,25 @@ fn template() -> Vec<Stone> {
         ((0.5 + n / 6.0).clamp(0.0, 1.0) * 255.0) as u8
     };
     while stones.len() < CAPACITY {
-        random.below(1);
-        let [x, z] = [sample(&mut random), sample(&mut random)];
+        let [x, z] = if let Some(centers) = &centers {
+            let center = centers[random.below(centers.len() as u32) as usize];
+            let local = 0.5 * gaussian_pair(random) + center;
+            ((local * (1.0 / 6.0) + 0.5).clamp(Vec2::ZERO, Vec2::ONE) * 255.0)
+                .to_array()
+                .map(|value| value as u8)
+        } else {
+            random.below(1);
+            [sample(random), sample(random)]
+        };
         random.unit();
         random.unit();
         let radius = (63 + random.below(192)) as f32 / 255.0;
         let byte = |rng: &mut SeadRandom| rng.below(255) as f32 / 255.0;
-        let uv_scale = byte(&mut random);
-        let tint = byte(&mut random);
-        let uv_center = Vec2::new(byte(&mut random), byte(&mut random));
+        let uv_scale = byte(random);
+        let tint = byte(random);
+        let uv_center = Vec2::new(byte(random), byte(random));
         random.below(1);
-        let random_size = std::array::from_fn(|_| byte(&mut random));
+        let random_size = std::array::from_fn(|_| byte(random));
         let key = usize::from(x & 127) + usize::from(z & 127) * 128;
         if !std::mem::replace(&mut seen[key], true) {
             stones.push(Stone {
@@ -281,7 +303,10 @@ fn stone_indices(base: u32) -> impl Iterator<Item = u32> {
 }
 
 fn make_mesh(cells: &[Cell], heights: &HeightSampler) -> Result<Mesh, String> {
-    let template = template();
+    // Each template starts with an empty occupancy grid and continues the same RNG stream.
+    let mut random = SeadRandom::new(TEMPLATE_SEED);
+    let default = generate_template(&mut random, StoneTemplate::Default);
+    let clustered = generate_template(&mut random, StoneTemplate::Clustered);
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     let mut colors = Vec::new();
@@ -314,6 +339,10 @@ fn make_mesh(cells: &[Cell], heights: &HeightSampler) -> Result<Mesh, String> {
         Some((raw_to_world(world_to_raw(s.z)), Vec3::new(s.x, ny, s.y)))
     };
     for cell in cells {
+        let template = match cell.template {
+            StoneTemplate::Default => &default,
+            StoneTemplate::Clustered => &clustered,
+        };
         for stone in &template[..cell.blocks] {
             let base = positions.len() as u32;
             let tint =
@@ -365,7 +394,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generated_template_matches_full_native_readback() {
+    fn generated_templates_match_native_readbacks() {
         let hash = |bytes: Vec<u8>| {
             bytes.into_iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, v| {
                 (h ^ u64::from(v)).wrapping_mul(0x100000001b3)
@@ -373,7 +402,8 @@ mod tests {
         };
         let pack = |v: f32| (255.0 * v).round() as u8;
         let mut bytes = Vec::new();
-        for stone in template() {
+        let mut random = SeadRandom::new(TEMPLATE_SEED);
+        for stone in generate_template(&mut random, StoneTemplate::Default) {
             let [x, z] = ((stone.root + 0.5) * 0.5).to_array().map(pack);
             for (n, variation) in AXES.into_iter().zip(stone.random_size) {
                 bytes.extend([
@@ -399,5 +429,23 @@ mod tests {
         // JP v208, Tarrey 4188 E5195, 256 blocks.
         assert_eq!(hash(bytes), 0x4267_5648_e470_26b9);
         assert_eq!(hash(indices), 0x1ce9_c44f_6fc2_11d5);
+
+        let clustered = generate_template(&mut random, StoneTemplate::Clustered)
+            .into_iter()
+            .take(64)
+            .flat_map(|stone| {
+                let [x, z] = ((stone.root + 0.5) * 0.5).to_array().map(pack);
+                [
+                    x,
+                    z,
+                    pack(stone.uv_scale),
+                    pack(stone.tint),
+                    pack(stone.uv_center.x),
+                    pack(stone.uv_center.y),
+                ]
+            })
+            .collect();
+        // Hillside 85916 E3985, 64 blocks, roots and UV/tint fingerprints.
+        assert_eq!(hash(clustered), 0x7846_c85d_6ba3_00e9);
     }
 }

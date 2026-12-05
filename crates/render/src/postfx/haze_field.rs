@@ -112,6 +112,12 @@ fn queue_pipeline(
         }
         if stage == HazeStage::NearFieldHaze {
             defs.push("BOTW_NEAR_FIELD_HAZE_VERTEX".into());
+            if std::env::var_os("BOTW_NEAR_HAZE_CUBE_MIP16").as_deref() == Some("1".as_ref()) {
+                defs.push("BOTW_NEAR_HAZE_CUBE_MIP16".into());
+            }
+            if std::env::var_os("BOTW_NEAR_HAZE_VERTEX_ANALYZER").as_deref() == Some("1".as_ref()) {
+                defs.push("BOTW_NEAR_HAZE_VERTEX_ANALYZER".into());
+            }
         }
         if stage == HazeStage::DistantFieldHaze {
             defs.push("BOTW_DISTANT_FIELD_HAZE".into());
