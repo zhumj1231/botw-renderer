@@ -37,7 +37,7 @@
 
 use bevy::asset::{load_internal_asset, uuid_handle};
 use bevy::camera::Exposure;
-use bevy::camera::visibility::NoFrustumCulling;
+use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::light::{NotShadowCaster, NotShadowReceiver, light_consts};
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{DistanceFog, FogFalloff, MaterialPipeline, MaterialPipelineKey};
@@ -529,7 +529,9 @@ impl Material for SkyHazeMaterial {
 }
 
 #[derive(Component)]
-struct SkyHazeDome;
+struct SkyHazeDome {
+    environment_capture: bool,
+}
 
 fn spawn_sky_haze(
     mut commands: Commands,
@@ -537,22 +539,35 @@ fn spawn_sky_haze(
     mut materials: ResMut<Assets<SkyHazeMaterial>>,
     look: Option<Res<LookTexture>>,
 ) {
-    commands.spawn((
-        Name::new("sky haze"),
-        SkyHazeDome,
-        Mesh3d(meshes.add(Sphere::new(DOME_RADIUS).mesh().uv(48, 24))),
-        MeshMaterial3d(materials.add(SkyHazeMaterial {
-            params: SkyHazeParams::default(),
-            look: look.map(|look| look.0.clone()).unwrap_or_default(),
-        })),
-        Transform::default(),
-        NoFrustumCulling,
-        NotShadowCaster,
-        NotShadowReceiver,
-        // The game draws its sky and clouds into the cube map (the
-        // callback `FUN_0340b6cc`, docs/research/wiiu-deferred-shading.md).
-        crate::cubemap::in_cube_map(),
-    ));
+    let mesh = meshes.add(Sphere::new(DOME_RADIUS).mesh().uv(48, 24));
+    let look = look.map(|look| look.0.clone()).unwrap_or_default();
+    let mut spawn = |layers, environment_capture| {
+        commands.spawn((
+            Name::new("sky haze"),
+            SkyHazeDome { environment_capture },
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(materials.add(SkyHazeMaterial {
+                params: SkyHazeParams {
+                    sun: Vec3::ZERO.extend(1.0),
+                    ..default()
+                },
+                look: look.clone(),
+            })),
+            Transform::default(),
+            NoFrustumCulling,
+            NotShadowCaster,
+            NotShadowReceiver,
+            layers,
+        ));
+    };
+    if std::env::var_os("BOTW_CUBE_SKY_AMPLIFIER").as_deref() == Some("1".as_ref()) {
+        // The native environment-capture callback uses the authored sky
+        // amplifier. Keep the main-view material independent of that value.
+        spawn(RenderLayers::layer(0), false);
+        spawn(RenderLayers::layer(crate::cubemap::CUBE_LAYER), true);
+    } else {
+        spawn(crate::cubemap::in_cube_map(), false);
+    }
 }
 
 /// The cameras and the fog they have, if any.
@@ -574,7 +589,7 @@ fn update_haze(
     sky: Option<Res<Sky>>,
     environment: Option<Res<Environment>>,
     mut cameras: FogCameras,
-    mut domes: Query<(&mut Transform, &MeshMaterial3d<SkyHazeMaterial>), With<SkyHazeDome>>,
+    mut domes: Query<(&mut Transform, &MeshMaterial3d<SkyHazeMaterial>, &SkyHazeDome)>,
     mut materials: ResMut<Assets<SkyHazeMaterial>>,
     moisture: Res<Moisture>,
     height_fog_experiment: Res<HeightFogExperiment>,
@@ -659,35 +674,36 @@ fn update_haze(
         if look.adhoc != adhoc {
             look.adhoc = adhoc;
         }
-        let Ok((mut transform, material)) = domes.single_mut() else {
-            continue;
-        };
-        if transform.translation != camera.translation() {
-            transform.translation = camera.translation();
-        }
         let params = SkyHazeParams {
             color: haze.color.extend(haze.max),
             glow: (haze.glow * haze.light).extend(haze.glow_exponent),
             light: sky.towards_light.extend(haze.sky_fade),
-            sun: sky.towards_sun.extend(0.0),
+            sun: sky.towards_sun.extend(1.0),
             halo: haze.halo.extend(0.0),
             band: haze.band.extend(0.0),
             ground: dome.ground,
             fog_color: dome.fog_color.extend(0.0),
             fog: dome.fog,
         };
-        // Only a changed material is re-extracted and re-bound.
-        if materials
-            .get(&material.0)
-            .is_some_and(|m| m.params != params)
-            && let Some(mut material) = materials.get_mut(&material.0)
-        {
-            debug!(
-                "sky dome inputs: ground {:?}, fog color {:?}, fog {:?}, light {:?}, scale {:?}",
-                params.ground, params.fog_color, params.fog, params.light,
-                sky_lut.0.is_some().then_some(haze.sky_table)
-            );
-            material.params = params;
+        for (mut transform, material, dome) in &mut domes {
+            if transform.translation != camera.translation() {
+                transform.translation = camera.translation();
+            }
+            let mut params = params.clone();
+            if dome.environment_capture {
+                params.sun.w = environment.renderer.sky.env_map_amplifier;
+            }
+            // Only a changed material is re-extracted and re-bound.
+            if materials.get(&material.0).is_some_and(|m| m.params != params)
+                && let Some(mut material) = materials.get_mut(&material.0)
+            {
+                debug!(
+                    "sky dome inputs: ground {:?}, fog color {:?}, fog {:?}, light {:?}, LUT scale {:?}, amplifier {}",
+                    params.ground, params.fog_color, params.fog, params.light,
+                    sky_lut.0.is_some().then_some(haze.sky_table), params.sun.w
+                );
+                material.params = params;
+            }
         }
     }
 }

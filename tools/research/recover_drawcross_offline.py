@@ -35,6 +35,7 @@ class Bindings:
 
 
 TARREY = Bindings("9028", "9029", 10429120, "29026", "29027", "1320", "1321", 189, 22, 19)
+HILLSIDE = Bindings("9093", "9094", 3674816, "47755", "47756", "1321", "1320", 189, 23, 20)
 SNOW = Bindings("9093", "9094", 9386688, "47755", "1494557", "1321", "1320", 166, 20, 18)
 
 
@@ -42,7 +43,7 @@ SNOW = Bindings("9093", "9094", 9386688, "47755", "1494557", "1321", "1320", 166
 class Frame:
     command: str
     first: int
-    full: int
+    full: int | None
     last: int
     submit: int
     shader_pipeline: int
@@ -53,6 +54,8 @@ class Frame:
 FRAMES = {
     4188: Frame("285", 14997, 15039, 15561, 17648, 4242, 10188),
     12902: Frame("249", 12690, 12732, 13254, 14363, 3856, 8663),
+    78333: Frame("389", 15189, None, 15752, 16121, 2955, 9544, HILLSIDE),
+    85916: Frame("429", 12708, None, 13271, 15999, 2573, 8760, HILLSIDE),
     133790: Frame("337", 12200, 12200, 12695, 19323, 2183, 6797, SNOW),
     142924: Frame("273", 11459, 11459, 11954, 18519, 2108, 6634, SNOW),
 }
@@ -153,7 +156,8 @@ def scan(xml, frame):
     verify(usages == {VBO: 147, expected.index_buffer: 64, UBO: 16}, "Unexpected DrawCross buffer usages")
     verify(len(draws) == expected.draws and (draws[0][0], draws[-1][0]) == (frame.first, frame.last),
            "Unexpected draw interval")
-    verify([draw[0] for draw in draws if draw[1] == 3456] == [frame.full], "Unexpected full-template anchor")
+    expected_full = [] if frame.full is None else [frame.full]
+    verify([draw[0] for draw in draws if draw[1] == 3456] == expected_full, "Unexpected full-template anchor")
     verify(any(item.text == frame.command for item in chunks[frame.submit].iter("ResourceId")),
            "Command buffer is not present in expected submission")
     verify(not any(start < expected.vertex_offset + VERTEX_BYTES and start + size > expected.vertex_offset
@@ -254,7 +258,7 @@ def recover(archive, frame, chunks, writes, draws):
             offset += cardinality
         else:
             raise ValueError(f"No matching Morton bin at draw {chunk}")
-    verify((full, len(tiles), len(partial)) == (1, expected.tiles, expected.partial_tiles),
+    verify((full, len(tiles), len(partial)) == (int(frame.full is not None), expected.tiles, expected.partial_tiles),
            "Unexpected full/total/partial tile counts")
     return {"wind": wind, "near_fade": near_fade, "tiles": list(tiles.values())}
 

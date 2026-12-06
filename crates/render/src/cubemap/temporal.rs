@@ -10,8 +10,11 @@ use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::texture_2d;
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice};
+use bevy::render::storage::GpuShaderBuffer;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
+
+use crate::capture::{CUBE_AUDIT_MIP, CUBE_AUDIT_ROW_PITCH, CubeMipReadback};
 
 use super::native_filter::NativeFilterState;
 use super::{CubeFrame, FACE_SIZE};
@@ -37,7 +40,10 @@ pub(super) fn install(app: &mut App, native_filter: bool) {
         published: default(),
         format,
     })
-    .add_plugins(ExtractResourcePlugin::<TemporalTargets>::default());
+    .add_plugins((
+        ExtractResourcePlugin::<TemporalTargets>::default(),
+        ExtractResourcePlugin::<CubeMipReadback>::default(),
+    ));
     app.sub_app_mut(RenderApp)
         .insert_resource(PublishFormat(format))
         .add_systems(RenderStartup, init_pipeline)
@@ -51,8 +57,40 @@ pub(super) fn install(app: &mut App, native_filter: bool) {
                     .in_set(PublishCube)
                     .after(filtering_system)
                     .before(RenderSystems::Render),
+                copy_published_mip
+                    .after(PublishCube)
+                    .before(RenderSystems::Render)
+                    .run_if(resource_exists::<CubeMipReadback>),
             ),
         );
+}
+
+fn copy_published_mip(
+    targets: Res<TemporalTargets>,
+    probe: Res<CubeMipReadback>,
+    images: Res<RenderAssets<GpuImage>>,
+    buffers: Res<RenderAssets<GpuShaderBuffer>>,
+    mut ctx: RenderContext,
+) {
+    let (Some(published), Some(buffer)) =
+        (images.get(&targets.published), buffers.get(&probe.buffer))
+    else {
+        return;
+    };
+    let mut source = published.texture.as_image_copy();
+    source.mip_level = CUBE_AUDIT_MIP;
+    ctx.command_encoder().copy_texture_to_buffer(
+        source,
+        TexelCopyBufferInfo {
+            buffer: &buffer.buffer,
+            layout: TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(CUBE_AUDIT_ROW_PITCH),
+                rows_per_image: Some(probe.size.height),
+            },
+        },
+        probe.size,
+    );
 }
 
 #[derive(Resource, Clone, ExtractResource)]

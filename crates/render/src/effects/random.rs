@@ -30,6 +30,10 @@ impl SeadRandom {
         Self(state)
     }
 
+    pub(super) const fn state(&self) -> [u32; 4] {
+        self.0
+    }
+
     pub fn next(&mut self) -> u32 {
         let [x, y, z, w] = self.0;
         let t = x ^ (x << 11);

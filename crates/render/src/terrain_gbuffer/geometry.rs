@@ -15,6 +15,7 @@ use bevy::render::mesh::{
     allocator::{MeshAllocator, MeshBufferSlice},
 };
 use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_phase::TrackedRenderPass;
 use bevy::render::render_resource::{
     binding_types::{texture_2d, uniform_buffer},
     *,
@@ -48,6 +49,7 @@ pub(super) enum FieldKind {
     Terrain,
     CrossCard,
     Stone,
+    PriorStone,
     Turf,
     LiveBlade,
     LiveCard,
@@ -174,10 +176,15 @@ impl SpecializedMeshPipeline for FieldGeometry {
                 attributes.push(Mesh::ATTRIBUTE_UV_0.at_shader_location(4));
                 (&turf::SHADER, "BOTW_TURF_GBUFFER", None)
             }
-            FieldKind::Stone => {
+            FieldKind::Stone | FieldKind::PriorStone => {
                 attributes.push(Mesh::ATTRIBUTE_UV_0.at_shader_location(4));
                 attributes.push(Mesh::ATTRIBUTE_TANGENT.at_shader_location(5));
-                (&stone::SHADER, "BOTW_STONE_GBUFFER", Some(Face::Back))
+                let mode = if kind == FieldKind::PriorStone {
+                    "BOTW_STONE_PRIOR"
+                } else {
+                    "BOTW_STONE_GBUFFER"
+                };
+                (&stone::SHADER, mode, Some(Face::Back))
             }
             FieldKind::LiveBlade | FieldKind::LiveCard => {
                 attributes[2] = Mesh::ATTRIBUTE_UV_0.at_shader_location(2);
@@ -214,11 +221,32 @@ impl SpecializedMeshPipeline for FieldGeometry {
             defs.push("BOTW_TERRAIN_OBJECT_OVERLAP".into());
             bindings.push(self.prior.clone());
         }
+        let (fragment, targets) = if kind == FieldKind::PriorStone {
+            (
+                "prior_fragment",
+                vec![
+                    target(ALBEDO_FORMAT),
+                    target(NORMAL_FORMAT),
+                    target(TextureFormat::R32Float),
+                ],
+            )
+        } else {
+            (
+                "gbuffer_fragment",
+                vec![
+                    target(CLASS_FORMAT),
+                    target(ALBEDO_FORMAT),
+                    None,
+                    target(NORMAL_FORMAT),
+                ],
+            )
+        };
         Ok(RenderPipelineDescriptor {
             label: Some(
                 match kind {
                     FieldKind::Turf => "field_gbuffer_turf",
                     FieldKind::Stone => "field_gbuffer_stone",
+                    FieldKind::PriorStone => "field_prior_stone",
                     FieldKind::LiveBlade => "field_gbuffer_grass_blade",
                     FieldKind::LiveCard => "field_gbuffer_grass_card",
                     _ => "field_gbuffer_geometry",
@@ -235,14 +263,9 @@ impl SpecializedMeshPipeline for FieldGeometry {
             },
             fragment: Some(FragmentState {
                 shader: shader.clone(),
-                entry_point: Some("gbuffer_fragment".into()),
+                entry_point: Some(fragment.into()),
                 shader_defs: defs,
-                targets: vec![
-                    target(CLASS_FORMAT),
-                    target(ALBEDO_FORMAT),
-                    None,
-                    target(NORMAL_FORMAT),
-                ],
+                targets,
                 ..default()
             }),
             primitive: PrimitiveState {
@@ -274,11 +297,85 @@ pub(super) struct SceneGeometry<'w> {
 struct TileDraw<'a> {
     kind: FieldKind,
     pipeline: &'a RenderPipeline,
+    prior_pipeline: Option<&'a RenderPipeline>,
     material: &'a BindGroup,
     vertices: MeshBufferSlice<'a>,
     indices: Option<(MeshBufferSlice<'a>, IndexFormat, u32)>,
     vertex_count: u32,
     instance: u32,
+}
+
+impl<'a> TileDraw<'a> {
+    fn draw_mesh(&self, pass: &mut TrackedRenderPass<'a>) {
+        pass.set_vertex_buffer(0, self.vertices.buffer.slice(..));
+        let instance = self.instance..self.instance + 1;
+        if let Some((indices, index_format, count)) = &self.indices {
+            pass.set_index_buffer(indices.buffer.slice(..), *index_format);
+            pass.draw_indexed(
+                indices.range.start..indices.range.start + *count,
+                self.vertices.range.start as i32,
+                instance,
+            );
+        } else {
+            pass.draw(
+                self.vertices.range.start..self.vertices.range.start + self.vertex_count,
+                instance,
+            );
+        }
+    }
+}
+
+fn draw_stone_prior<'a>(
+    render: &mut RenderContext,
+    targets: &mut PriorTargets,
+    draws: &[TileDraw<'a>],
+    bindings: &'a BindGroup,
+    view_offset: u32,
+    offsets: &'a Buffer,
+) {
+    let has_stone = draws.iter().any(|draw| draw.prior_pipeline.is_some());
+    if targets.ready && !has_stone {
+        return;
+    }
+    let attachment = |view| {
+        let mut attachment = color(view);
+        if targets.ready {
+            attachment.as_mut().unwrap().ops.load = LoadOp::Load;
+        }
+        attachment
+    };
+    let mut pass = render.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("prior DrawStone"),
+        color_attachments: &[
+            attachment(&targets.albedo.default_view),
+            attachment(&targets.normal.default_view),
+            attachment(&targets.eye_depth.default_view),
+        ],
+        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+            view: &targets.depth.default_view,
+            depth_ops: Some(Operations {
+                load: if targets.ready {
+                    LoadOp::Load
+                } else {
+                    LoadOp::Clear(0.0)
+                },
+                store: StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
+        ..default()
+    });
+    for draw in draws {
+        if let Some(program) = draw.prior_pipeline {
+            pass.set_render_pipeline(program);
+            pass.set_bind_group(0, bindings, &[view_offset]);
+            pass.set_bind_group(1, draw.material, &[]);
+            pass.set_vertex_buffer(1, offsets.slice(..));
+            draw.draw_mesh(&mut pass);
+        }
+    }
+    drop(pass);
+    targets.ready = true;
 }
 
 pub(super) struct Batch {
@@ -305,7 +402,7 @@ pub(super) fn draw_geometry(
             &ViewPrepassTextures,
             &ViewUniformOffset,
             &RenderVisibleEntities,
-            Option<&PriorTargets>,
+            Option<&mut PriorTargets>,
         ),
         With<TerrainGBuffer>,
     >,
@@ -319,13 +416,15 @@ pub(super) fn draw_geometry(
     mut batch: Local<Batch>,
     live_grass: Option<Res<LiveGrassGeometry>>,
 ) {
-    let (mut out, depth, prepass, offset, visible, prior) = view.into_inner();
+    let (mut out, depth, prepass, offset, visible, mut prior) = view.into_inner();
+    let batch = &mut *batch;
     out.geometry_ready = false;
     let (Some(view_binding), Some(visible)) = (views.uniforms.binding(), visible.get::<Mesh3d>())
     else {
         return;
     };
-    let prior = prior.filter(|targets| targets.ready);
+    let include_stone = prior.as_ref().is_some_and(|targets| targets.include_stone);
+    let use_prior = include_stone || prior.as_ref().is_some_and(|targets| targets.ready);
     batch.offsets.clear();
     let mut draws = Vec::new();
     // A GPU-culled tile is outside the list this pass can draw.
@@ -365,7 +464,7 @@ pub(super) fn draw_geometry(
             (
                 layout.clone(),
                 kind,
-                prior.is_some() && kind == FieldKind::Terrain,
+                use_prior && kind == FieldKind::Terrain,
             ),
             &mesh.layout,
         ) else {
@@ -373,6 +472,22 @@ pub(super) fn draw_geometry(
         };
         let Some(pipeline) = cache.get_render_pipeline(pipeline) else {
             continue;
+        };
+        let prior_pipeline = if include_stone && kind == FieldKind::Stone {
+            let Ok(id) = batch.pipelines.specialize(
+                &cache,
+                &field,
+                (layout.clone(), FieldKind::PriorStone, false),
+                &mesh.layout,
+            ) else {
+                continue;
+            };
+            let Some(program) = cache.get_render_pipeline(id) else {
+                continue;
+            };
+            Some(program)
+        } else {
+            None
         };
         let indices = match mesh.buffer_info {
             RenderMeshBufferInfo::Indexed {
@@ -389,6 +504,7 @@ pub(super) fn draw_geometry(
         draws.push(TileDraw {
             kind,
             pipeline,
+            prior_pipeline,
             material: material_group,
             vertices,
             indices,
@@ -402,7 +518,21 @@ pub(super) fn draw_geometry(
         &cache.get_bind_group_layout(&field.view),
         &BindGroupEntries::single(view_binding),
     );
-    let prior_material = prior.map(|targets| {
+    batch.offsets.write_buffer(&device, &queue);
+    let Some(offsets) = batch.offsets.buffer() else {
+        return;
+    };
+    if let Some(targets) = prior.as_mut().filter(|targets| targets.include_stone) {
+        draw_stone_prior(
+            &mut render,
+            targets,
+            &draws,
+            &bindings,
+            offset.offset,
+            offsets,
+        );
+    }
+    let prior_material = prior.filter(|targets| targets.ready).map(|targets| {
         device.create_bind_group(
             "terrain_previous_object_material",
             &cache.get_bind_group_layout(&field.prior),
@@ -413,7 +543,6 @@ pub(super) fn draw_geometry(
             )),
         )
     });
-    batch.offsets.write_buffer(&device, &queue);
     let geometry_ready = !draws.is_empty() && draws.len() == visible_tiles;
     if live_grass.is_some() && !geometry_ready {
         // Leave opaque depth untouched while the forward route owns the scene.
@@ -457,9 +586,6 @@ pub(super) fn draw_geometry(
         }),
         ..default()
     });
-    let Some(offsets) = batch.offsets.buffer() else {
-        return;
-    };
     pass.set_vertex_buffer(1, offsets.slice(..));
     for draw in draws {
         pass.set_render_pipeline(draw.pipeline);
@@ -470,21 +596,7 @@ pub(super) fn draw_geometry(
         {
             pass.set_bind_group(2, material, &[]);
         }
-        pass.set_vertex_buffer(0, draw.vertices.buffer.slice(..));
-        let instance = draw.instance..draw.instance + 1;
-        if let Some((indices, index_format, count)) = draw.indices {
-            pass.set_index_buffer(indices.buffer.slice(..), index_format);
-            pass.draw_indexed(
-                indices.range.start..indices.range.start + count,
-                draw.vertices.range.start as i32,
-                instance,
-            );
-        } else {
-            pass.draw(
-                draw.vertices.range.start..draw.vertices.range.start + draw.vertex_count,
-                instance,
-            );
-        }
+        draw.draw_mesh(&mut pass);
     }
     drop(pass);
     if writes_depth && let Some(sampled) = &prepass.depth {

@@ -4,7 +4,6 @@ mod geometry;
 mod late_ao;
 mod lighting;
 mod prior_objects;
-pub(crate) use lighting::FieldPreshading;
 use bevy::asset::{load_internal_asset, uuid_handle};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
@@ -18,6 +17,8 @@ use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::texture::{CachedTexture, TextureCache};
 use bevy::render::view::ViewTarget;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
+pub(crate) use lighting::FieldPreshading;
+pub(crate) use prior_objects::PriorTargets;
 
 const SHADER: Handle<Shader> = uuid_handle!("11c705a1-1393-44f5-a5d1-b2992d663941");
 pub const FIELD_CLASS: u8 = 4;
@@ -215,7 +216,7 @@ fn init_pipelines(
 }
 
 #[derive(Component)]
-struct Targets {
+pub(crate) struct Targets {
     class: CachedTexture,
     albedo: CachedTexture,
     normal: CachedTexture,
@@ -225,6 +226,16 @@ struct Targets {
     lighting: Option<lighting::LightingTargets>,
     geometry_ready: bool,
     lighting_passes: Option<lighting::LightingPasses>,
+}
+
+impl Targets {
+    pub(crate) fn capture_attachments(&self) -> Option<[&Texture; 3]> {
+        self.geometry_ready.then_some([
+            &self.class.texture,
+            &self.albedo.texture,
+            &self.normal.texture,
+        ])
+    }
 }
 
 fn prepare_targets(
@@ -241,6 +252,15 @@ fn prepare_targets(
             ..full
         };
         let mut get = |label, format, size| {
+            let mut usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
+            if crate::capture::gbuffer_audit_enabled()
+                && matches!(
+                    label,
+                    "terrain_gbuffer_rt0" | "terrain_gbuffer_rt1" | "terrain_gbuffer_rt3"
+                )
+            {
+                usage |= TextureUsages::COPY_SRC;
+            }
             cache.get(
                 &device,
                 TextureDescriptor {
@@ -250,7 +270,7 @@ fn prepare_targets(
                     sample_count: 1,
                     dimension: TextureDimension::D2,
                     format,
-                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    usage,
                     view_formats: &[],
                 },
             )

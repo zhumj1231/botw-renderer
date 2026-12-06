@@ -15,7 +15,7 @@ use asset_format::env::{
     CloudLayer, CloudTextureNumbers, DensitySpot, PaletteCloud, SkyCloudLayer, SkyClouds, Sway,
 };
 use bevy::asset::{RenderAssetUsages, load_internal_asset, uuid_handle};
-use bevy::camera::visibility::NoFrustumCulling;
+use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::ecs::system::SystemParam;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -1175,6 +1175,11 @@ impl Material for CloudMaterial {
     ) -> Result<(), SpecializedMeshPipelineError> {
         // Seen from inside.
         descriptor.primitive.cull_mode = None;
+        if std::env::var_os("BOTW_CUBE_CLOUD_NATIVE_FOOTPRINT").as_deref() == Some("1".as_ref())
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader_defs.push("CUBE_CLOUD_NATIVE_FOOTPRINT".into());
+        }
         Ok(())
     }
 }
@@ -1189,6 +1194,15 @@ fn spawn_clouds(
     shadows: Res<CloudShadows>,
     mut materials: ResMut<Assets<CloudMaterial>>,
 ) {
+    // Keep the dome material feeding the reduced main view and its shadow
+    // projector during a cubemap capture with the cloud draw disabled.
+    let cube_layers = if std::env::var_os("BOTW_CAPTURE_CUBE_WITHOUT_CLOUDS").as_deref()
+        == Some("1".as_ref())
+    {
+        RenderLayers::none()
+    } else {
+        RenderLayers::layer(crate::cubemap::CUBE_LAYER)
+    };
     let material = materials.add(CloudMaterial {
         noise: shadows.noise.clone(),
         params: shadows.params.clone(),
@@ -1215,7 +1229,7 @@ fn spawn_clouds(
         // The game draws its sky and clouds into the cube map (the
         // callback `FUN_0340b6cc`, docs/research/wiiu-deferred-shading.md);
         // the main camera's go through the reduced buffer (`reduced.rs`).
-        bevy::camera::visibility::RenderLayers::layer(crate::cubemap::CUBE_LAYER),
+        cube_layers,
     ));
 }
 

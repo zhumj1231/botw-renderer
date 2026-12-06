@@ -11,12 +11,12 @@
 #import botw::clouds::{CloudParams, cloud_shadow}
 #import botw::look::{read_look, read_look_at, sky_cover, field_wetness_at, haze_terms}
 #ifdef FIELD_HEIGHT_FOG_MIP1
-#import botw::look::{LOOK_NOISE, noise_at_level}
+#import botw::look::authored_height_fog_look
 #endif
 #import botw::deferred_light::{
     FieldSurface, Frame, MainLight, field_footprint, field_ssao, ssao_sample_z, game_frame, scene_depth,
     main_light_source, receives_main_shadow, field_surface_shadow, field_shadow_depth, field_shadow_range, four_shadow_comparisons, four_shadow_comparisons_with_offset,
-    wet_field, sky_visibility, field_ambient_at, field_ambient_radiance, field_ambient, field_compose,
+    wet_field, sky_visibility, field_ambient_at, field_ambient_radiance, field_ambient, field_compose, field_compose_component,
 }
 #import botw::normal_map::{expand_receiver_normal, expand_receiver_bits}
 
@@ -268,11 +268,7 @@ fn shade_field(pixel: FieldPixel, visibility: vec4<f32>) -> PreShading {
     surface_look.adhoc[2].x = 0.7777424;
 #endif
 #ifdef FIELD_HEIGHT_FOG_MIP1
-    // Native PS112 requests level zero through a sampler clamped to one.
-    if surface_look.spare[2].y > 0.5
-        && textureLoad(look_texture, vec2<i32>(2 * LOOK_NOISE - 1, 1), 0).r >= 1.0 {
-        surface_look.spare[2].x = noise_at_level(look_texture, point.xz * 0.001, 1);
-    }
+    surface_look = authored_height_fog_look(look_texture, surface_look, point);
 #endif
 #ifdef FIELD_NATIVE_HEIGHT_FOG_RANGE
     // The measured Tarrey field records use 20 to 160 metres of drop.
@@ -490,6 +486,14 @@ fn compose(in: FieldVertexOutput) -> @location(0) vec4<f32> {
     }
     let look = read_look_at(look_texture, pixel.pbr.world_position.xyz);
     let surface = wet_field(pixel.surface, -pixel.pbr.V, vec2(shadow.y, look.weather[0].y));
-    let lit = field_compose(pixel.pbr, surface, pixel.frame, light, shadow.x, diffuse, shadow.w, look.weather[0].w);
+#ifdef FIELD_DIRECT_ONLY
+    let direct = field_compose_component(pixel.pbr, surface, pixel.frame, light, shadow.x, diffuse, shadow.w, look.weather[0].w, 2u);
+    return vec4(direct * shadow.z, 1.0);
+#else
+    var lit = field_compose(pixel.pbr, surface, pixel.frame, light, shadow.x, diffuse, shadow.w, look.weather[0].w);
+#ifdef FIELD_OMIT_DIRECT
+    lit -= field_compose_component(pixel.pbr, surface, pixel.frame, light, shadow.x, diffuse, shadow.w, look.weather[0].w, 2u);
+#endif
     return main_pass_post_lighting_processing(pixel.pbr, vec4((lit + local_light_secondary) * shadow.z + fog, 1.0));
+#endif
 }

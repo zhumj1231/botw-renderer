@@ -264,9 +264,19 @@ fn channel(t: vec4<f32>, pick: f32) -> f32 {
 
 // PS 449's x and w of the noise texture (T2) and its blend (T3) at `uv`,
 // blended by `mCloudTexBlendRate`: T2 + (T3 − T2)·rate.
+fn sample_cloud_texture(tex: texture_2d<f32>, filter_sampler: sampler, uv: vec2<f32>) -> vec4<f32> {
+#ifdef CUBE_CLOUD_NATIVE_FOOTPRINT
+    // Match the nominal footprint of the 64-square recorded cube draw on
+    // the 256-square cube face while keeping the actual output grid fixed.
+    return textureSampleBias(tex, filter_sampler, uv, 2.0);
+#else
+    return textureSample(tex, filter_sampler, uv);
+#endif
+}
+
 fn noise_xw(noise: texture_2d<f32>, noise_blend: texture_2d<f32>, lit: CloudLayerLight, uv: vec2<f32>, rate: f32) -> vec2<f32> {
-    let t2 = textureSample(noise, noise_mirror_sampler, uv);
-    let t3 = textureSample(noise_blend, noise_mirror_sampler, uv);
+    let t2 = sample_cloud_texture(noise, noise_mirror_sampler, uv);
+    let t3 = sample_cloud_texture(noise_blend, noise_mirror_sampler, uv);
     let a = vec2(channel(t2, lit.channel_x.z), channel(t2, lit.channel_w.z));
     let b = vec2(channel(t3, lit.channel_x.w), channel(t3, lit.channel_w.w));
     return mix(a, b, rate);
@@ -315,13 +325,13 @@ fn game_textures(
     let at = uv + warp * (blend - 0.5);
     let at_e = uv_e + warp * (blend_e - 0.5);
     let here = mix(
-        channel(textureSample(base, cloud_sampler, at), lit.channel_x.x),
-        channel(textureSample(base_blend, cloud_sampler, at), lit.channel_x.y),
+        channel(sample_cloud_texture(base, cloud_sampler, at), lit.channel_x.x),
+        channel(sample_cloud_texture(base_blend, cloud_sampler, at), lit.channel_x.y),
         rate,
     );
     let there = mix(
-        channel(textureSample(base, cloud_sampler, at_e), lit.channel_x.x),
-        channel(textureSample(base_blend, cloud_sampler, at_e), lit.channel_x.y),
+        channel(sample_cloud_texture(base, cloud_sampler, at_e), lit.channel_x.x),
+        channel(sample_cloud_texture(base_blend, cloud_sampler, at_e), lit.channel_x.y),
         rate,
     );
     let sides = 6.0 * (d.x * n_e.y + d.y * n_e.z) + 2.0 * (d.x * n_e.x + d.y * n_e.w);

@@ -36,7 +36,7 @@ use bevy::render::render_resource::{
     AsBindGroup, Extent3d, FragmentState, RenderPipelineDescriptor, ShaderType,
     SpecializedMeshPipelineError, TextureDimension, TextureFormat, VertexFormat,
 };
-use bevy::shader::ShaderRef;
+use bevy::shader::{ShaderDefVal, ShaderRef};
 
 use crate::clouds::{CloudParams, CloudShadows};
 use crate::deferred_light::{CubeMean, SsaoNoise};
@@ -250,13 +250,84 @@ impl MaterialExtension for ObjectShading {
         }
         if !prepass
             && key.mesh_key.contains(MeshPipelineKey::NORMAL_PREPASS)
+            && std::env::var_os("BOTW_OBJECT_HEIGHT_FOG_MIP1").as_deref() == Some("1".as_ref())
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("FIELD_OBJECT_HEIGHT_FOG_MIP1".into());
+        }
+        if !prepass
+            && key.mesh_key.contains(MeshPipelineKey::NORMAL_PREPASS)
             && foliage_expand_enabled()
             && let Some(fragment) = &mut descriptor.fragment
         {
             fragment.shader_defs.push("FIELD_FOLIAGE_EXPAND".into());
         }
+        if !prepass
+            && transmitting_foliage_cascades_enabled()
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment
+                .shader_defs
+                .push("FIELD_TRANSMITTING_FOLIAGE_CASCADES".into());
+        }
+        if !prepass
+            && let Some(mode) = foliage_air_probe()
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment
+                .shader_defs
+                .push(ShaderDefVal::UInt("FIELD_FOLIAGE_AIR_PROBE".into(), mode));
+        }
+        if !prepass
+            && let Some(mode) = object_forward_probe()
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment
+                .shader_defs
+                .push(ShaderDefVal::UInt("FIELD_OBJECT_FORWARD_PROBE".into(), mode));
+        }
         Ok(())
     }
+}
+
+fn object_forward_probe() -> Option<u32> {
+    static MODE: LazyLock<Option<u32>> = LazyLock::new(|| {
+        match std::env::var("BOTW_OBJECT_FORWARD_PROBE").as_deref() {
+            Ok("albedo") => Some(0),
+            Ok("lit") => Some(1),
+            Ok("direct") => Some(2),
+            Ok("ambient") => Some(3),
+            Ok("specular") => Some(4),
+            Ok("local") => Some(5),
+            _ => None,
+        }
+    });
+    *MODE
+}
+
+fn foliage_air_probe() -> Option<u32> {
+    static MODE: LazyLock<Option<u32>> = LazyLock::new(|| {
+        let mode = std::env::var("BOTW_FOLIAGE_AIR_PROBE").ok()?;
+        match mode.as_str() {
+            "zero" => Some(0),
+            "half" => Some(1),
+            "one" => Some(2),
+            "albedo" => Some(3),
+            "diffuse" => Some(4),
+            _ => {
+                warn!("Unknown BOTW_FOLIAGE_AIR_PROBE {mode:?}, leaving foliage shading unchanged");
+                None
+            }
+        }
+    });
+    *MODE
+}
+
+fn transmitting_foliage_cascades_enabled() -> bool {
+    static ENABLED: LazyLock<bool> = LazyLock::new(|| {
+        std::env::var_os("BOTW_FOLIAGE_TRANSMITTING_CASCADES").as_deref() == Some("1".as_ref())
+    });
+    *ENABLED
 }
 
 pub(crate) fn foliage_expand_enabled() -> bool {

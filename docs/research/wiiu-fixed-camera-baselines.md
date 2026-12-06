@@ -5975,6 +5975,27 @@ compressed texture hashes and index readbacks in
 `snow-fg-current/class-ownership-before-draw.json` and
 `snow-fg-current/owner-geometry-scan.json`.
 
+The Snow day foreground additionally contains a separate 6,519-index
+`Mt_Cliff2` primitive and `Mt_Tree_Trunk` receivers. In the independent
+Intel Vulkan renderer, `BOTW_OBJECT_FORWARD_PROBE` exports their linear
+albedo or pre-haze lit RGB through the existing HDR screenshot readback.
+Stock reproduces the previously captured image byte for byte. Both
+diagnostic arms preserve D32, G-buffer, alpha and reduced haze exactly.
+Across 13 rays per group, viewer albedo minus native E10403 RT1 averages
+(+7.31,+7.62,+7.62) sRGB8 codes for the cliff and (+0.69,+0.77,+1.31)
+for the trunk. The live uncertainty in the native forward haze remains
+separate from these material measurements. See the live forward probe
+procedure in [HANDOFF.md](../../HANDOFF.md#snow-day-live-forward-albedo-and-pre-haze-rgb).
+
+For the 6,519-index `Mt_Cliff2` primitive, frame 142924 command chunk
+11028 matches all 13 registered cliff depths. Its captured UVs match
+the bake, and its fragment shader multiplies the blended albedo by
+the red vertex-color component. Restoring the captured tint in the
+CPU material control reduces native RT1 error from 7.69 to 0.97 sRGB8
+MAE with the same baked texture and filtering. Using the captured
+texture mips and nearest mip selection gives 0.33 sRGB8 MAE. See the
+[native tint receipt procedure](../../HANDOFF.md#snow-day-native-cliff-vertex-tint).
+
 
 The instrumented renderer moved this complete opaque dual-layer family
 into RT0/RT1/RT3, then suppressed the corresponding forward draws
@@ -9029,6 +9050,171 @@ Local evidence is in `snow-registration-geometry`, including
 `native-depth-report.json`, `snow-terrain-surface-audit.json`,
 `native-day-height-draws.json`, and `snow-terrain-atlas-vertices.json`.
 
+
+##### Snow frozen-topology terrain depth replay
+
+For Snow 133790 and 142924, replay the SHA-verified terrain mesh
+exported from the selected viewer capture at all 2,395 foreground
+and 65 holdout rays in the shared eroded, no-Turf class-4 cohort.
+Use the recorded camera and interpolate reciprocal eye depth in
+screen space. The submitted mesh reproduces viewer D32 within
+2 mm at all rays (0.38 mm foreground and 0.51 mm holdout MAE).
+
+With the submitted triangle indices and XZ coordinates frozen,
+replace world Y by samples of the verified native day layer-7
+atlas at the vertices. Mip 1 raises native eye-depth MAE from
+16.67 to 36.48 mm in the foreground and 15.69 to 34.61 mm in
+the holdout. Mips 0 and 2 also worsen both regions. Resampling
+the viewer clipmap under the same control reproduces baseline
+depth error within 0.15 mm MAE in both regions. This rejects a
+height-only atlas swap on the submitted topology. The original
+vertex placement and geomorph are separate questions.
+
+Run local `score-snow-foreground-mesh-replay.py` in the startup
+diagnostic workspace. It verifies mesh and height payloads,
+checks an analytic sloped triangle, and emits
+`snow-paired-foreground-mesh-replay.json`. The next comparison
+uses depth-matched class-4 interiors to trace photometric error
+through the G-buffer and Field Expand.
+
+##### Snow lower-slope normal sensitivity
+
+Snow day has 3,127 class-4 lower-slope samples with registered
+pre-Bloom HDR, a 5 mm depth gate, and identical viewer G-buffer
+material bytes across two archives. Albedo substitution as an
+all-light scaling proxy changes opaque linear RGB MAE from 0.07778
+to 0.07650. The analogous clamped Lambert cosine proxy gives 0.03245,
+or 0.03768 at 50% strength. A spatially constant mean cosine ratio
+worsens it to 0.09452. The underlying normal residual is spatially
+structured. Isolate the direct diffuse term before predicting a
+live normal correction. In the audited night cliff and upper snow
+crops, matching depth reaches viewer class 0, which calls for a
+forward material comparison. Use `score-snow-paired-material-transfer.py`
+with the local stage archives and inspect the cohort counts first.
+
+Cross-check the day cohort with the archived prior-height A/B using
+`score-snow-normal-overlap-support.py`. The 668 matching rays in
+the native DrawStone footprint account for 72.6% of the all-light
+Lambert proxy gain. Their recorded HDR MAE falls from 0.20602 to
+0.07931. The 2,313 rays more than two pixels outside the footprint
+have zero prior coverage, unchanged normal RGB and about 0.04328
+HDR MAE in both A/B arms. Use those rays as the no-overlap control
+when testing terrain base and detail normals separately.
+
+Use `score-snow-depth-normal-separation.py` to reproduce geometric
+normal estimates in the no-overlap control. The native/viewer
+finite-difference slopes differ by 0.44° median at three stencil
+radii, while final RT3 differs by 2.20° at the one-pixel radius.
+The measured slope substitution leaves 2.26° median. These
+geometric estimates are distinct from interpolated vertex normals.
+The verified native primary atlas itself differs from native final
+RT3 by 2.80° median and 7.18° P90 there. Two fresh E10403 day
+readbacks use disjoint crops chosen before seeing native normal
+values. The slope-delta proxy improves the median RT3 angle
+(3.04° to 1.99°, 3.16° to 2.47°), but worsens opaque RGB MAE
+under the Lambert proxy. Using measured final native RT3 improves
+both regions under the same proxy. Run
+`select-snow-terrain-normal-holdouts.py`, export with
+`Replay-NativeSoftware.ps1 -Frame 142924 -MemoryAdapted
+-MeasureSnowRock -SnowTerrainNormalHoldouts`, then add
+`--holdouts` to the scorer. Night lacks equivalent registered
+class-4 support under the selection rule.
+
+Run `Run-SnowFog01CadenceProbe.ps1 -FieldDirectAudit` for
+`stock`, `only`, and `omit` to measure direct diffuse itself.
+`score-snow-field-direct-audit.py` checks identical D32,
+G-buffer, half-resolution lighting and late-composite inputs. It
+subtracts late scatter from the isolated arm and checks closure
+against stock minus omit. P99 error is below 0.000733 linear HDR
+on each of the three dry terrain crops. Substituting native RT3
+only in the cosine multiplier approximately halves display-input
+HDR error on the discovery crop and cuts it by over two-thirds
+on both holdouts. This quantifies a direct receiver correction
+using native reference normals. A matching viewer-side normal
+producer and broader day/night coverage remain unverified.
+
+For the full-frame day control, add `-SnowFullFields -SnowFullNormals`
+to the native rock replay and pass `--full-frame` to the direct
+audit scorer. The full RT3 matches all verified crops. The measured
+component closes on 14,747 qualifying pixels, with 0.04222 to
+0.01842 pre-Bloom HDR MAE for its cosine substitution. Applying
+only the modeled tone delta to the selected environment changes
+RGB8 MAE from 4.80967 to 4.78278. Perfect color on the registered
+cohort could remove at most 0.07366. Prioritize a larger receiver
+family before changing the shared normal producer.
+
+The shared forward-receiver ranking uses exact paired camera
+depth and viewer lane across two readback archives. The resulting
+25,576 Snow pixels are native class 4 and viewer class 0. On this
+same support, substituting the native opaque HDR decreases
+linear HDR MAE by 0.00815 in day and 0.00075 at night. Rebuilding
+the native night E13868 composite from its recorded depth guides
+closes to 0.000853. Night HDR MAE declines from 0.01011 to
+0.00216 with only native scatter and barely moves with only
+native transmittance. Use `rank-snow-paired-forward-support.py`
+and `score-snow-ranked-night-composite.py` to reproduce.
+
+The FieldHaze source/guide cross in
+`score-snow-ranked-fieldhaze-factors.py` leaves top-tile scatter
+MAE at 0.01503 after replacing the guide footprint and below
+0.000008 after replacing the reduced source. A gain measured on
+that tile worsens the rest of the matched footprint. Fragment
+counts already agree on that tile, and substituting measured
+per-fragment material opacity improves material-sum MAE from
+0.01377 to 0.00162. The existing same-frame UV phase change
+improves scatter in both archives but leaves about 0.01085 MAE.
+
+The post-discard `-UvRamps` and `-NativeUvRamps` probes expose
+fractional U, fractional V, and alpha per texture slot. On
+1,643 registered Snow night single-fragment half pixels, the
+baked mip-0 linear-repeat model predicts measured alpha deltas
+from the two UVs with 0.00231 and 0.00144 MAE, against observed
+slot-alpha differences of 0.03987 and 0.02221 MAE. The first
+ranked tile only has matched overlapping fragments. Its mean
+wrapped ramps require a per-particle follow-up. Reproduce with
+`score-snow-fieldhaze-uv-ramps.py`.
+
+##### Tarrey right-road tone and Bloom bracket
+
+Use native `-MeasureTarreyTone` exports and the viewer's
+`BOTW_CAPTURE_POSTFX_TONE=1` sidecar from `Run-TarreyMapleWind.ps1`.
+The closure scorer `score-tarrey-road-postfx.py` compares the
+actual curves, exposures and Bloom with a symmetric input
+substitution. Night road overbrightness chiefly enters through
+scene HDR, (+12.27,+9.01,+6.11) signed RGB8, with Bloom
+(+3.49,-1.34,-0.96). Both runtimes use the same curve parameters
+and the viewer exposure multiplier is 1. The brightest native
+quartile drives the negative mean HDR residual. The darkest
+quartile still displays +32.32/+27.48/+27.08 RGB8 when processed
+with the native Bloom and curve. Continue with depth-matched
+opaque and reduced composition on those pixels.
+
+##### Tarrey right-road reduced composite bracket
+
+The serial native `-MeasureTarreyReducedBracket` exports record scene
+HDR immediately around reduced composite together with its scatter,
+transmittance and depth guides. With 6,029 common registered road
+pixels, a native pre-reduced RGB substitution lowers the measured
+pre-tone error from 0.09018 to 0.01572 linear HDR MAE in day and from
+0.07274 to 0.01862 in night. On the darkest native night quartile,
+the native pre-reduced substitution lowers 0.04975 to 0.02293 and a
+scatter substitution alone lowers it to 0.02731. The viewer input is
+inferred; direct viewer captures are needed to locate the remaining
+upstream error and evaluate its full-frame footprint. Reproduce with
+`score-tarrey-road-reduced-bracket.py` and the `toneaudit` captures.
+
+##### Tarrey measured opaque HDR
+
+`BOTW_CAPTURE_OPAQUE_HDR=1` provides a same-run opaque RGBA16F/D32
+boundary before transparent drawing. The native class-4, depth-matched
+right-road residual is already present here, with linear HDR MAE
+0.10481 day and 0.07423 night. The recovered viewer pre-reduced input
+agrees with this opaque snapshot within 0.00032 MAE on both road cohorts.
+A native opaque substitution through frozen viewer PostFX improves
+the right road at both clocks. Full environment RGB8 MAE changes from
+8.137 to 8.999 day and 5.511 to 3.452 night. This diagnostic selects no
+implementation change. Check the final opaque writer on class-0 viewer
+pixels and retain day and night full-frame holdouts.
 
 ##### Finest height clipmap layer from its parent
 

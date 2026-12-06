@@ -27,7 +27,9 @@ const SHADER: Handle<Shader> = uuid_handle!("ea8dc505-7590-4de9-8d0d-773ec60fc35
 
 /// Install from TerrainGBufferPlugin. The environment gate prevents allocations.
 pub(super) fn install(app: &mut App) {
-    if std::env::var_os("BOTW_FIELD_TERRAIN_OVERLAP").as_deref() != Some("1".as_ref()) {
+    let objects = std::env::var_os("BOTW_FIELD_TERRAIN_OVERLAP").as_deref() == Some("1".as_ref());
+    let stone = std::env::var_os("BOTW_FIELD_STONE_PRIOR").as_deref() == Some("1".as_ref());
+    if !objects && !stone {
         return;
     }
     load_internal_asset!(app, SHADER, "prior_objects.wgsl", Shader::from_wgsl);
@@ -35,8 +37,8 @@ pub(super) fn install(app: &mut App) {
         return;
     };
     render_app
+        .insert_resource(IncludeStone(stone))
         .init_resource::<Objects>()
-        .add_systems(ExtractSchedule, extract)
         .add_systems(RenderStartup, init)
         .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources))
         .add_systems(
@@ -46,15 +48,32 @@ pub(super) fn install(app: &mut App) {
                 .before(main_opaque_pass_3d)
                 .in_set(Core3dSystems::MainPass),
         );
+    if objects {
+        render_app.add_systems(ExtractSchedule, extract);
+    }
 }
 
+#[derive(Resource)]
+struct IncludeStone(bool);
+
 #[derive(Component)]
-pub(super) struct PriorTargets {
+pub(crate) struct PriorTargets {
     pub(super) albedo: CachedTexture,
     pub(super) normal: CachedTexture,
     pub(super) eye_depth: CachedTexture,
-    depth: CachedTexture,
+    pub(super) depth: CachedTexture,
     pub(super) ready: bool,
+    pub(super) include_stone: bool,
+}
+
+impl PriorTargets {
+    pub(crate) fn capture_attachments(&self) -> Option<[&Texture; 3]> {
+        (self.ready && self.include_stone).then_some([
+            &self.albedo.texture,
+            &self.normal.texture,
+            &self.eye_depth.texture,
+        ])
+    }
 }
 
 #[derive(Clone)]
@@ -118,10 +137,18 @@ fn prepare(
     mut commands: Commands,
     mut cache: ResMut<TextureCache>,
     device: Res<RenderDevice>,
+    stone: Res<IncludeStone>,
     views: Query<(Entity, &ViewPrepassTextures), With<TerrainGBuffer>>,
 ) {
     for (entity, view) in &views {
         let mut make = |label, format| {
+            let mut usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
+            if stone.0
+                && crate::capture::snow_stone_prior_audit_enabled()
+                && format != CORE_3D_DEPTH_FORMAT
+            {
+                usage |= TextureUsages::COPY_SRC;
+            }
             cache.get(
                 &device,
                 TextureDescriptor {
@@ -131,7 +158,7 @@ fn prepare(
                     sample_count: 1,
                     dimension: TextureDimension::D2,
                     format,
-                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    usage,
                     view_formats: &[],
                 },
             )
@@ -142,6 +169,7 @@ fn prepare(
             eye_depth: make("prior object eye depth", TextureFormat::R32Float),
             depth: make("prior object depth", CORE_3D_DEPTH_FORMAT),
             ready: false,
+            include_stone: stone.0,
         });
     }
 }
@@ -324,6 +352,9 @@ fn draw(
         instance[28..32].copy_from_slice(&object.tint);
         let index = batch.instances.push(instance) as u32;
         draws.push((program, vertices, indices, mesh.vertex_count, group, index));
+    }
+    if draws.is_empty() {
+        return;
     }
     batch.instances.write_buffer(&device, &queue);
     let Some(instances) = batch.instances.buffer() else {

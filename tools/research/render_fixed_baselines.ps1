@@ -8,6 +8,7 @@ param(
     [ValidateSet(4188, 12902, 78333, 85916, 133790, 142924)] [int[]] $Frame = @(4188, 12902, 78333, 85916, 133790, 142924),
     [ValidateSet('registered', 'stock')] [string] $Mode = 'registered',
     [string] $RenderDocCmd,
+    [ValidateSet('1280x720', '640x360')] [string] $Resolution = '1280x720',
     [ValidateRange(1, 86400)] [int] $RendererTimeoutSeconds = 480,
     [switch] $WarmPrecipitation,
     [switch] $ObservedMoisture,
@@ -44,8 +45,20 @@ if (!$RenderDocCmd -and !$PSBoundParameters.ContainsKey('RendererTimeoutSeconds'
 }
 
 function Invoke-DirectBaselineRenderer {
-    param([string] $Executable, [string[]] $Arguments, [string] $LogDirectory, [int] $FrameId, [int] $TimeoutSeconds)
+    param([string] $Executable, [string[]] $Arguments, [string] $LogDirectory, [int] $FrameId,
+          [int] $TimeoutSeconds, [switch] $OwnsChildProcesses)
 
+    $memoryReserve = 0
+    if ($env:BOTW_RENDERER_MEMORY_RESERVE_MIB -and
+        (![int]::TryParse($env:BOTW_RENDERER_MEMORY_RESERVE_MIB, [ref] $memoryReserve) -or $memoryReserve -lt 1)) {
+        throw 'BOTW_RENDERER_MEMORY_RESERVE_MIB must be a positive integer.'
+    }
+    if ($memoryReserve) {
+        $available = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory / 1024
+        if ($available -lt $memoryReserve + 4096) { throw 'Insufficient available memory for this renderer capture.' }
+        $lowestAvailableMiB = $available
+        $highestWorkingSetMiB = 0
+    }
     # Quote Windows arguments, doubling backslashes before embedded and closing quotes.
     $commandLine = ($Arguments | ForEach-Object {
         '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
@@ -64,6 +77,7 @@ function Invoke-DirectBaselineRenderer {
         # Keep the original process handle until cleanup finishes.
         $null = $process.Handle
         Write-Host "Renderer PID $($process.Id), timeout ${TimeoutSeconds}s, logs $stdout and $stderr"
+        $nextMemoryCheck = 1000
         while ($true) {
             $remaining = [Math]::Max(0, 1000 * $TimeoutSeconds - $clock.ElapsedMilliseconds)
             if ($process.WaitForExit([int] [Math]::Min(250, $remaining))) {
@@ -73,17 +87,36 @@ function Invoke-DirectBaselineRenderer {
                 Write-Warning "Renderer PID $($process.Id) reached its wall-clock deadline."
                 return [pscustomobject] @{ ExitCode = 124; TimedOut = $true; Stdout = $stdout; Stderr = $stderr }
             }
+            if ($memoryReserve -and $clock.ElapsedMilliseconds -ge $nextMemoryCheck) {
+                $available = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory / 1024
+                $lowestAvailableMiB = [Math]::Min($lowestAvailableMiB, $available)
+                if ($available -lt $memoryReserve) {
+                    throw ("Stopping owned renderer PID {0} at {1:N0} MiB available physical memory" -f $process.Id, $available)
+                }
+                $process.Refresh()
+                try {
+                    $highestWorkingSetMiB = [Math]::Max($highestWorkingSetMiB, $process.WorkingSet64 / 1MB)
+                } catch {
+                    if (!$process.HasExited) { throw }
+                }
+                $nextMemoryCheck = $clock.ElapsedMilliseconds + 1000
+            }
         }
     } finally {
         try {
             if (!$process.HasExited) {
-                try { $process.Kill() } catch { if (!$process.HasExited) { throw } }
+                try {
+                    if ($OwnsChildProcesses) { $process.Kill($true) } else { $process.Kill() }
+                } catch { if (!$process.HasExited) { throw } }
                 if (!$process.WaitForExit(10000)) {
                     throw "Could not confirm exit of owned renderer PID $($process.Id)."
                 }
                 Write-Host "Confirmed exit of owned renderer PID $($process.Id)."
             }
         } finally {
+            if ($memoryReserve) {
+                Write-Host ("Renderer PID {0} sampled memory: lowest available system RAM {1:N0} MiB, highest process working set {2:N0} MiB" -f $process.Id, $lowestAvailableMiB, $highestWorkingSetMiB)
+            }
             $process.Dispose()
         }
     }
@@ -243,7 +276,7 @@ try {
         $renderArgs = @(
             '--assets', $case.Assets, '--place', $case.Place, '--camera', $case.Pose,
             '--projection', '50,1,25000', '--time', $case.Time, '--weather', $case.Weather,
-            '--resolution', '1280x720', '--terrain-deferred', '--freeze-animation', '--screenshot', $shot
+            '--resolution', $Resolution, '--terrain-deferred', '--freeze-animation', '--screenshot', $shot
         )
         if ($Mode -eq 'registered' -and $id -eq 142924) {
             $renderArgs += @('--cloud-shadow-offset', '-0.717248672,-0.063380493')
@@ -294,7 +327,15 @@ try {
             $renderArgs += @('--local-light-occlusion-bake', $LocalLightOcclusionBake)
         }
         Write-Host "Rendering $frameLabel frame $id ($($case.Time), $($case.Weather)) using $($case.Assets)"
-        if ($launcher) {
+        if ($launcher -and $env:BOTW_RENDERER_MEMORY_RESERVE_MIB) {
+            $captureArguments = @('capture', '-w', '-c', $stem, '-d', (Split-Path -Parent $rendererPath), $rendererPath) + $renderArgs + '--renderdoc'
+            $captureResult = Invoke-DirectBaselineRenderer -Executable $launcher -Arguments $captureArguments `
+                -LogDirectory $out -FrameId $id -TimeoutSeconds $RendererTimeoutSeconds -OwnsChildProcesses
+            if ($captureResult.TimedOut) {
+                throw "Renderer capture deadline reached for frame $id. Logs: $($captureResult.Stdout) and $($captureResult.Stderr)."
+            }
+            $rendererExit = $captureResult.ExitCode
+        } elseif ($launcher) {
             & $launcher capture -w -c $stem -d (Split-Path -Parent $rendererPath) $rendererPath @renderArgs --renderdoc
             $rendererExit = $LASTEXITCODE
         } else {

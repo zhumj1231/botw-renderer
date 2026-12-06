@@ -377,6 +377,16 @@ fn noise_at_level(t: texture_2d<f32>, uv: vec2<f32>, level: i32) -> f32 {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// Native PS112 requests level zero through a sampler clamped to one.
+fn authored_height_fog_look(t: texture_2d<f32>, look: Look, point: vec3<f32>) -> Look {
+    var fog_look = look;
+    if fog_look.spare[2].y > 0.5
+        && textureLoad(t, vec2<i32>(2 * LOOK_NOISE - 1, 1), 0).r >= 1.0 {
+        fog_look.spare[2].x = noise_at_level(t, point.xz * 0.001, 1);
+    }
+    return fog_look;
+}
+
 fn noise_at(t: texture_2d<f32>, uv: vec2<f32>) -> f32 {
     return noise_at_level(t, uv, 0);
 }

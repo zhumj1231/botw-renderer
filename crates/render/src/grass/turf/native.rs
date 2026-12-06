@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use asset_format::terrain;
 use bevy::asset::RenderAssetUsages;
-use bevy::mesh::PrimitiveTopology;
+use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use serde::Deserialize;
 
@@ -82,7 +82,7 @@ impl Native {
             sample_shift: Vec2::from_array(self.summary_sample_shift_m),
             samples: HashMap::new(),
         };
-        let meshes = tiles
+        let meshes: Vec<Mesh> = tiles
             .iter()
             .map(|tile| self.mesh(&mut summary, &swell, tile, template, &sorted))
             .collect::<Result<_, _>>()?;
@@ -113,6 +113,27 @@ impl Native {
                 "height_source_m": height_source_m,
             });
             let data = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
+            std::fs::write(path, data).map_err(|error| error.to_string())?;
+        }
+        if let Some(path) = std::env::var_os("BOTW_TURF_GEOMETRY_TRACE") {
+            let draws = tiles
+                .iter()
+                .zip(&meshes)
+                .map(|(tile, mesh)| {
+                    let Some(VertexAttributeValues::Float32x3(positions)) =
+                        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                    else {
+                        return Err("missing Float32x3 DrawTurf positions".to_string());
+                    };
+                    Ok(serde_json::json!({
+                        "origin": tile.origin,
+                        "first_triangle": tile.native_draw.as_ref().map_or(0, |draw| draw.first_triangle),
+                        "morton_order": tile.native_draw.as_ref().is_some_and(|draw| draw.morton_order),
+                        "positions": positions,
+                    }))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let data = serde_json::to_vec(&draws).map_err(|error| error.to_string())?;
             std::fs::write(path, data).map_err(|error| error.to_string())?;
         }
         Ok(meshes)

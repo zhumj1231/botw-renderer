@@ -410,6 +410,7 @@ fn prepare_levels(
             continue;
         }
         let base = mask_size(frame);
+        let audit = crate::capture::postfx_tone_audit_enabled();
         let mut texture = |label: &'static str, level: usize| {
             let size = (base >> level as u32).max(UVec2::ONE);
             texture_cache.get(
@@ -425,7 +426,8 @@ fn prepare_levels(
                     sample_count: 1,
                     dimension: TextureDimension::D2,
                     format: LEVEL_FORMAT,
-                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING
+                        | if audit && level == 1 { TextureUsages::COPY_SRC } else { TextureUsages::empty() },
                     view_formats: &[],
                 },
             )
@@ -487,6 +489,8 @@ fn game_postfx(
         Option<&BloomLevels>,
         Option<&VolumeMaskTextures>,
         Option<&ViewDepthTexture>,
+        Option<&crate::terrain_gbuffer::Targets>,
+        Option<&crate::terrain_gbuffer::PriorTargets>,
     )>,
     pipelines: Res<PostFxPipelines>,
     pipeline_cache: Res<PipelineCache>,
@@ -499,7 +503,8 @@ fn game_postfx(
     queue: Res<RenderQueue>,
     mut ctx: RenderContext,
 ) {
-    let (target, settings, uniform_index, levels, volume, depth) = view.into_inner();
+    let (target, settings, uniform_index, levels, volume, depth, gbuffer, prior) =
+        view.into_inner();
     let Some(uniform) = uniforms.binding() else {
         return;
     };
@@ -526,7 +531,7 @@ fn game_postfx(
         )
     };
 
-    if let Some(probe) = probe
+    if let Some(probe) = probe.as_deref()
         && let Some(buffer) = buffers.get(&probe.buffer)
         && let Some(depth) = depth
     {
@@ -536,6 +541,24 @@ fn game_postfx(
             target.main_texture(),
             &depth.texture,
         );
+    }
+    if let Some(probe) = probe.as_deref()
+        && let Some(buffer) = probe
+            .gbuffer
+            .as_ref()
+            .and_then(|handle| buffers.get(handle))
+        && let Some(attachments) = gbuffer.and_then(|targets| targets.capture_attachments())
+    {
+        probe.copy_gbuffer(ctx.command_encoder(), &buffer.buffer, attachments);
+    }
+    if let Some(probe) = probe.as_deref()
+        && let Some(buffer) = probe
+            .snow_stone_prior
+            .as_ref()
+            .and_then(|handle| buffers.get(handle))
+        && let Some(attachments) = prior.and_then(|targets| targets.capture_attachments())
+    {
+        probe.copy_snow_stone_prior(ctx.command_encoder(), &buffer.buffer, attachments);
     }
     let post_process = target.post_process_write();
     let bases = volume
@@ -622,6 +645,16 @@ fn game_postfx(
     );
     let pass = (hdr_compose, &compose_group, offset);
     draw(encoder, "hdr_compose", post_process.destination, pass, None);
+    if let Some(probe) = probe.as_deref()
+        && let Some(buffer) = probe.postfx_tone.as_ref().and_then(|handle| buffers.get(handle))
+        && let Some(audit_offset) = probe.copy_postfx_tone(
+            encoder, &buffer.buffer, target.main_texture(),
+            levels.filter(|_| bloom_on).map(|levels| &levels.levels[1].texture),
+        )
+    {
+        let rows = [settings.tone.to_array(), settings.correction.to_array()];
+        queue.write_buffer(&buffer.buffer, audit_offset, bytemuck::cast_slice(&rows));
+    }
     encoder.pop_debug_group();
 }
 

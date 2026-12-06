@@ -105,6 +105,18 @@ fn queue_pipeline(
         .expect("HDR mesh pipeline has a fragment stage");
     frag.shader = PARTICLE_SHADER;
     frag.entry_point = Some("fragment".into());
+    if stage == HazeStage::FieldHaze {
+        match std::env::var("BOTW_FIELD_HAZE_ALPHA_PROBE").as_deref() {
+            Ok("1") => frag.shader_defs.push("BOTW_FIELD_HAZE_ALPHA_PROBE".into()),
+            Ok("material") => frag.shader_defs.push("BOTW_FIELD_HAZE_MATERIAL_ALPHA_PROBE".into()),
+            Ok("count") => frag.shader_defs.push("BOTW_FIELD_HAZE_FRAGMENT_COUNT".into()),
+            Ok("factors") => frag.shader_defs.push("BOTW_FIELD_HAZE_ALPHA_FACTORS".into()),
+            Ok("material-factors") => frag.shader_defs.push("BOTW_FIELD_HAZE_MATERIAL_FACTORS".into()),
+            Ok("uv-slot0") => frag.shader_defs.push("BOTW_FIELD_HAZE_UV_SLOT0".into()),
+            Ok("uv-slot1") => frag.shader_defs.push("BOTW_FIELD_HAZE_UV_SLOT1".into()),
+            _ => {}
+        }
+    }
     for defs in [&mut desc.vertex.shader_defs, &mut frag.shader_defs] {
         defs.push("BOTW_FIELD_HAZE_REDUCED".into());
         if camera_haze {
@@ -117,6 +129,9 @@ fn queue_pipeline(
             }
             if std::env::var_os("BOTW_NEAR_HAZE_VERTEX_ANALYZER").as_deref() == Some("1".as_ref()) {
                 defs.push("BOTW_NEAR_HAZE_VERTEX_ANALYZER".into());
+            }
+            if std::env::var_os("BOTW_NEAR_HAZE_EFFECT_FLAT").as_deref() == Some("1".as_ref()) {
+                defs.push("BOTW_NEAR_HAZE_EFFECT_FLAT".into());
             }
         }
         if stage == HazeStage::DistantFieldHaze {

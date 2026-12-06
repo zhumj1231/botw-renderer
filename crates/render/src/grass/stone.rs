@@ -314,12 +314,17 @@ fn make_mesh(cells: &[Cell], heights: &HeightSampler) -> Result<Mesh, String> {
     let mut material = Vec::new();
     let mut indices = Vec::new();
     let mut lattice = HashMap::new();
+    let clipmap_height =
+        std::env::var_os("BOTW_STONE_CLIPMAP_HEIGHT").as_deref() == Some("1".as_ref());
     let mut height = |texel: IVec2| {
         *lattice.entry(texel).or_insert_with(|| {
             let world = (texel.as_vec2() + 0.5) * TEXEL_METRES;
-            heights
-                .height_at_with_phase(world.x, world.y, true)
-                .map(|h| raw_to_world(world_to_raw(h)))
+            let height = if clipmap_height {
+                heights.visual_height_at(world, true)
+            } else {
+                heights.height_at_with_phase(world.x, world.y, true)
+            };
+            height.map(|h| raw_to_world(world_to_raw(h)))
         })
     };
     let mut ground = |world: Vec2| -> Option<(f32, Vec3)> {

@@ -463,7 +463,12 @@ Green retains the existing Expand green sample. Blue and alpha are 1.
 
 **PS 108** (`preshading_field_leaf`, `fb2e18ae56397ca7`): as PS 112, with differences:
 - Shadow.x `= sat(proj0 + proj_shadow_off)·lerp(min(Ex, Ew), Ew, f₁)` —
-  the crown (`f₁` = 1) **`Expand.w`**. PS 120 and PS 128 write there 1; if after them `w` does not change another passage (not found), the crowns do not take the shadow map at all, only `N·L`;
+  the crown (`f₁` = 1) uses **`Expand.w`**. The live Tarrey 12902
+  capture reads substantially less than 1 at E9767. On the matched
+  roof-side Maple crown, `Expand.w` averages 0.04583 and Shadow.x
+  averages 0.04550. The adjacent part of the same draw averages
+  0.49601 and 0.49317 respectively. The projector visibility term
+  is 1 at this event. See the [Tarrey handoff](../../HANDOFF.md);
 - Diffuse: cube map according to **`N + (0, 1, 0)`** (normal raised to the sky),
   LOD 3; **without SSAO** (`o` = 0); `vis`, saturation, `T[1]`, sky `T[2,3]` and shade `e1` – as in PS 112;
 - Specular: Direct light `C·(S·nl + 0.075·f₁·(1 − S·nl))·sat(nl + 0.5 + 0.5vis)` (half 7.5% for foliage in the shade and back).

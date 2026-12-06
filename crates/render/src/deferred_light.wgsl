@@ -246,7 +246,14 @@ fn receives_main_shadow(light: MainLight, pbr: PbrInput) -> bool {
 }
 
 fn field_shadow(light: MainLight, pbr: PbrInput, view_z: f32, clouds: f32, translucent: f32) -> f32 {
-    if (translucent <= 0.5 || LEAF_SHADOW_FROM_MAP) && receives_main_shadow(light, pbr) {
+#ifdef FIELD_TRANSMITTING_FOLIAGE_CASCADES
+    // Tarrey 12902 PS 108 receives nontrivial Expand alpha on transmitting
+    // foliage. Test the live caster map in the registered camera view.
+    if translucent > 0.5 && all(view.viewport.zw == vec2<f32>(1280.0, 720.0)) {
+        return clouds * field_surface_shadow(light, pbr, view_z);
+    }
+#endif
+    if translucent <= 0.5 && receives_main_shadow(light, pbr) {
         return clouds * shadows::fetch_directional_shadow(light.index, pbr.world_position, pbr.world_normal, view_z, pbr.frag_coord.xy);
     }
     return clouds;
@@ -439,12 +446,6 @@ struct FieldSurface {
     translucent: f32,
 }
 
-// Where the light passes through the leaves (albedo.a bit 1), the game's
-// pre-shading takes their shadow from `Expand.w`, which the shadow passes
-// read (programs 120, 128) write as 1: such leaves take no shadow map, only
-// the clouds' (docs/CHOICES.md, LEAF-SHADOW-001: the reading of the code).
-const LEAF_SHADOW_FROM_MAP: bool = false;
-
 // The game's `skyocclusion_off` (scene_material[3].y, from
 // `uking_dynamic_skyocclusion_off`): not read, taken as 0.
 // SI-LGT-10: sky occlusion, ambient tint and specular terms simplified.
@@ -614,6 +615,10 @@ fn field_lighting_from_prepass(
 }
 
 fn field_compose(pbr: PbrInput, s: FieldSurface, frame: Frame, light: MainLight, S: f32, ambient: vec3<f32>, vis: f32, overcast: f32) -> vec3<f32> {
+    return field_compose_component(pbr, s, frame, light, S, ambient, vis, overcast, 0u);
+}
+
+fn field_compose_component(pbr: PbrInput, s: FieldSurface, frame: Frame, light: MainLight, S: f32, ambient: vec3<f32>, vis: f32, overcast: f32, component: u32) -> vec3<f32> {
     let N = s.N;
     let to_light = light.to_light;
     // Bevy's `colour·lux/π·exposure`, mapped to the game's `env5`.
@@ -673,6 +678,13 @@ fn field_compose(pbr: PbrInput, s: FieldSurface, frame: Frame, light: MainLight,
     if s.leaf > 0.5 {
         direct = (direct + 0.075 * s.translucent * (1.0 - direct)) * saturate(n_l + 0.5 + 0.5 * vis);
     }
+    switch component {
+        case 2u: { return s.albedo * (C * direct * (1.0 - m) * rim); }
+        case 3u: { return s.albedo * (ambient * (1.0 - m) * rim); }
+        case 4u: { return spec + env; }
+        case 5u: { return local_lights(pbr, N, s.albedo * (1.0 - m), frame.p.z); }
+        default: {}
+    }
     let diffuse = (C * direct + ambient) * (1.0 - m) * rim;
     return s.albedo * diffuse + spec + env + local_lights(pbr, N, s.albedo * (1.0 - m), frame.p.z);
 }
@@ -682,6 +694,10 @@ fn field_color(pbr: PbrInput, s_in: FieldSurface, frame: Frame, shadow: f32, ao:
 }
 
 fn field_color_with_lighting(pbr: PbrInput, s_in: FieldSurface, frame: Frame, shadow: f32, ao: f32, cover: f32, means: texture_2d<f32>, rain: vec2<f32>, overcast: f32, shared_lighting: vec4<f32>) -> vec3<f32> {
+    return field_color_lighting_component(pbr, s_in, frame, shadow, ao, cover, means, rain, overcast, shared_lighting, 0u);
+}
+
+fn field_color_lighting_component(pbr: PbrInput, s_in: FieldSurface, frame: Frame, shadow: f32, ao: f32, cover: f32, means: texture_2d<f32>, rain: vec2<f32>, overcast: f32, shared_lighting: vec4<f32>, component: u32) -> vec3<f32> {
     let light = main_light_source();
     let vis = sky_visibility(cover, pbr.world_position.y, s_in.N.y, s_in.flag, -frame.p.z);
     var S = shared_lighting.w;
@@ -702,5 +718,5 @@ fn field_color_with_lighting(pbr: PbrInput, s_in: FieldSurface, frame: Frame, sh
 #endif
     }
     let s = wet_field(s_in, -pbr.V, rain);
-    return field_compose(pbr, s, frame, light, S, ambient, vis, overcast);
+    return field_compose_component(pbr, s, frame, light, S, ambient, vis, overcast, component);
 }

@@ -368,6 +368,13 @@ fn queue_pipelines(
                 true,
             ));
         }
+        if name == "compose" {
+            match std::env::var("BOTW_FIELD_DIRECT_AUDIT").as_deref() {
+                Ok("only") => shader_defs.push("FIELD_DIRECT_ONLY".into()),
+                Ok("omit") => shader_defs.push("FIELD_OMIT_DIRECT".into()),
+                _ => {}
+            }
+        }
         if shared.ambient_audit.is_some() {
             shader_defs.push("FIELD_AMBIENT_AUDIT".into());
         }

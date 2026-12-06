@@ -87,11 +87,9 @@ impl EffectLibrary {
             Some(_) => return None,
             None => {}
         }
-        let listed = self
-            .index
-            .as_ref()
-            .is_some_and(|i| i.files.iter().any(|f| f == name));
-        if !listed {
+        // An in-flight index cannot tell us whether an effect is missing.
+        let index = self.index.as_ref()?;
+        if !index.files.iter().any(|file| file == name) {
             self.files.insert(name.to_owned(), Slot::Failed);
             return None;
         }
@@ -105,6 +103,27 @@ impl EffectLibrary {
     /// The resident file (shared textures and primitives), if read.
     pub fn resident(&mut self) -> Option<Arc<EffectData>> {
         self.get(fx::RESIDENT)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requesting_an_effect_before_the_index_does_not_cache_a_failure() {
+        let mut library = EffectLibrary {
+            assets: PathBuf::new(),
+            index: None,
+            index_task: None,
+            files: HashMap::new(),
+        };
+        assert!(library.resident().is_none());
+        assert!(library.files.is_empty());
+
+        library.index = Some(Arc::new(EffectIndex::default()));
+        assert!(library.resident().is_none());
+        assert!(matches!(library.files.get(fx::RESIDENT), Some(Slot::Failed)));
     }
 }
 

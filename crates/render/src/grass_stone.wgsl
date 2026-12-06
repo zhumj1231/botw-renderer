@@ -10,6 +10,9 @@ struct Vertex {
     @location(1) color: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) @interpolate(flat) material: vec3<f32>,
+#ifdef BOTW_STONE_PRIOR
+    @location(4) eye_depth: f32,
+#endif
 }
 
 @vertex
@@ -21,7 +24,17 @@ fn gbuffer_vertex(
     @location(5) material: vec4<f32>,
 ) -> Vertex {
     let n = (view.view_from_world * vec4<f32>(normal, 0.0)).xyz;
-    return Vertex(view.clip_from_world * vec4<f32>(position, 1.0), n, color.rgb, uv, material.xyz);
+    let world = vec4<f32>(position, 1.0);
+    var out: Vertex;
+    out.position = view.clip_from_world * world;
+    out.normal = n;
+    out.color = color.rgb;
+    out.uv = uv;
+    out.material = material.xyz;
+#ifdef BOTW_STONE_PRIOR
+    out.eye_depth = -(view.view_from_world * world).z;
+#endif
+    return out;
 }
 
 struct GBuffer {
@@ -30,8 +43,7 @@ struct GBuffer {
     @location(3) normal: vec4<f32>,
 }
 
-@fragment
-fn gbuffer_fragment(in: Vertex) -> GBuffer {
+fn stone_material(in: Vertex) -> GBuffer {
     let albedo = in.color * textureSample(atlas, atlas_sampler, in.uv, i32(in.material.x)).rgb;
     let luma = dot(albedo, vec3<f32>(0.298912, 0.586611, 0.114478));
     let gloss = floor(luma * in.material.z * 191.25);
@@ -41,3 +53,22 @@ fn gbuffer_fragment(in: Vertex) -> GBuffer {
         vec4<f32>(in.normal * 0.5 + 0.5, (4.0 * gloss + 1.0) / 255.0),
     );
 }
+
+@fragment
+fn gbuffer_fragment(in: Vertex) -> GBuffer {
+    return stone_material(in);
+}
+
+#ifdef BOTW_STONE_PRIOR
+struct StonePrior {
+    @location(0) albedo: vec4<f32>,
+    @location(1) normal: vec4<f32>,
+    @location(2) eye_depth: f32,
+}
+
+@fragment
+fn prior_fragment(in: Vertex) -> StonePrior {
+    let stone = stone_material(in);
+    return StonePrior(stone.albedo, stone.normal, max(in.eye_depth, 0.0));
+}
+#endif

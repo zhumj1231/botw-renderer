@@ -199,6 +199,10 @@ pub struct ReducedFrame {
 }
 
 impl ReducedFrame {
+    pub(crate) fn cloud_material(&self) -> Option<&CloudMaterial> {
+        self.clouds.as_ref()
+    }
+
     pub(crate) fn overlay_guides<'a>(
         &self,
         images: &'a RenderAssets<GpuImage>,

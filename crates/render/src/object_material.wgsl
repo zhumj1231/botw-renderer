@@ -48,10 +48,16 @@
 }
 #import botw::clouds::cloud_shadow
 #import botw::look::{read_look_at, apply_haze, sky_cover, field_wetness_at}
+#ifdef FIELD_OBJECT_HEIGHT_FOG_MIP1
+#import botw::look::authored_height_fog_look
+#endif
 #import botw::deferred_light::{
     FieldSurface, Frame, field_lighting_from_prepass, field_color_with_lighting, field_ssao,
     game_frame, main_light, main_light_source, field_ambient_at, sky_visibility,
 }
+#ifdef FIELD_OBJECT_FORWARD_PROBE
+#import botw::deferred_light::field_color_lighting_component
+#endif
 #import botw::normal_map::mapped_normal
 #ifdef OBJECT_WIND_VERTEX
 #import bevy_pbr::forward_io::Vertex
@@ -565,7 +571,7 @@ fn fragment(
         let second = textureSampleGrad(terrain_blend_albedo, pbr_bindings::base_color_sampler,
             in.uv_b, albedo_dx, albedo_dy).rgb;
         pbr_input.material.base_color = vec4(
-            mix(second, pbr_input.material.base_color.rgb, in.color.a),
+            mix(second * in.color.rgb, pbr_input.material.base_color.rgb, in.color.a),
             pbr_input.material.base_color.a,
         );
     }
@@ -675,21 +681,66 @@ fn fragment(
     let sun_visibility = (1.0 - shade) * select(1.0, look.light[0].z, surface.leaf > 0.5);
     var lit = field_color_with_lighting(pbr_input, surface, frame, sun_visibility, ao, cover, means,
         rain, look.weather[0].w, shared_lighting);
+#ifdef FIELD_OBJECT_FORWARD_PROBE
+    let base_lit = lit;
+#endif
     // Glowing parts: the game's G-buffer writes them into the scene colour,
     // which its main pass adds under the shaded colour times `src.a`, the
     // fog's transmittance squared (`field_hybrid` PS 32: bit 0 of the
     // albedo's alpha × Shadow.z²); the haze below takes one of the two.
     let view_dir = normalize(world - view.world_position);
+    var haze_look = look;
+#ifdef FIELD_OBJECT_HEIGHT_FOG_MIP1
+    let fog_alpha_mode = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+    if params.leaf.x <= 0.5 && fog_alpha_mode <= STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK
+        && all(view.viewport.zw == vec2<f32>(1280.0, 720.0)) {
+        haze_look = authored_height_fog_look(look_t, look, world);
+    }
+#endif
     let emissive = pbr_input.material.emissive;
     if any(emissive.rgb > vec3<f32>(0.0)) {
-        let through = apply_haze(look, vec3<f32>(1.0), world, view_dir)
-            - apply_haze(look, vec3<f32>(0.0), world, view_dir);
+        let through = apply_haze(haze_look, vec3<f32>(1.0), world, view_dir)
+            - apply_haze(haze_look, vec3<f32>(0.0), world, view_dir);
         lit += emissive.rgb * mix(1.0, view.exposure, emissive.a) * through;
     }
+#ifdef FIELD_FOLIAGE_AIR_PROBE
+    // Keep the registered probe out of the cubemap views.
+    if surface.leaf > 0.5 && all(view.viewport.zw == vec2<f32>(1280.0, 720.0)) {
+        let probe = u32(#{FIELD_FOLIAGE_AIR_PROBE});
+        switch probe {
+            case 3u: { lit = surface.albedo; }
+            case 4u: {
+                let open = sky_visibility(cover, world.y, surface.N.y, surface.flag, -frame.p.z);
+                lit = field_ambient_at(surface, -frame.p.z, ao, open, means);
+            }
+            default: { lit = vec3<f32>(f32(probe) * 0.5); }
+        }
+    }
+#endif
+#ifdef FIELD_OBJECT_FORWARD_PROBE
+    let pre_haze_lit = lit;
+#endif
     // The air between the camera and the object.
-    lit = apply_haze(look, lit, world, view_dir);
+    lit = apply_haze(haze_look, lit, world, view_dir);
     var out: FragmentOutput;
     out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(lit, pbr_input.material.base_color.a));
+#ifdef FIELD_OBJECT_FORWARD_PROBE
+    let mode = u32(#{FIELD_OBJECT_FORWARD_PROBE});
+    var rgb = select(surface.albedo, pre_haze_lit, mode == 1u);
+    if mode >= 2u {
+        rgb = field_color_lighting_component(pbr_input, surface, frame, sun_visibility, ao, cover, means,
+            rain, look.weather[0].w, shared_lighting, mode);
+        if mode == 5u {
+            rgb += pre_haze_lit - base_lit;
+        }
+    }
+    // Limit readback colors to the registered Snow day crop in the main view.
+    let pixel = in.position.xy;
+    if all(view.viewport.zw == vec2<f32>(1280.0, 720.0))
+        && all(pixel >= vec2<f32>(192.0, 96.0)) && all(pixel < vec2<f32>(288.0, 192.0)) {
+        out.color = vec4<f32>(rgb, out.color.a);
+    }
+#endif
     return out;
 }
 

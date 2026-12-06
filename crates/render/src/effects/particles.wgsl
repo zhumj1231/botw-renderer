@@ -39,7 +39,8 @@ struct Particle {
 struct Dynamic {
     color0: vec4<f32>,
     color1: vec4<f32>,
-    // Emitter frame, 1, 1, frame step.
+    // Emitter frame, optional texture-scroll age, optional scale-wave age, frame step.
+    // The optional ages use -1 when absent.
     frame: vec4<f32>,
     // Alpha, particle scale xyz.
     alpha_scale: vec4<f32>,
@@ -298,7 +299,8 @@ fn slot_uv(s: u32, corner: vec2<f32>, age: f32, life: f32, r: vec4<f32>) -> vec2
     let separate_random_axes = s == 0u && (draw.swizzles.w == 2u || draw.shape.w == 4u);
     let rnd = select(vec2<f32>(r.x), r.xy, separate_random_axes);
     let scale = age * sv2(base + 0x18u) + rnd * sv2(base + 0x28u) + sv2(base + 0x20u) + sv2(base + 0x28u);
-    let scroll = age * sv2(base + 0x00u) + sv2(base + 0x08u) + sv2(base + 0x10u) * (1.0 - 2.0 * rnd);
+    let scroll_age = select(age, dyn.frame.y, s == 0u && draw.shape.w == 4u && dyn.frame.y >= 0.0);
+    let scroll = scroll_age * sv2(base + 0x00u) + sv2(base + 0x08u) + sv2(base + 0x10u) * (1.0 - 2.0 * rnd);
     let u = x * (scale.x - 1.0) + rep.x * (x + 0.5 + col) - scroll.x;
     let v = y * (1.0 - scale.y) - rep.y * (y - 0.5 - row) - scroll.y;
     return vec2<f32>(u, v);
@@ -517,7 +519,14 @@ fn vertex(in: Vertex) -> Varyings {
     let color_scale = sf(0x3b0u);
 
     // The local vertex, sized and rotated.
-    let size = p.scale.xy * scale_keys.xy * dyn.alpha_scale.yz;
+    var size = p.scale.xy * scale_keys.xy * dyn.alpha_scale.yz;
+    if draw.shape.w == 4u && dyn.frame.z >= 0.0 && (flags_a() & 7u) == 1u {
+        let periods = sv2(0xe8u);
+        if all(periods > vec2<f32>(0.0)) {
+            let phase = sv2(0xf0u) * r.x + (dyn.frame.z + sv2(0xf8u)) / periods;
+            size *= 1.0 - sv2(0xe0u) * (0.5 + 0.5 * cos(6.283185307 * fract(phase)));
+        }
+    }
     let eye = view.world_position;
     var eye_scale = 1.0;
     if draw.swizzles.w == 2u {
@@ -946,6 +955,7 @@ fn camera_field_haze(in: Varyings) -> vec4<f32> {
         discard;
     }
     let color = in.vertex_color.rgb * mix(in.color1.rgb, in.color0.rgb, detail.rgb * detail.rgb);
+    let look = read_look_at(look_texture, in.world);
 #ifdef BOTW_NEAR_HAZE_VERTEX_ANALYZER
     let height_mix = in.analyzer_height_mix;
 #else
@@ -962,12 +972,18 @@ fn camera_field_haze(in: Varyings) -> vec4<f32> {
 #ifdef BOTW_NEAR_HAZE_CUBE_MIP16
     // Native PS samples the top level of a 16×16 cube. Logical mip 2
     // selects that footprint in the viewer's published chain.
-    let light = effect_light(height_mix) + dyn.reserved[0].y * cube_at(normalize(in.normal), 2.0);
+    var cube_light = cube_at(normalize(in.normal), 2.0);
 #else
-    let light = effect_light(height_mix) + dyn.reserved[0].y * cube_at(normalize(in.normal), 0.0);
+    var cube_light = cube_at(normalize(in.normal), 0.0);
 #endif
+#ifdef BOTW_NEAR_HAZE_EFFECT_FLAT
+    // The native NearFieldHaze effect cube is separate from the scene cube.
+    if look.light[1].w > 0.5 {
+        cube_light = look.light[1].rgb;
+    }
 #endif
-    let look = read_look_at(look_texture, in.world);
+    let light = effect_light(height_mix) + dyn.reserved[0].y * cube_light;
+#endif
     let haze = apply_haze(look, color * light, in.world, normalize(in.world - view.world_position));
     return vec4<f32>(haze, alpha);
 }
@@ -1127,6 +1143,31 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
     }
 
     if draw.swizzles.w == 2u {
+#ifdef BOTW_FIELD_HAZE_UV_SLOT0
+        return vec4<f32>(fract(in.uv01.xy), t0.a, 1.0);
+#endif
+#ifdef BOTW_FIELD_HAZE_UV_SLOT1
+        return vec4<f32>(fract(uv1), t1.a, 1.0);
+#endif
+#ifdef BOTW_FIELD_HAZE_MATERIAL_FACTORS
+        return vec4<f32>(c0.a * c1.a, ta, saturate(a), 1.0);
+#else
+#ifdef BOTW_FIELD_HAZE_ALPHA_FACTORS
+        let material_alpha = saturate(a);
+        return vec4<f32>(in.factors.x, material_alpha, in.factors.x * material_alpha, 1.0);
+#else
+#ifdef BOTW_FIELD_HAZE_FRAGMENT_COUNT
+        // Count the fragments that survive the normal depth and alpha tests.
+        return vec4<f32>(1.0);
+#else
+#ifdef BOTW_FIELD_HAZE_MATERIAL_ALPHA_PROBE
+        // Use the stock discard and export opacity before the soft-depth falloff.
+        return vec4<f32>(vec3<f32>(1.0), in.factors.x * saturate(a));
+#else
+#ifdef BOTW_FIELD_HAZE_ALPHA_PROBE
+        // SrcAlpha/One blending turns unit RGB into the accumulated opacity probe.
+        return vec4<f32>(vec3<f32>(1.0), alpha);
+#else
         // PS302 multiplies the material by the authored vertex color, then
         // uses analyzer light plus a shadow-weighted cubemap lobe.
         let look = read_look(look_texture);
@@ -1143,6 +1184,11 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
         }
         let light = custom_light(in) + cube_weight * cube_light;
         return vec4<f32>(c0.rgb * in.vertex_color.rgb * light, alpha);
+#endif
+#endif
+#endif
+#endif
+#endif
     }
 
     // Custom shader 3: ambient light from the analyzer's table, between

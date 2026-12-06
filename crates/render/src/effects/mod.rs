@@ -177,7 +177,10 @@ struct AuthoredEffectProbe {
     #[serde(default)]
     rotation_radians: [f32; 3],
     warm_ticks: u16,
+    scale_wave_age_frames: Option<f32>,
+    texture_scroll_age_frames: Option<f32>,
     random_seed: Option<u32>,
+    random_state: Option<[u32; 4]>,
     emission_rate: Option<f32>,
     alpha: Option<f32>,
     life_scale: Option<f32>,
@@ -186,7 +189,10 @@ struct AuthoredEffectProbe {
 #[derive(Component)]
 pub(super) struct EffectProbeWarmup {
     ticks: i32,
+    scale_wave_age_frames: Option<f32>,
+    texture_scroll_age_frames: Option<f32>,
     random_seed: Option<u32>,
+    random_state: Option<[u32; 4]>,
 }
 
 /// A persistent effect already active when the map loads.
@@ -200,9 +206,21 @@ pub(crate) fn install_authored_effect_probe(
     let data = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let probe: AuthoredEffectProbe =
         serde_json::from_slice(&data).map_err(|error| format!("{}: {error}", path.display()))?;
+    if probe.random_state.is_some_and(|state| state == [0; 4])
+        || (probe.random_state.is_some() && probe.random_seed.is_some())
+    {
+        return Err(format!(
+            "{}: supply either a random seed or a nonzero four-word random state",
+            path.display()
+        ));
+    }
     if probe.file.is_empty()
         || probe.set.is_empty()
         || probe.warm_ticks > 480
+        || [probe.scale_wave_age_frames, probe.texture_scroll_age_frames]
+            .into_iter()
+            .flatten()
+            .any(|age| !age.is_finite() || age < 0.0)
         || !probe
             .translation
             .into_iter()
@@ -239,7 +257,10 @@ pub(crate) fn install_authored_effect_probe(
             transform,
             EffectProbeWarmup {
                 ticks: i32::from(probe.warm_ticks),
+                scale_wave_age_frames: probe.scale_wave_age_frames,
+                texture_scroll_age_frames: probe.texture_scroll_age_frames,
                 random_seed: probe.random_seed,
+                random_state: probe.random_state,
             },
             Visibility::Inherited,
         ));

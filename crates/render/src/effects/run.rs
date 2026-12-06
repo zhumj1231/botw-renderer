@@ -50,6 +50,7 @@ pub struct EffectRuntime {
     /// its sheltered one (`+0x6f78`).
     wind: [f32; 2],
     near_rain_last_calc: bool,
+    hide_field_snow_draw: bool,
 }
 
 impl EffectRuntime {
@@ -74,6 +75,8 @@ impl EffectRuntime {
             heights,
             wind: [0.0; 2],
             near_rain_last_calc: std::env::var_os("BOTW_NEAR_RAIN_WARM_LAST_CALC")
+                .is_some_and(|value| value == "1"),
+            hide_field_snow_draw: std::env::var_os("BOTW_HIDE_FIELD_SNOW_DRAW")
                 .is_some_and(|value| value == "1"),
         }
     }
@@ -214,6 +217,7 @@ pub fn run_sets(
     {
         let camera_precipitation =
             matches!(camera_effect, Some(CameraWeatherEffect::Precipitation));
+        let field_snow = camera_precipitation && set.set.as_ref() == "FieldSnow";
         let warm_camera_effect = camera_effect.is_some() && warm_precipitation.is_some();
         if warm_camera_effect && set.fading {
             // Old Camera ELink branches cannot age out with the scene clock paused.
@@ -280,8 +284,22 @@ pub fn run_sets(
             let seed = probe_warmup
                 .and_then(|probe| probe.random_seed)
                 .or_else(|| frozen_burn.map(|burn| burn.0));
-            let mut local_random = seed.map(SeadRandom::new);
+            let mut local_random = probe_warmup
+                .and_then(|probe| probe.random_state)
+                .map(SeadRandom::from_state)
+                .or_else(|| seed.map(SeadRandom::new));
+            let trace_fog01 = should_warm
+                && matches!(
+                    set.set.as_ref(),
+                    "FieldHaze_Plus" | "VolumeMaskFog01" | "VolumeMaskAdd01test"
+                )
+                && std::env::var_os("BOTW_TRACE_FOG01_WARMUP").as_deref() == Some("1".as_ref());
+            let trace_field_snow = field_snow
+                && should_warm
+                && std::env::var_os("BOTW_FIELD_SNOW_WARM_REPORT").is_some();
+            let uses_local_random = local_random.is_some();
             let random = local_random.as_mut().unwrap_or(&mut runtime.random);
+            let sead_before = (trace_fog01 || trace_field_snow).then(|| random.state());
             let set_random = random.next();
             let mut params = set_params(set, field_haze_probe, camera_effect);
             if let Some((_, seed)) = mask_warmup {
@@ -302,6 +320,10 @@ pub fn run_sets(
                     .as_deref()
                     .and_then(|options| options.near_rain_seed);
             }
+            let replay = warm_camera_effect
+                .then(|| camera_warmup_state(set.set.as_ref()))
+                .flatten()
+                .map(|state| (state, file.clone(), params.clone()));
             let mut sim = EmitterSetSim::new(
                 file,
                 index,
@@ -311,6 +333,47 @@ pub fn run_sets(
                 random,
                 set_random,
             );
+            if let Some(before) = sead_before {
+                let trace = serde_json::json!({
+                    "set": set.set.as_ref(),
+                    "local": uses_local_random,
+                    "before": before,
+                    "set_random": set_random,
+                    "after": random.state(),
+                    "warmup_ticks": warmup,
+                });
+                if trace_field_snow {
+                    info!("FieldSnow warmup SEAD {trace}");
+                } else {
+                    info!("Fog01 warmup SEAD {trace}");
+                }
+            }
+            if let Some((state, file, params)) = replay {
+                // The ordinary construction above advances the shared stream.
+                // Replace only this set's simulation with the diagnostic state.
+                let mut replay_random = SeadRandom::from_state(state);
+                let replay_set_random = replay_random.next();
+                sim = EmitterSetSim::new(
+                    file,
+                    index,
+                    matrix,
+                    params,
+                    tables.clone(),
+                    &mut replay_random,
+                    replay_set_random,
+                );
+                let trace = serde_json::json!({
+                    "set": set.set.as_ref(),
+                    "before": state,
+                    "set_random": replay_set_random,
+                    "after": replay_random.state(),
+                });
+                if field_snow {
+                    info!("FieldSnow replay SEAD {trace}");
+                } else {
+                    info!("Fog01 replay SEAD {trace}");
+                }
+            }
             if let Some(warmup) = warmup {
                 // The fixed-camera runner pauses virtual time. Give this diagnostic
                 // one authored lifetime before capturing the steady batch.
@@ -409,10 +472,16 @@ pub fn run_sets(
                         "BOTW_FIELD_HAZE_WARM_REPORT"
                     } else if warm_camera_effect && set.set.as_ref() == "VolumeMaskAdd01test" {
                         "BOTW_CAMERA_MASK_WARM_REPORT"
+                    } else if warm_camera_effect && set.set.as_ref() == "VolumeMaskFog01" {
+                        "BOTW_CAMERA_FOG01_WARM_REPORT"
+                    } else if field_snow {
+                        "BOTW_FIELD_SNOW_WARM_REPORT"
                     } else if warm_camera_effect
                         && matches!(camera_effect, Some(CameraWeatherEffect::NearFieldHaze))
                     {
                         "BOTW_NEAR_FIELD_HAZE_WARM_REPORT"
+                    } else if probe_warmup.is_some() {
+                        "BOTW_AUTHORED_EFFECT_WARM_REPORT"
                     } else {
                         return None;
                     };
@@ -468,11 +537,26 @@ pub fn run_sets(
                     && settings.draws(v.emitter.params.custom_shader)
             })
             .collect();
-        if let [view] = views.as_slice()
+        let report_multiple = field_snow
+            || (warm_camera_effect
+                && matches!(set.set.as_ref(), "VolumeMaskFog01" | "VolumeMaskAdd01test"));
+        if (views.len() == 1 || ((probe_warmup.is_some() || report_multiple) && !views.is_empty()))
             && let Some(path) = run.warm_report.take()
         {
-            let frame = view.dynamic.frame.x - if near_haze_last_calc { 1.0 } else { 0.0 };
-            if let Err(error) = std::fs::write(&path, warm_particle_report(view, frame).to_string()) {
+            let report = if probe_warmup.is_some() || views.len() > 1 {
+                let emitters = views.iter().map(|view| {
+                    serde_json::json!({
+                        "name": view.emitter.name,
+                        "state": warm_particle_report(view, view.dynamic.frame.x),
+                    })
+                }).collect::<Vec<_>>();
+                serde_json::json!({ "emitters": emitters })
+            } else {
+                let view = &views[0];
+                let frame = view.dynamic.frame.x - if near_haze_last_calc { 1.0 } else { 0.0 };
+                warm_particle_report(view, frame)
+            };
+            if let Err(error) = std::fs::write(&path, report.to_string()) {
                 warn!("Writing warm particle report {path:?} failed: {error}");
             }
         }
@@ -591,6 +675,12 @@ pub fn run_sets(
                 p.custom_switches[1],
             ];
             let mut draw_dynamic = view.dynamic;
+            draw_dynamic.frame.y = probe_warmup
+                .and_then(|probe| probe.texture_scroll_age_frames)
+                .unwrap_or(-1.0);
+            draw_dynamic.frame.z = probe_warmup
+                .and_then(|probe| probe.scale_wave_age_frames)
+                .unwrap_or(-1.0);
             if near_haze_last_calc
                 || (runtime.near_rain_last_calc
                     && camera_precipitation
@@ -645,9 +735,14 @@ pub fn run_sets(
             };
             let towards_eye = sort_axis * (0.01 * i as f32);
             let local = matrix.inverse().transform_vector3(towards_eye);
+            let visibility = if field_snow && runtime.hide_field_snow_draw {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            };
             commands
                 .entity(child)
-                .insert((Visibility::Inherited, Transform::from_translation(local)));
+                .insert((visibility, Transform::from_translation(local)));
         }
     }
     runtime.emitters = emitter_count;
@@ -739,8 +834,13 @@ fn gpu_for(
         draw.shape.w = 4;
     }
     draw.textures.y = super::programs::distance_scale(&p.vertex_program);
-    // These two mesh programs read authored UVs from their vertex streams.
-    draw.textures.z = u32::from(p.vertex_program.starts_with("ef1612941174") || draw.shape.w == 4);
+    // Flake_Near and the other mesh variants read authored UVs from their vertex streams.
+    draw.textures.z = u32::from(
+        matches!(
+            p.vertex_program.get(..12),
+            Some("ef1612941174" | "e473e0260a86")
+        ) || draw.shape.w == 4,
+    );
     draw.swizzles.w = light;
     for (s, smp) in emitter.samplers.iter().enumerate() {
         let Some(smp) = smp else { continue };
@@ -822,6 +922,29 @@ fn camera_mask_warmup() -> Option<(i32, u32)> {
         return Some((ticks, seed));
     }
     warn!("BOTW_CAMERA_MASK_WARMUP needs ticks (1–480) and a hexadecimal seed");
+    None
+}
+
+fn camera_warmup_state(set: &str) -> Option<[u32; 4]> {
+    let variable = match set {
+        "VolumeMaskFog01" => "BOTW_CAMERA_FOG01_SEAD",
+        "VolumeMaskAdd01test" => "BOTW_CAMERA_MASK_SEAD",
+        "FieldSnow" => "BOTW_FIELD_SNOW_SEAD",
+        _ => return None,
+    };
+    let value = std::env::var(variable).ok()?;
+    let state = value
+        .split(',')
+        .map(|word| word.trim().parse::<u32>())
+        .collect::<Result<Vec<_>, _>>()
+        .ok()
+        .and_then(|words| <[u32; 4]>::try_from(words).ok());
+    if let Some(state) = state
+        && state != [0; 4]
+    {
+        return Some(state);
+    }
+    warn!("{variable} needs four decimal SEAD words with a nonzero state");
     None
 }
 

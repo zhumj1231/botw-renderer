@@ -36,7 +36,7 @@ struct SkyHaze {
     // Towards the light (xyz), how fast the haze thins upwards (w, per unit
     // of the sine of the elevation).
     light: vec4<f32>,
-    // Towards the sun (xyz; w is unused).
+    // Towards the sun (xyz), and the pre-fog sky-table amplifier (w).
     sun: vec4<f32>,
     // The sun's glow at its centre (rgb; w is unused).
     halo: vec4<f32>,
@@ -94,7 +94,7 @@ fn game_sky(d: vec3<f32>) -> vec3<f32> {
     let c = dot(normalize(haze.light.xyz), d);
     let u = 1.0 - acos(clamp(0.5 + 0.5 * c, 0.0, 1.0)) * (2.0 / 3.14159265);
     let s = sky_table(look_texture, vec2(u, 0.5 + 0.5 * d.y));
-    var sky = haze.ground.rgb + (s.rgb - haze.ground.rgb) * saturate(s.a + haze.ground.a);
+    var sky = haze.ground.rgb + (s.rgb * haze.sun.w - haze.ground.rgb) * saturate(s.a + haze.ground.a);
     let w = haze.fog.w;
     if w > 0.0 {
         let up = pow(max(saturate(d.y), 1e-6), haze.fog.y);

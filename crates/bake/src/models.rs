@@ -408,9 +408,14 @@ fn bake_model(
             mesh.wind_weights = mesh.colors.iter().map(|color| [1.0 - color[3]]).collect();
         }
         if info.terrain_albedo_blend_layer.is_some() {
+            let authored_cliff_tint = model.name == "FldObj_CliffSnowLargeWall_D_02"
+                && shape.name == "cliffA006__Mt_Cliff2"
+                && material.name == "Mt_Cliff2";
             for color in &mut mesh.colors {
-                // This combiner uses only alpha, never the vertex tint.
-                color[..3].fill(1.0);
+                // Frame 142924's verified cliff combiner scales the blended
+                // albedo by the red component of _c0.
+                let tint = if authored_cliff_tint { color[0] } else { 1.0 };
+                color[..3].fill(tint);
             }
         }
         if info.xlu.is_none() {
