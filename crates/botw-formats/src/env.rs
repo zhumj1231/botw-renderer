@@ -383,7 +383,14 @@ impl EnvPalette {
                 offset_start: float("BloomOffsetStart", d.bloom.offset_start),
                 offset_end: float("BloomOffsetEnd", d.bloom.offset_end),
             },
-            volume_mask_color: rgba("VolumeMaskColor", d.volume_mask_color),
+            volume_mask_color: {
+                let raw = rgba("VolumeMaskColor", d.volume_mask_color);
+                if flag("VolumeMaskColorNoUse") {
+                    [light_color[0], light_color[1], light_color[2], raw[3]]
+                } else {
+                    raw
+                }
+            },
             volume_mask_intensity: float("VolumeMaskIntencity", d.volume_mask_intensity),
         }
     }
@@ -1634,7 +1641,7 @@ mod tests {
                 a,
             })
         };
-        let palette = |sun_no_use: u32, cloud2_no_use: u32| {
+        let palette = |sun_no_use: u32, cloud2_no_use: u32, vm_no_use: u32| {
             EnvPalette::from_object(
                 &ParameterObject::new()
                     .with_parameter("BgDifColor", color(0.9, 1.0))
@@ -1644,25 +1651,29 @@ mod tests {
                     .with_parameter("Cloud0_ColorBase", color(0.1, 1.0))
                     .with_parameter("Cloud0_IntencityBase", Parameter::F32(0.15))
                     .with_parameter("Cloud2_ColorBase", color(0.2, 1.0))
-                    .with_parameter("Cloud2_IntencityBase", Parameter::F32(0.1)),
+                    .with_parameter("Cloud2_IntencityBase", Parameter::F32(0.1))
+                    .with_parameter("VolumeMaskColorNoUse", Parameter::U32(vm_no_use))
+                    .with_parameter("VolumeMaskColor", color(0.4, 0.7)),
                 0,
             )
         };
-        let used = palette(0, 0);
+        let used = palette(0, 0, 0);
         assert_eq!((used.sky_sun_color[0], used.sky_sun_intensity), (0.3, 12.0));
+        assert_eq!((used.volume_mask_color[0], used.volume_mask_color[3]), (0.4, 0.7));
         // The upper layer takes row 0, the lower row 2.
         assert_eq!((used.cloud_base[0], used.cloud_base_intensity), (0.1, 0.15));
         assert_eq!(
             (used.lower_cloud.base[0], used.lower_cloud.base_intensity),
             (0.2, 0.1)
         );
-        // Flags set: the main light's colour at the sun's intensity; row 2
+        // Flags set: the main light's colour at the sun's/volume-mask's alpha; row 2
         // on both layers.
-        let unused = palette(1, 1);
+        let unused = palette(1, 1, 1);
         assert_eq!(
             (unused.sky_sun_color[0], unused.sky_sun_intensity),
             (0.9, 12.0)
         );
+        assert_eq!((unused.volume_mask_color[0], unused.volume_mask_color[3]), (0.9, 0.7));
         assert_eq!(unused.upper_cloud(), unused.lower_cloud);
         assert_eq!(unused.cloud_base[0], 0.2);
     }

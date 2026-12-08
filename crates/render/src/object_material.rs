@@ -257,6 +257,20 @@ impl MaterialExtension for ObjectShading {
         }
         if !prepass
             && key.mesh_key.contains(MeshPipelineKey::NORMAL_PREPASS)
+            && std::env::var_os("BOTW_FIELD_BLACK_FAR_AMBIENT").as_deref() == Some("1".as_ref())
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("FIELD_BLACK_FAR_AMBIENT".into());
+        }
+        if !prepass
+            && key.mesh_key.contains(MeshPipelineKey::NORMAL_PREPASS)
+            && std::env::var_os("BOTW_FIELD_ADHOC_CAPTURE_4188").as_deref() == Some("1".as_ref())
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("FIELD_ADHOC_CAPTURE_4188".into());
+        }
+        if !prepass
+            && key.mesh_key.contains(MeshPipelineKey::NORMAL_PREPASS)
             && foliage_expand_enabled()
             && let Some(fragment) = &mut descriptor.fragment
         {

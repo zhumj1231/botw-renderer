@@ -220,12 +220,13 @@ pub fn postfx(environment: &Environment, sky: Option<&Sky>, choice: ToneChoice) 
         == Some("1".as_ref());
     PostFx {
         haze_palette: sky.map_or(Vec4::ZERO, |sky| {
-            let rgb = if volume_mask_light_color {
-                Vec3::from_array(sky.palette.light_color) * sky.light_feature
+            let base = if volume_mask_light_color {
+                Vec3::from_array(sky.palette.light_color)
             } else {
                 Vec3::from_array(sky.palette.volume_mask_color[..3].try_into().unwrap())
             };
-            rgb.extend(sky.palette.volume_mask_intensity * sky.scalars.volume_mask)
+            (base * sky.light_feature)
+                .extend(sky.palette.volume_mask_intensity * sky.scalars.volume_mask)
         }),
         mask_weight,
         mask_param,

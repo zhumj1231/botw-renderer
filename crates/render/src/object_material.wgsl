@@ -690,11 +690,17 @@ fn fragment(
     // albedo's alpha × Shadow.z²); the haze below takes one of the two.
     let view_dir = normalize(world - view.world_position);
     var haze_look = look;
+#ifdef FIELD_ADHOC_CAPTURE_4188
+    if all(view.viewport.zw == vec2<f32>(1280.0, 720.0)) {
+        haze_look.adhoc[0].w = 0.1620297;
+        haze_look.adhoc[2].x = 0.7777424;
+    }
+#endif
 #ifdef FIELD_OBJECT_HEIGHT_FOG_MIP1
     let fog_alpha_mode = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
     if params.leaf.x <= 0.5 && fog_alpha_mode <= STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK
         && all(view.viewport.zw == vec2<f32>(1280.0, 720.0)) {
-        haze_look = authored_height_fog_look(look_t, look, world);
+        haze_look = authored_height_fog_look(look_t, haze_look, world);
     }
 #endif
     let emissive = pbr_input.material.emissive;

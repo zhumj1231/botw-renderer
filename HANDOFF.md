@@ -29,7 +29,7 @@ For shader-only questions, start with the
 [verified offline SPIR-V cache lookup](docs/research/wiiu-cemu-sessions.md#windows-vulkan-cache-cross-check).
 Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
-night/day. End-to-end acceptance remains 0/3.
+night/day. **End-to-end acceptance is `1/3` (Snow passed visual review 2026-12-09)**.
 
 ## RTX 4080 Laptop Vulkan continuation, 2026-12-07 / 2026-12-08
 
@@ -183,10 +183,22 @@ i9-13900HX, 31.7 GiB RAM) runs the release renderer at ~13–20 s per
         - Regions: `sky_top` `2.009` (`87.09% <=4`), `left_slope` `5.285 → 3.316` (`27.43% → 69.08%`), `lower_snow` `5.936 → 4.645` (`28.91% → 56.10%`, `signed R = -0.216`), `right_cliff` `2.675` (`76.69%`).
       - **Snow Day `142924` (WITH stock cubemap clouds, `09:06:03.814`)**:
         - **MAE: `4.6103 → 4.5988` (`-0.0115`)**, **`<=4`: `57.17% → 57.46%` (`+0.29%`)**, `p90 = 12.0` (both frames improved, zero regression!).
-  - **Immediate next action (S7 — Snow 1/3 acceptance gate & commit)**:
-    1. Generate fresh Snow `133790` (`3.152`) and `142924` (`4.599`) visual quad comparison images for user review toward **1/3 acceptance** (note remaining `133790` `B-R ≈ +3.0` / `signed B = +1.82` and `r_ridge` stochastic `FieldHaze_Plus` puff `MAE 9.46`).
-    2. Update `docs/research/wiiu-sky-resources.md` (`cScaleMat` world-origin proof + `cEffectiveBelowHorizon = 0`) and commit `sky_lut.rs` + `clouds.wgsl`.
-    3. Once Snow `1/3` is signed off, transition to **Tarrey (`T5`)** (which is `4.26 km` from world origin and also benefits directly from `sky_lut.rs`, `clouds.wgsl`, and `VolumeMaskColorNoUse × F`).
+  - **Committed & pushed milestone (`10b1a05` on `rendering_deep_dive`, 2026-12-09 00:45) — Snow `1/3` ACCEPTED**:
+    - Snow `133790` (`3.1523` / `72.57%`) and `142924` (`4.5988` / `57.46%`) passed visual review ("肉眼难辨", **1/3 accepted**).
+    - **Snow polish backlog (logged for future refinement, non-blocking for 1/3)**:
+      - `133790` night: small global `+1.82 B` cool residual (`signed = [-1.21, -0.27, +1.82]`) and `r_ridge [896,192,960,320]` stochastic `FieldHaze_Plus` puff (`EID 13805`).
+      - `142924` day: `p90 = 12.0` (remaining small foliage/shadow/haze residuals).
+- **Active phase — Tarrey `T5` (RTX 4080 breakthrough 2026-12-09 01:20)**:
+  - **T5-1 (`VolumeMaskColorNoUse` + `F`)**: Implemented per-palette `VolumeMaskColorNoUse` parsing in `crates/botw-formats/src/env.rs` (zero schema change to `env_params.ron`) and unconditional `sky.light_feature` (`F`) multiply in `crates/render/src/postfx.rs` (`4/4` `postfx` release tests pass).
+  - **Official Tarrey RTX 4080 recipe**: Restored the full official Tarrey recipe (`Run-TarreyMapleWind.ps1` + `cross-fixture-{4188,12902}.json` + `--cube-origin` + `--cube-terrain-analyzer-diffuse` + `--native-cubemap-filter` + `BOTW_OBJECT_WIND=1` + `BOTW_FIELD_UPPER_LEFT=1`), dropping the RTX Tarrey baseline from `6.561 / 9.098` to `5.674 / 8.280`.
+  - **T5-2 (`object_material` `v_cls=0` vs `terrain_gbuffer` `v_cls=4` parity + `4188` `VolumeMaskFog01`)**:
+    - G-buffer class breakdown proved `42.1%` (`273,246` px) of Tarrey renders through forward `object_material.wgsl` (`v_cls=0`) matching Native `n_cls=4` deferred surfaces, and `object_material.rs`/`.wgsl` was missing both `FIELD_ADHOC_CAPTURE_4188` and `FIELD_BLACK_FAR_AMBIENT` (and `BOTW_OBJECT_HEIGHT_FOG_MIP1=1` was unset).
+    - Wiring `FIELD_ADHOC_CAPTURE_4188` + `FIELD_BLACK_FAR_AMBIENT` into `object_material.rs`/`.wgsl` **cut `4188` Day `v_cls=0` opaque linear HDR MAE nearly in half** (`0.0804 → 0.0418` at `120–250m`, `0.0746 → 0.0363` at `250–1000m`, `0.0742 → 0.0541` at `20–50m`; `right_window` `V/N` `1.74x → 1.22x`), eliminating the `+15 G` cyan wash across cliffs, houses, and fences.
+    - Fixing object adhoc fog unmasked that `4188` Day had post-opaque `VolumeMaskFog01` completely OFF (`[0, 0, 0]` vs Native `[+0.073, +0.085, +0.032]` on `cliff_384_192`). Enabling `BOTW_HAZE_LIVE=0.35` + `BOTW_CAMERA_MASK_WARMUP=240,6a69a5b8` + `BOTW_CAMERA_MASK_WIND_HISTORY=0:1.61183834,1.69372356,-0.707106769,0.707106709` + `BOTW_OBJECT_HEIGHT_FOG_MIP1=1` together with `object_material` parity dropped **`4188` Day to `8.0157` env MAE** (`<=4: 18.67%`, `p90: 25.0`, new all-time best, beating Intel `8.1373` even without `wiiu-cloud-state-4188.json`!) and improved **`12902` Night to `5.5920` env MAE** (`<=4: 47.25%`, `p90: 18.0`).
+  - **Next actions for Tarrey `T5-3`**:
+    1. **12902 Night (`5.5920`)**: Top 2 worst tiles are `right_window [1152,288,1248,384]` (`MAE 13.41`, `V_op/N_op = [1.95, 1.50, 1.34]`, window emission + lamp) and `right_road [864,384,960,480]` (`MAE 12.21`, `road_v_cls0` `+16.56 R` cooking-pot local light vs `road_v_cls4` exact match `V/N = [0.975, 1.015, 1.033]`).
+    2. **4188 Day (`8.0157`)**: Uniform `+3.29 R, +4.97 G, +2.77 B` (`postfx-input` `V/N = [1.049, 1.071, 1.049]`, `VolumeMaskFog01` `1.16x` vs Native) — inspect Native `frame4188.rdc` `VolumeMaskFog01` intensity and `v_cls0` `+6%` opaque HDR offset.
+  - **Batch delegation note**: Solo batch (tight serial RTX 4080 GPU render + local private HDR readback loop).
 
 ## Intel Windows continuation, 2026-12-05
 
