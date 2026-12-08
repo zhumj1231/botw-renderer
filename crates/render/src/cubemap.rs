@@ -110,8 +110,10 @@ impl Plugin for CubeMapPlugin {
         }).add_plugins((
             ExtractResourcePlugin::<CubeTargets>::default(),
             ExtractResourcePlugin::<DrawnFace>::default(),
+            ExtractResourcePlugin::<CubeWarmup>::default(),
         ))
         .init_resource::<DrawnFace>()
+        .init_resource::<CubeWarmup>()
         .add_systems(PostStartup, setup)
         .add_systems(Update, spawn_faces.run_if(resource_added::<CubeTargets>))
         // Before the transforms settle: the shadows' cascades are laid
@@ -148,6 +150,64 @@ impl Plugin for CubeMapPlugin {
 #[derive(Resource, Clone, Copy, Default, ExtractResource)]
 pub(crate) struct DrawnFace(pub(crate) Option<u8>);
 
+/// Deterministic screenshot gate: holds the cubemap and its temporal
+/// publication at their zero state until the scene has settled, then draws
+/// a fixed number of faces and freezes them. `Inactive` in interactive play.
+#[derive(Resource, Clone, Default, ExtractResource)]
+pub(crate) struct CubeWarmup {
+    phase: WarmupPhase,
+    drawn: u32,
+    target: u32,
+    last_face: Option<u8>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum WarmupPhase {
+    #[default]
+    Inactive,
+    Held,
+    Running,
+    Done,
+}
+
+/// Full 6-face filter passes after the deterministic gate opens; 100 is well
+/// past the Rg11b10 temporal blend's fixed point.
+const CUBE_WARMUP_FILTERS: u32 = 100;
+
+/// Smallest face draw count with at least `CUBE_WARMUP_FILTERS` applied
+/// filter passes that ends on `face` (`(draws - 1) % 6 == face`).
+pub(crate) fn cube_warmup_draws(face: u8) -> u32 {
+    6 * CUBE_WARMUP_FILTERS + 2 + (u32::from(face) + 5) % 6
+}
+
+impl CubeWarmup {
+    pub(crate) fn held() -> Self {
+        Self {
+            phase: WarmupPhase::Held,
+            ..default()
+        }
+    }
+
+    pub(crate) fn is_held(&self) -> bool {
+        self.phase == WarmupPhase::Held
+    }
+
+    pub(crate) fn start(&mut self, target: u32) {
+        self.phase = WarmupPhase::Running;
+        self.drawn = 0;
+        self.target = target;
+        self.last_face = None;
+    }
+
+    pub(crate) fn finished(&self) -> bool {
+        self.phase == WarmupPhase::Done
+    }
+
+    pub(crate) fn last_face(&self) -> Option<u8> {
+        self.last_face
+    }
+}
+
 /// What the render world does with the cube this frame: the face to copy
 /// in (drawn the frame before), and whether the set is complete, so that
 /// Bevy filters the cube (it does every frame it finds the view's
@@ -156,6 +216,9 @@ pub(crate) struct DrawnFace(pub(crate) Option<u8>);
 pub struct CubeFrame {
     copy: Option<u8>,
     pub filter: bool,
+    /// Held or finished deterministic warm-up: skip copies, filtering, and
+    /// temporal publication.
+    pub(crate) hold: bool,
 }
 
 /// Plans [`CubeFrame`]; on the frames that do not filter, takes the
@@ -163,12 +226,25 @@ pub struct CubeFrame {
 /// it filtered last.
 fn plan_cube_frame(
     drawn: Extract<Res<DrawnFace>>,
+    warmup: Extract<Res<CubeWarmup>>,
     views: Extract<Query<RenderEntity, With<GeneratedEnvironmentMapLight>>>,
     mut last: Local<Option<u8>>,
     mut copied: Local<u8>,
     mut frame: ResMut<CubeFrame>,
     mut commands: Commands,
 ) {
+    if matches!(warmup.phase, WarmupPhase::Held | WarmupPhase::Done) {
+        frame.copy = None;
+        frame.filter = false;
+        frame.hold = true;
+        *last = None;
+        *copied = 0;
+        for view in &views {
+            commands.entity(view).remove::<RenderEnvironmentMap>();
+        }
+        return;
+    }
+    frame.hold = false;
     frame.copy = last.take();
     *last = drawn.0;
     if let Some(face) = frame.copy {
@@ -299,6 +375,7 @@ fn follow_view(
     mut frame: Local<u32>,
     settings: Res<FaceSettings>,
     mut drawn_face: ResMut<DrawnFace>,
+    mut warmup: ResMut<CubeWarmup>,
     mut commands: Commands,
     mut views: Query<
         (
@@ -321,6 +398,12 @@ fn follow_view(
         Without<GeneratedEnvironmentMapLight>,
     >,
 ) {
+    if matches!(warmup.phase, WarmupPhase::Held | WarmupPhase::Done) {
+        for (_, _, mut camera, ..) in &mut faces {
+            camera.is_active = false;
+        }
+        return;
+    }
     let Ok((view, exposure, mut generated, mut light)) = views.single_mut() else {
         return;
     };
@@ -333,6 +416,13 @@ fn follow_view(
     let drawn = (*frame % 6) as u8;
     *frame = frame.wrapping_add(1);
     drawn_face.0 = Some(drawn);
+    if warmup.phase == WarmupPhase::Running {
+        warmup.drawn += 1;
+        warmup.last_face = Some(drawn);
+        if warmup.drawn >= warmup.target {
+            warmup.phase = WarmupPhase::Done;
+        }
+    }
     let origin = settings.origin.unwrap_or_else(|| {
         view.translation() + view.forward() * settings.focus_distance
     });
@@ -469,6 +559,15 @@ mod tests {
                     "face {face} at ({u}, {v}): {ray} vs {expected}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn deterministic_warmup_ends_on_requested_face() {
+        for face in 0..6u8 {
+            let draws = cube_warmup_draws(face);
+            assert!(draws >= 6 * CUBE_WARMUP_FILTERS + 2);
+            assert_eq!((draws - 1) % 6, u32::from(face));
         }
     }
 }

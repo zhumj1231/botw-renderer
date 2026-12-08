@@ -138,6 +138,66 @@ pub(crate) fn trace_heightfield(
     None
 }
 
+/// Intersect a ray with an AABB, returning `true` if any hit exists in `[min_t, max_t]`.
+pub(crate) fn ray_hits_aabb(
+    origin: Vec3,
+    inv_dir: Vec3,
+    min: Vec3,
+    max: Vec3,
+    min_t: f32,
+    max_t: f32,
+) -> bool {
+    let t0 = (min - origin) * inv_dir;
+    let t1 = (max - origin) * inv_dir;
+    let tmin = t0.min(t1).max_element().max(min_t);
+    let tmax = t0.max(t1).min_element().min(max_t);
+    tmax >= tmin
+}
+
+/// Find the nearest ray-triangle hit in `[min_t, cap]`.
+/// Matches `bake_locational_light_occlusion.py`: CCW front faces have `e1 · (dir × e2) > 0`.
+pub(crate) fn trace_triangles(
+    origin: Vec3,
+    direction: Vec3,
+    min_t: f32,
+    cap: f32,
+    front_only: bool,
+    triangles: &[[Vec3; 3]],
+) -> Option<f32> {
+    let mut best = cap;
+    let mut hit = false;
+    for &[a, b, c] in triangles {
+        let edge1 = b - a;
+        let edge2 = c - a;
+        let across = direction.cross(edge2);
+        let det = edge1.dot(across);
+        if front_only {
+            if det <= 1e-9 {
+                continue;
+            }
+        } else if det.abs() < 1e-9 {
+            continue;
+        }
+        let inv_det = 1.0 / det;
+        let shift = origin - a;
+        let u = shift.dot(across) * inv_det;
+        if !(0.0..=1.0).contains(&u) {
+            continue;
+        }
+        let along = shift.cross(edge1);
+        let v = direction.dot(along) * inv_det;
+        if v < 0.0 || u + v > 1.0 {
+            continue;
+        }
+        let t = edge2.dot(along) * inv_det;
+        if t >= min_t && t <= best {
+            best = t;
+            hit = true;
+        }
+    }
+    hit.then_some(best)
+}
+
 fn ray_direction(index: usize) -> Vec3 {
     let face = index / FACE_TEXELS;
     let texel = index % FACE_TEXELS;
@@ -285,5 +345,26 @@ mod tests {
                 Err(OcclusionInputError::InvalidHit { ray_index: 0, .. }),
             ));
         }
+    }
+
+    #[test]
+    fn triangle_tracer_respects_front_face_min_t_and_nearest_hit() {
+        // CCW triangle at z = -2 facing +Z (toward origin along -Z ray).
+        let near = [
+            Vec3::new(-1.0, -1.0, -2.0),
+            Vec3::new(1.0, -1.0, -2.0),
+            Vec3::new(0.0, 1.0, -2.0),
+        ];
+        // Back-facing triangle at z = -1 facing -Z (away from origin).
+        let back = [
+            Vec3::new(-1.0, -1.0, -1.0),
+            Vec3::new(0.0, 1.0, -1.0),
+            Vec3::new(1.0, -1.0, -1.0),
+        ];
+        let hit = trace_triangles(Vec3::ZERO, Vec3::NEG_Z, 0.02, 20.0, true, &[back, near]);
+        assert!((hit.unwrap() - 2.0).abs() < 1e-6);
+        let both = trace_triangles(Vec3::ZERO, Vec3::NEG_Z, 0.02, 20.0, false, &[back, near]);
+        assert!((both.unwrap() - 1.0).abs() < 1e-6);
+        assert_eq!(trace_triangles(Vec3::ZERO, Vec3::NEG_Z, 2.5, 20.0, true, &[near]), None);
     }
 }

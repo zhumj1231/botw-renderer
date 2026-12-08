@@ -1076,10 +1076,12 @@ fn cpu_material(info: &MaterialInfo, albedo: Option<usize>) -> CpuMaterial {
 /// A shape's full mesh (level 0) in model space.
 fn build_mesh(shape: &asset_format::model::Shape) -> Option<Mesh> {
     let lod = shape.lods.first()?;
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD,
-    )
+    let usage = if crate::local_light_fixture::object_occlusion_enabled() {
+        RenderAssetUsages::all()
+    } else {
+        RenderAssetUsages::RENDER_WORLD
+    };
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, usage)
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, shape.positions.clone())
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, shape.normals.clone())
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, shape.uvs.clone());

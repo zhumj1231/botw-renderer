@@ -30,7 +30,7 @@ use bevy::ui::IsDefaultUiCamera;
 use bevy::window::PrimaryWindow;
 
 use crate::camera::{MainCamera, MainView};
-use crate::cubemap::{CubeTargets, DrawnFace};
+use crate::cubemap::{CubeTargets, CubeWarmup, DrawnFace, cube_warmup_draws};
 use crate::deferred_light::CubeMean;
 use crate::ready::{ReadySystems, WorldReady};
 use crate::terrain::TerrainStats;
@@ -56,6 +56,12 @@ impl Plugin for CapturePlugin {
         if self.freeze_animation {
             app.world_mut().resource_mut::<Time<Virtual>>().pause();
         }
+        let deterministic = self.freeze_animation
+            && std::env::var_os("BOTW_DETERMINISTIC_CAPTURE").as_deref() == Some("1".as_ref());
+        if deterministic {
+            info!("capture: deterministic cube warm-up enabled");
+            app.insert_resource(CubeWarmup::held());
+        }
         // The shot waits for the water to have the sky's clouds: with the
         // world wind they move every frame, so while waiting the water
         // takes them every frame; the
@@ -64,6 +70,7 @@ impl Plugin for CapturePlugin {
         app.insert_resource(Capture {
             path: self.path.clone(),
             freeze_animation: self.freeze_animation,
+            deterministic,
             cube_face: self.cube_face,
             settled_frames: 0,
             readiness_timeout_secs: std::env::var("BOTW_CAPTURE_READY_TIMEOUT_SECS")
@@ -125,6 +132,7 @@ const TIMEOUT_SECS: f64 = 120.0;
 struct Capture {
     path: PathBuf,
     freeze_animation: bool,
+    deterministic: bool,
     cube_face: Option<u8>,
     settled_frames: u32,
     readiness_timeout_secs: f64,
@@ -579,8 +587,11 @@ fn capture(
     time: Res<Time>,
     real: Res<Time<Real>>,
     mut follow: ResMut<WaterFollow>,
-    drawn_face: Option<Res<DrawnFace>>,
-    cubes: Option<Res<CubeTargets>>,
+    cube: (
+        Option<Res<DrawnFace>>,
+        Option<ResMut<CubeWarmup>>,
+        Option<Res<CubeTargets>>,
+    ),
     field: Option<Res<FieldPreshading>>,
     cube_mean: Option<Res<CubeMean>>,
     maps: Query<&EnvironmentMapLight, MainCamera>,
@@ -589,6 +600,7 @@ fn capture(
     mut exit: MessageWriter<AppExit>,
     #[cfg(windows)] mut renderdoc: Option<ResMut<renderdoc::Request>>,
 ) {
+    let (drawn_face, mut warmup, cubes) = cube;
     if let Some(error) = world.render_error() {
         error!("capture: shader compilation failed: {error}");
         exit.write(AppExit::error());
@@ -645,7 +657,35 @@ fn capture(
                 }
                 return;
             }
-            if let Some(face) = capture.cube_face {
+            if capture.deterministic && cubes.is_some() {
+                let Some(warmup) = warmup.as_deref_mut() else {
+                    error!("capture: deterministic cube warm-up resource missing");
+                    exit.write(AppExit::error());
+                    return;
+                };
+                if warmup.is_held() {
+                    let face = capture.cube_face.unwrap_or(0);
+                    info!("capture: deterministic cube warm-up for face {face}");
+                    warmup.start(cube_warmup_draws(face));
+                }
+                if !warmup.finished() {
+                    if now - start >= capture.readiness_timeout_secs {
+                        error!("capture: deterministic cube warm-up timed out");
+                        exit.write(AppExit::error());
+                    }
+                    return;
+                }
+                if let Some(face) = capture.cube_face
+                    && warmup.last_face() != Some(face)
+                {
+                    error!(
+                        "capture: cube warm-up ended on {:?}, not face {face}",
+                        warmup.last_face()
+                    );
+                    exit.write(AppExit::error());
+                    return;
+                }
+            } else if let Some(face) = capture.cube_face {
                 if drawn_face.as_ref().and_then(|drawn| drawn.0) != Some(face) {
                     if now - start >= TIMEOUT_SECS {
                         error!("capture: cubemap face {face} never became active");
@@ -910,6 +950,7 @@ mod tests {
                 .insert_resource(Capture {
                     path: PathBuf::new(),
                     freeze_animation: true,
+                    deterministic: false,
                     cube_face: None,
                     settled_frames: 0,
                     readiness_timeout_secs: TIMEOUT_SECS,

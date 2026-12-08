@@ -31,6 +31,89 @@ Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
 night/day. End-to-end acceptance remains 0/3.
 
+## RTX 4080 Laptop Vulkan continuation, 2026-12-07 / 2026-12-08
+
+NVIDIA GeForce RTX 4080 Laptop GPU (driver `616.92`, Vulkan, 12 GB VRAM,
+i9-13900HX, 31.7 GiB RAM) runs the release renderer at ~13–20 s per
+1280×720 frame with zero TDR or OOM events.
+
+### Tarrey opaque writer attribution and occlusion negative control
+
+- `tools/research/trace_tarrey_opaque_writers.py` and exact `PickPixel`
+  binary search against `opaque-hdr.rgba16f-d32.bin` (`40/40 hdr_exact`)
+  on fresh RTX 4080 RenderDoc captures confirm that 16/16 depth-matched
+  native-class-4 / viewer-class-0 right-road `[864,384,960,480)` pixels
+  in both 12902 night and 4188 day are written by forward
+  `ObjectMaterial` (`object_material.wgsl`, 13/16 by the 396-index ×
+  2-instance draw, SPIR-V `1f702809...`), while 4/4 viewer-class-4
+  controls are written by deferred `compose`.
+- Splitting `half_diffuse` before/after `authored_local_lights` isolates
+  a single lamp draw (`TwnObj_Village_IchikaraLamp_B_01/IC_Po_OrangeRamp_I_00`,
+  `(3945.89, 238.10, -1601.98)`, intensity 40) adding
+  `+[0.21–0.38, +0.16–0.30, +0.08–0.15]` diffuse onto the road in both
+  night and 17:30 day.
+- Opt-in `BOTW_LOCAL_LIGHT_OBJECT_OCCLUSION=1`
+  (`crates/render/src/local_light_occlusion.rs`, `local_light_fixture.rs`,
+  `models.rs`; 6/6 unit tests passing) tests static-mesh 54-ray occlusion
+  against the same build with exact D32: 12902 env MAE `6.58285 → 6.58190`
+  (road `17.147 → 17.200`), 4188 env MAE `9.07466 → 9.07460` (road
+  `11.575 → 11.588`), bit-identical on the 8 lamp-lit road pixels. This
+  rules out indoor light bleeding through a front-facing opaque wall;
+  keep opt-in only.
+- `BOTW_AUTHORED_LIGHT_OBJECT_RECEIVERS=0` moves 12902 env `6.583 → 6.875`
+  (road `17.147 → 16.113`) and 4188 env `9.075 → 9.268` (road
+  `11.575 → 11.407`). Whole-frame 64×64 ranking of
+  `tarrey-opaque-hdr-diagnostic/*-frozen-opaque-swap.png` shows night's
+  largest gains at `[768,576)-(960,640)` (`13.0 → 2.5`) and
+  `[128,256)-(192,320)` (`17.0 → 3.8`), while day's swap regression
+  (`8.137 → 8.999`) is isolated to bottom-left `[0,576)-(128,720)`.
+
+### Snow deterministic capture gate, VolumeMaskColor fix, and YFog+mip1
+
+- **Deterministic cubemap warm-up (`BOTW_DETERMINISTIC_CAPTURE=1`)**:
+  Two consecutive identical RTX 4080 runs of Snow night 133790 drifted by
+  `0.8499` env RGB8 MAE across 538,318 pixels (`max_diff = 5`) because
+  default cubemap `face_feedback` and `--native-cubemap-filter` temporal
+  publication accumulated across variable async startup frames.
+  `CubeWarmup` (`crates/render/src/cubemap.rs`, `cubemap/temporal.rs`,
+  `capture.rs`) holds the cubemap and temporal accumulator at zero until
+  `WorldReady` settles, then runs a fixed `CUBE_WARMUP_FILTERS = 100`
+  filter schedule ending on the requested face (`cube_warmup_draws(face)`).
+  Consecutive Snow 133790 A/A runs now agree to **`0.00000` env MAE**
+  (9 of 649,800 pixels differ by 1 code; 99.9986% bit-exact).
+- **Wii U `VolumeMaskColorNoUse` + `F` chromaticity bug**:
+  Comparing native Wii U Snow day 142924 `E13225` (`VolumeMaskFog01`)
+  PS `ufBlock_var[0] = (0.792000, 0.877656, 0.809512, 8.157458)` against
+  viewer `EID 14756` `haze_palette = (1.000000, 0.805356, 0.455053, 8.157455)`
+  showed exact 6-digit `.w` parity with a severe orange-red `.rgb` error
+  causing `+16.4 R` upper-left bias. Per `docs/research/wiiu-render-cpu.md`
+  (`0x0364b260`, `+0x3cc`), `VolumeMaskColorNoUse` falls back to
+  `BgDifColor` (`light_color`) and row 0 multiplies by `F`
+  (`sky.light_feature`, `(0.792, 0.9658, 1.32)` in Hebra). Opt-in
+  `BOTW_VOLUME_MASK_LIGHT_COLOR=1` (`crates/render/src/postfx.rs`) removes
+  the upper-left red bias and lifts 142924 4-code agreement from `47.02%`
+  to `53.45%` (`+6.43%`, `p90: 13 → 12`, `MAE: 4.992 → 4.911`), with zero
+  night regression. Follow-up: parse `VolumeMaskColorNoUse` per palette in
+  `crates/botw-formats/src/env.rs` and always apply `sky.light_feature`.
+- **Zero-drift paired Snow results** (using `sky/cloud_noise_mips.ron`,
+  phase-aligned Turf fixture `summary_sample_shift_m = [0.01575, 0.01481]`
+  from native `frame142924.rdc` E5107–E5329, `BOTW_FIELD_BLACK_FAR_AMBIENT=1`,
+  `BOTW_VOLUME_MASK_LIGHT_COLOR=1`, `BOTW_DETERMINISTIC_CAPTURE=1`):
+  - **Snow night `133790`** (without YFog): **`3.7375` env MAE** (previous
+    selected `3.9111`, `-0.174`), `<=4` agreement **`56.32%`** (`+1.35%`),
+    `p90 = 9.0`. Signed bias `[-1.514, -0.709, +2.133]` (`B - R ≈ +2.7..+3.8`
+    cooler/bluer than native across all regions, visually noticeable on the
+    left snow slope — primary open item before 1/3 acceptance).
+  - **Snow day `142924`** (with `BOTW_EXPERIMENT_HEIGHT_FOG_YFOG=rgba-range`
+    and `BOTW_OBJECT_HEIGHT_FOG_MIP1=1`): **`4.6103` env MAE** (previous
+    selected `4.8097`, `-0.199`), `<=4` agreement **`57.17%`** (`+8.94%`),
+    `p90 = 12.0`, right cliff **`0.915` MAE**, canyon gap **`2.563` MAE**.
+  - On 133790, `YFog=rgba-range` + `mip1` also cuts right cliff `3.994 → 1.939`
+    (`mip1` alone `-0.02914`), but shifts full-frame night `-2.5` codes darker
+    (`4.258`). `--cube-no-feedback` is cleanly falsified on Snow night
+    (`3.750 → 7.591`). Acceptance remains 0/3 pending Snow night cool/warm
+    color-balance resolution.
+
 ## Intel Windows continuation, 2026-12-05
 
 Intel Iris Xe `8086:9a49` with Windows driver `27.20.100.8935`

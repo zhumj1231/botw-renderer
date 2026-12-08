@@ -2,7 +2,10 @@
 use std::{collections::{BTreeMap, HashMap}, fs, path::Path};
 
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::{RenderLayers, VisibilityRange};
 use bevy::image::ImageSampler;
+use bevy::light::NotShadowCaster;
+use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::render::{extract_resource::ExtractResource, render_resource::*};
 use serde::Deserialize;
@@ -10,9 +13,12 @@ use serde::Deserialize;
 use crate::camera::MainCamera;
 use crate::daynight::{Environment, LoadingEnvironment};
 use crate::heights::HeightSampler;
-use crate::local_light_occlusion::{trace_heightfield, trace_local_light_occlusion};
+use crate::local_light_occlusion::{
+    ray_hits_aabb, trace_heightfield, trace_local_light_occlusion, trace_triangles,
+};
 use crate::locational_light_audit::{ProfileMatch, match_profile, matches_prefix};
 use crate::models::ModelLibrary;
+use crate::object_material::ObjectMaterial;
 use crate::objects::{Objects, PlacedObject};
 
 #[derive(Deserialize)]
@@ -240,6 +246,109 @@ struct AuthoredOcclusion {
     baked: bool,
 }
 
+pub(crate) fn object_occlusion_enabled() -> bool {
+    std::env::var_os("BOTW_LOCAL_LIGHT_OBJECT_OCCLUSION").as_deref() == Some("1".as_ref())
+}
+
+struct BlockerMesh {
+    min: Vec3,
+    max: Vec3,
+    triangles: Vec<[Vec3; 3]>,
+}
+
+fn build_blocker_meshes(
+    meshes: &Assets<Mesh>,
+    materials: &Assets<ObjectMaterial>,
+    blockers: &Query<
+        (
+            &Mesh3d,
+            &MeshMaterial3d<ObjectMaterial>,
+            &GlobalTransform,
+            Option<&VisibilityRange>,
+        ),
+        (Without<RenderLayers>, Without<NotShadowCaster>),
+    >,
+    region_min: Vec3,
+    region_max: Vec3,
+) -> Vec<BlockerMesh> {
+    // Reject meshes whose transform origin is far outside the active lights' union AABB.
+    let pad = Vec3::splat(60.0);
+    let broad_min = region_min - pad;
+    let broad_max = region_max + pad;
+    let mut out = Vec::new();
+    for (mesh_handle, mat_handle, transform, range) in blockers {
+        let origin = transform.translation();
+        if !(origin.cmpge(broad_min).all() && origin.cmple(broad_max).all()) {
+            continue;
+        }
+        if range.is_some_and(|r| r.start_margin.start > 0.0) {
+            continue;
+        }
+        let Some(material) = materials.get(&mat_handle.0) else {
+            continue;
+        };
+        if material.base.alpha_mode != AlphaMode::Opaque || material.extension.leaf.x > 0.5 {
+            continue;
+        }
+        let Some(mesh) = meshes.get(&mesh_handle.0) else {
+            continue;
+        };
+        if !mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD)
+            || mesh.primitive_topology() != PrimitiveTopology::TriangleList
+        {
+            continue;
+        }
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            continue;
+        };
+        let matrix = transform.to_matrix();
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = Vec3::splat(f32::NEG_INFINITY);
+        let world: Vec<Vec3> = positions
+            .iter()
+            .map(|p| {
+                let wp = matrix.transform_point3(Vec3::from_array(*p));
+                min = min.min(wp);
+                max = max.max(wp);
+                wp
+            })
+            .collect();
+        if world.is_empty() || !(max.cmpge(region_min).all() && min.cmple(region_max).all()) {
+            continue;
+        }
+        let mut triangles = Vec::new();
+        match mesh.indices() {
+            Some(Indices::U16(idx)) => {
+                for tri in idx.chunks_exact(3) {
+                    let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                    if a < world.len() && b < world.len() && c < world.len() {
+                        triangles.push([world[a], world[b], world[c]]);
+                    }
+                }
+            }
+            Some(Indices::U32(idx)) => {
+                for tri in idx.chunks_exact(3) {
+                    let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                    if a < world.len() && b < world.len() && c < world.len() {
+                        triangles.push([world[a], world[b], world[c]]);
+                    }
+                }
+            }
+            None => {
+                for tri in world.chunks_exact(3) {
+                    triangles.push([tri[0], tri[1], tri[2]]);
+                }
+            }
+        }
+        if !triangles.is_empty() {
+            out.push(BlockerMesh { min, max, triangles });
+        }
+    }
+    out
+}
+
 fn update_authored_lights(
     settings: Res<AuthoredLights>,
     mut fixtures: ResMut<LocalLightFixtures>,
@@ -249,6 +358,17 @@ fn update_authored_lights(
     loading: Res<LoadingEnvironment>,
     placed: Query<(&PlacedObject, &GlobalTransform)>,
     cameras: Query<(&GlobalTransform, &Projection), MainCamera>,
+    meshes: Res<Assets<Mesh>>,
+    materials: Res<Assets<ObjectMaterial>>,
+    blockers: Query<
+        (
+            &Mesh3d,
+            &MeshMaterial3d<ObjectMaterial>,
+            &GlobalTransform,
+            Option<&VisibilityRange>,
+        ),
+        (Without<RenderLayers>, Without<NotShadowCaster>),
+    >,
     mut images: ResMut<Assets<Image>>,
     mut cached: Local<HashMap<([u32; 3], bool), AuthoredOcclusion>>,
     mut visible_count: Local<Option<(usize, usize)>>,
@@ -259,6 +379,8 @@ fn update_authored_lights(
     let Ok((camera, projection)) = cameras.single() else { return };
     let view_from_world = camera.to_matrix().inverse();
     let clip_from_view = projection.get_clip_from_view();
+    let use_object_occlusion = object_occlusion_enabled();
+    let mut blocker_cache: Option<Vec<BlockerMesh>> = None;
     let mut active = HashMap::new();
     let mut records = Vec::new();
     let mut baked_count = 0;
@@ -294,9 +416,54 @@ fn update_authored_lights(
                     let (min, max, codes) = if let Some(entry) = baked {
                         (entry.bounds_min, entry.bounds_max, entry.codes.clone())
                     } else {
-                        let result = trace_local_light_occlusion(center, POINT_CAP, |direction, cap| {
-                            trace_heightfield(center, direction, cap, |xz| settings.terrain.height_at(xz.x, xz.y))
-                        }).ok()?;
+                        let nearby: Vec<&BlockerMesh> = if use_object_occlusion {
+                            let all = blocker_cache.get_or_insert_with(|| {
+                                let t0 = std::time::Instant::now();
+                                let cam = camera.translation();
+                                let span = Vec3::splat(160.0);
+                                let built = build_blocker_meshes(&meshes, &materials, &blockers, cam - span, cam + span);
+                                let tris: usize = built.iter().map(|m| m.triangles.len()).sum();
+                                info!("local-light object occlusion: built {} meshes ({tris} tris) in {:.3}s", built.len(), t0.elapsed().as_secs_f32());
+                                built
+                            });
+                            let cmin = center - Vec3::splat(POINT_CAP);
+                            let cmax = center + Vec3::splat(POINT_CAP);
+                            all.iter()
+                                .filter(|b| b.max.cmpge(cmin).all() && b.min.cmple(cmax).all())
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        let result = match trace_local_light_occlusion(center, POINT_CAP, |direction, cap| {
+                            let mut best = trace_heightfield(center, direction, cap, |xz| {
+                                settings.terrain.height_at(xz.x, xz.y)
+                            });
+                            if !nearby.is_empty() {
+                                let limit = best.unwrap_or(cap);
+                                let inv_dir = Vec3::new(
+                                    if direction.x.abs() > 1e-9 { 1.0 / direction.x } else { f32::INFINITY },
+                                    if direction.y.abs() > 1e-9 { 1.0 / direction.y } else { f32::INFINITY },
+                                    if direction.z.abs() > 1e-9 { 1.0 / direction.z } else { f32::INFINITY },
+                                );
+                                let mut cur = limit;
+                                for mesh in &nearby {
+                                    if !ray_hits_aabb(center, inv_dir, mesh.min, mesh.max, 0.02, cur) {
+                                        continue;
+                                    }
+                                    if let Some(hit) = trace_triangles(center, direction, 0.02, cur, true, &mesh.triangles) {
+                                        cur = hit;
+                                        best = Some(hit);
+                                    }
+                                }
+                            }
+                            best
+                        }) {
+                            Ok(r) => r,
+                            Err(err) => {
+                                warn!("local-light object occlusion failed at {center}: {err:?}");
+                                return None;
+                            }
+                        };
                         (result.min, result.max, result.ray_check_r8.to_vec())
                     };
                     Some(AuthoredOcclusion {

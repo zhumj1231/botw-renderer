@@ -252,6 +252,9 @@ fn publish_faces(
     ) else {
         return;
     };
+    if frame.hold {
+        return;
+    }
     if frame.filter
         && filtered_views
             .iter()
