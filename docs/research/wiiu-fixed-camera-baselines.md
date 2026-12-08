@@ -13428,3 +13428,82 @@ strongly warm display pixels in the foreground ROI from 1,044
 to 1,690 as the surfaces underneath become visible. The effect
 therefore cannot be assigned to the grass shader based on
 the appearance of isolated glints alone.
+
+## RTX 4080 deterministic capture, VolumeMaskColor parity, and Snow/Tarrey controls (2026-12-08)
+
+Verified on NVIDIA GeForce RTX 4080 Laptop GPU (driver `616.92`, Vulkan,
+1280×720, ~13–20 s/frame) on branch `rendering_deep_dive`.
+
+### Tarrey opaque HDR writer attribution and occlusion negative control
+
+- **Exact `PickPixel` writer attribution**: On fresh RTX 4080 RenderDoc
+  captures of Tarrey `12902` (night) and `4188` (day), binary search via
+  `PickPixel` against `opaque-hdr.rgba16f-d32.bin` (`40/40 hdr_exact`)
+  confirms that `16/16` depth-matched native-class-4 / viewer-class-0
+  right-road `[864,384,960,480)` pixels in both clocks are written by
+  forward `ObjectMaterial` (`object_material.wgsl`, `13/16` by the
+  396-index × 2-instance draw, SPIR-V `1f702809...`), whereas `4/4`
+  viewer-class-4 controls are written by deferred `compose`.
+  *(Note: RenderDoc `PixelHistory` exhibited a Y-axis flip relative to
+  `PickPixel` on this Vulkan driver; use `PickPixel` binary search for
+  exact final-writer verification.)*
+- **Single-lamp diffuse split**: Splitting `half_diffuse` before/after
+  `authored_local_lights` isolates a single lamp draw
+  (`TwnObj_Village_IchikaraLamp_B_01/IC_Po_OrangeRamp_I_00`,
+  `(3945.89, 238.10, -1601.98)`, intensity 40) adding
+  `+[0.21–0.38, +0.16–0.30, +0.08–0.15]` diffuse onto the road in both
+  night and 17:30 day.
+- **Static-mesh occlusion negative control**: Opt-in
+  `BOTW_LOCAL_LIGHT_OBJECT_OCCLUSION=1` (54-ray static-mesh occlusion in
+  `local_light_occlusion.rs`, 6/6 unit tests) produces exact D32 on both
+  clocks and moves 12902 env MAE `6.58285 → 6.58190` (road
+  `17.147 → 17.200`), 4188 env MAE `9.07466 → 9.07460` (road
+  `11.575 → 11.588`), bit-identical on the 8 lamp-lit road pixels. This
+  falsifies indoor light bleeding through a front-facing opaque wall;
+  keep opt-in only.
+
+### Snow deterministic cubemap warm-up (`BOTW_DETERMINISTIC_CAPTURE=1`)
+
+Two consecutive identical `--freeze-animation --native-cubemap-filter`
+runs of Snow night `133790` drifted by `0.8499` env RGB8 MAE across
+`538,318` pixels (`max_diff = 5`) because default cubemap `face_feedback`
+and 20/80 temporal publication accumulated across variable async startup
+frames. `CubeWarmup` (`crates/render/src/cubemap.rs`, `temporal.rs`,
+`capture.rs`) holds the cubemap and temporal accumulator at zero until
+`WorldReady` settles, then runs a fixed `CUBE_WARMUP_FILTERS = 100`
+schedule ending on the requested face. Consecutive Snow `133790` A/A
+runs now agree to **`0.00000` env MAE** (9 of 649,800 pixels differ by 1
+code; 99.9986% bit-exact).
+
+### Snow `VolumeMaskColorNoUse` + `F` parity and `YFog + mip1` paired controls
+
+- **Native vs viewer `VolumeMaskFog01` UBO**: Native Snow day `142924`
+  `E13225` PS `ufBlock_var[0]` is `(0.792000, 0.877656, 0.809512, 8.157458)`;
+  viewer `EID 14756` `haze_palette` was `(1.000000, 0.805356, 0.455053, 8.157455)`.
+  `.w` matches to 6 digits, while `.rgb` lacked the `VolumeMaskColorNoUse`
+  (`+0x3cc`) fallback to `BgDifColor` and row-0 multiplication by `F`
+  (`sky.light_feature`, `(0.792, 0.9658, 1.32)` in Hebra;
+  [light shafts](light-shafts.md#the-palette-colour-volumemaskcolor-volumemaskintencity)).
+- **Zero-drift RTX 4080 paired results** (649,800-px environment mask,
+  `sky/cloud_noise_mips.ron`, phase-aligned Turf fixture
+  `summary_sample_shift_m = [0.01575, 0.01481]` extracted from native
+  `frame142924.rdc` E5107–E5329, `BOTW_FIELD_BLACK_FAR_AMBIENT=1`,
+  `BOTW_DETERMINISTIC_CAPTURE=1`):
+
+| Frame and control | Env RGB8 MAE | `<=4` code | `p90` | Key ROI MAE |
+| --- | ---: | ---: | ---: | --- |
+| 133790 night (no YFog, `vmlight=1`) | **3.7375** | **56.32%** | **9.0** | `fg_crop` 4.326 |
+| 133790 night (`YFog=rgba-range`, `mip1=1`) | 4.2582 | 50.04% | 11.0 | `right_cliff` 1.939 (from 3.994) |
+| 142924 day (`vmlight=0`, no YFog) | 4.9916 | 47.02% | 13.0 | `upper_left` +16.4 R bias |
+| 142924 day (`vmlight=1`, no YFog) | 4.9110 | 53.45% | 12.0 | `canyon_gap` 6.791 |
+| 142924 day (`vmlight=1`, `YFog=rgba-range`, `mip1=0`) | 4.8256 | 53.68% | 12.0 | `canyon_gap` 3.875 |
+| 142924 day (`vmlight=1`, `YFog=rgba-range`, `mip1=1`) | **4.6103** | **57.17%** | **12.0** | `right_cliff` **0.915**, `canyon_gap` **2.563** |
+
+- **Open Snow night color-balance item**: In `133790` (`3.7375` MAE),
+  full-frame visual review and signed RGB8 telemetry agree on a uniform
+  cool/blue shift (`viewer − native = [-1.514, -0.709, +2.133]`,
+  `B − R ≈ +2.7..+3.8` across all regions, most noticeable on the left
+  snow slope). `--cube-no-feedback` is cleanly falsified (`3.750 → 7.591`).
+  Resolve this night warm/cool balance and promote per-palette
+  `VolumeMaskColorNoUse` parsing in `crates/botw-formats/src/env.rs`
+  before closing Snow `1/3` acceptance.

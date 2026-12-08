@@ -53,13 +53,13 @@ AO 用邻近几何估算环境光被挡住多少。在这里可以检查 **Expan
 
 Environment cubemap 相当于从一个中心看向六个方向，低细节 mip 让环境颜色更加平滑。Terrain composition 读取的 cubemap是 **64×64，六面、四级 mip**。连续抓帧显示地形读取的资源每帧发布两个面，另一路几何捕获观测到每帧写一面。地形滤波写入使用 **0.2 × 本次采样 + 0.8 × 目的值**，较小临时目标怎样初始化仍在追。
 
-LightAnalyzer 是另一条多级归约的数据流，负责为后续着色提供参数。现场证据说明这两套资源怎样在帧内工作。世界范围的探针布局仍未知。 [立方体更新](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) · [滤波目标](wiiu-deferred-shading.md#live-filter-targets-and-terrain-binding) · [LightAnalyzer](wiiu-character-shading.md#clear-day-lightanalyzer-readback-in-frame-3830)
+LightAnalyzer 是另一条多级归约的数据流，负责为后续着色提供参数。独立渲染器在离线对比时，因默认 cubemap 反馈与 20/80 时域历史会随异步启动帧数漂移（雪夜连续两帧曾相差 0.85 个 8-bit 码值），新增 opt-in 确定性门控（`BOTW_DETERMINISTIC_CAPTURE=1`）后已把连续 A/A 漂移压至 **0.00000 MAE**。世界范围的探针布局仍未知。 [立方体更新](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) · [滤波目标](wiiu-deferred-shading.md#live-filter-targets-and-terrain-binding) · [LightAnalyzer](wiiu-character-shading.md#clear-day-lightanalyzer-readback-in-frame-3830)
 
 ## 4. 大气与昼夜 | 先看 HDR，再看屏幕颜色
 
 可以先用 **fog inscattering + transmittance × surface lighting**理解一个地形像素。雾色表示沿视线加入的光，透射率决定表面信号保留多少。泰瑞镇日夜同机位帧中，约 **14 m** 处的透射码值从 215 变到 237，约 **210 m** 处从 149 变到 131，都是 8-bit 码值。
 
-两帧的显示 Shader 和已核对的显示常量一致。进入显示 pass 的 HDR 已变化，所以要先查前面的光照与雾。独立渲染器也跑通了实时粒子驱动的雾遮罩与 HDR 合成，原版浓度与启停条件仍待验证。 [日夜原版读回](wiiu-deferred-shading.md#fixed-camera-clear-day-and-night-in-tarrey-town) · [实时雾对照](wiiu-deferred-shading.md#live-haze-intensity-and-mask-after-the-daynight-comparison)
+两帧的显示 Shader 和已核对的显示常量一致。进入显示 pass 的 HDR 已变化，所以要先查前面的光照与雾。独立渲染器已跑通实时粒子驱动的雾遮罩与 HDR 合成；在雪地白天帧 `142924` 中，进一步确认原生 `VolumeMaskFog01`（E13225）的雾色遵循 `VolumeMaskColorNoUse` 回退 `BgDifColor` 并乘以 row-0 气候特征色 `F`，修正该色度并配对开启 `YFog=rgba-range` 与前向 `mip 1` 后，雪地白天 4-code 一致率升至 **57.17%**（右崖误差降至 **0.915** 个 8-bit 码值）。原版浓度与启停条件仍待完整验证。 [日夜原版读回](wiiu-deferred-shading.md#fixed-camera-clear-day-and-night-in-tarrey-town) · [实时雾对照](wiiu-deferred-shading.md#live-haze-intensity-and-mask-after-the-daynight-comparison) · [体积雾调色板](light-shafts.md#the-palette-colour-volumemaskcolor-volumemaskintencity)
 
 ## 5. 天气 | 地面湿润和空气里的粒子各有输入
 

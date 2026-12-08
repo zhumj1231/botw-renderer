@@ -220,7 +220,19 @@ table value (`r14+0x3d5c`). If the result differs from the previous one
 then copies unit 0's colour into the KSys per-view record words
 `0x33..0x36` (alpha forced to 0 when `FUN_039cf9d8(env+0x28d8)` is 0).
 None of the VolumeMask draw functions (`0x03a61370…0x03a639a0`), the merge
-or the fog GLSL reads that colour. The later field replay finds the same RGB in the haze shader; the CPU upload path remains open.
+or the fog GLSL reads that colour. In the later Snow day 142924 capture,
+`VolumeMaskFog01` (`E13225`, PS `ufBlock_var[0]`) binds
+`(0.792000, 0.877656, 0.809512, 8.157458)`. Comparing against the
+independent renderer's `EID 14756` (`(1.000000, 0.805356, 0.455053, 8.157455)`)
+shows exact 6-digit `.w` parity (`VolumeMaskIntencity × CalcVolumeMaskIntencity`)
+while raw `VolumeMaskColor` is orange-red. Combining `BgDifColor` (from the
+`VolumeMaskColorNoUse` `+0x3cc` fallback, analogous to `SkySunColorNoUse`)
+with Hebra row-0 `F` (`(0.792, 0.9658, 1.32)` via gate `0x0364b260`)
+yields `(0.792, 0.884, 0.843)`, within `0.0% R / -0.7% G / -4.0% B` of
+native `E13225` (the remaining green/blue residual is consistent with an
+unsettled climate-row transition). The exact CPU upload path into the
+particle uniform block and direct PPC disassembly of the `+0x3cc` branch
+remain open.
 
 ### Radial blur (separate, use unknown)
 
@@ -256,21 +268,26 @@ compose:  a fan (vertex 0 = centre, rings of 32 vertices) around C with
 
 ## For our renderer
 
-- `crates/render/src/look.wgsl` (`apply_haze`) uses only the base part of
-  `m` (`SI-LGT-12` mark), i.e. it behaves as if `gsys_user2.x = 0`
-  everywhere: lit air near the camera is too dark compared with the game.
-  Porting the mask means: cascade shadow lookups on 96 + 128 slices
-  (or an equivalent per-pixel integration with the same slice positions
-  and weights), R16f accumulation at 1/8 and 1/16 resolution, 1-2-1 blur
-  per axis, ½A + ½B clamped to 0..1, then the `m` lerp. Until then it is a
-  stand-in and needs an SI-ID.
+- `crates/render/src/volume_mask.rs` and `volume_mask.wgsl` implement the
+  96 + 128-slice layer accumulation, separable 1-2-1 blur, and two-unit
+  merge into `Look` rows 20–23 (`gsys_user2.x` in `look.wgsl`).
+- `crates/render/src/postfx.rs` supplies `haze_palette` to `particles.wgsl`
+  (`live_haze_effect`). Opt-in `BOTW_VOLUME_MASK_LIGHT_COLOR=1` substitutes
+  `sky.palette.light_color * sky.light_feature`, eliminating the `+16.4 R`
+  upper-left bias on Snow day 142924 and raising 4-code environment
+  agreement from `47.02%` to `53.45%` (`p90: 13 → 12`, `MAE: 4.992 → 4.911`,
+  zero night regression).
+- Follow-up: parse `VolumeMaskColorNoUse` per palette in
+  `crates/botw-formats/src/env.rs` (defaulting to `true`, falling back to
+  `BgDifColor` like `SkySunColorNoUse`) and always multiply by
+  `sky.light_feature` on row 0 in `postfx.rs`.
 
 ## Open questions
 
-1. Who reads `render_mask_color` / KSys record words 0x33–0x36 (the
-   palette's `VolumeMaskColor`/`VolumeMaskIntencity`)? Candidates: a uking
-   pass via the `gsys_environment`/custom payload, or `volume_mask_drawtex`
-   (`cColor`, PS 615/617 — not in the Cemu cache).
+1. Direct PPC confirmation of the `VolumeMaskColorNoUse` (`+0x3cc`) branch
+   in `ENV_UpdateWeatherPalettes` (`0x0364b14c..0x0364b538`) and the CPU
+   upload path from `render_mask_color` / KSys record words `0x33..0x36`
+   into `VolumeMaskFog01` (`E13225`, PS `ufBlock_var[0]`).
 2. Writers of KSys `+0x868` other than the 0.5 initialiser; value of `f30`
    in the merge.
 3. Depth test of the layer quads and the clear value (above).
