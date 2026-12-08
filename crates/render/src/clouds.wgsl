@@ -177,28 +177,59 @@ fn dome_moved(ring: vec2<f32>) -> vec2<f32> {
     return select(ring, vec2(ring.x * 1.05, ring.y - 0.007), ring.y < 0.1);
 }
 
-// Where the view ray `dir` from the dome's centre meets the moved mesh of a
-// layer `scale` across and `height` high (`cScaleMat`: `mSkyScale`,
-// `mSkyHeight`; its factor `Cloud+0x4cbc` stays the constructor's 1): the
-// ring below (x), how far towards the next (y), 1 where the ray meets the
-// mesh (z; below its lowest ring it does not). Turned about the vertical,
-// the mesh's 24 sides are taken as round.
+// Where the view ray `eye + t·dir` meets the moved mesh of a layer
+// `scale` across and `height` high (`cScaleMat`: `mSkyScale`, `mSkyHeight`,
+// centred at world origin (0, 0, 0) as confirmed on Wii U v208 EID 984 / 960):
+// returns (ring j, fraction u toward j+1, hit 1/0, ray distance t).
+// Turned about the vertical, the mesh's 24 sides are taken as round.
 // SI-SKY-07: the dome mesh's 24 sides are taken as round.
-fn dome_hit(dir: vec3<f32>, scale: f32, height: f32) -> vec3<f32> {
-    let across = length(dir.xz);
+fn dome_hit(eye: vec3<f32>, dir: vec3<f32>, scale: f32, height: f32) -> vec4<f32> {
     let size = vec2(scale, height);
+    let ex = eye.xz;
+    let dx = dir.xz;
+    let ex2 = dot(ex, ex);
+    let dx2 = dot(dx, dx);
+    let exdx = dot(ex, dx);
     var below = dome_moved(dome_ring(0u)) * size;
-    // Above the ray (> 0) or under it.
-    var side_below = across * below.y - dir.y * below.x;
-    var hit = vec3(0.0);
+    var best_t = 1e30;
+    var hit = vec4(0.0);
     for (var j = 0u; j < DOME_RINGS; j++) {
         let above = dome_moved(dome_ring(j + 1u)) * size;
-        let side_above = across * above.y - dir.y * above.x;
-        let here = side_below <= 0.0 && side_above >= 0.0 && hit.z == 0.0;
-        let along = side_below / min(side_below - side_above, -1e-9);
-        hit = select(hit, vec3(f32(j), saturate(along), 1.0), here);
+        let dr = above.x - below.x;
+        let dy = above.y - below.y;
+        let k = dr / dy;
+        let r_base = below.x + (eye.y - below.y) * k;
+        let r_slope = dir.y * k;
+        let a = dx2 - r_slope * r_slope;
+        let b = 2.0 * (exdx - r_base * r_slope);
+        let c = ex2 - r_base * r_base;
+        var t0 = -1.0;
+        var t1 = -1.0;
+        if abs(a) < 1e-8 {
+            if abs(b) > 1e-8 {
+                t0 = -c / b;
+            }
+        } else {
+            let disc = b * b - 4.0 * a * c;
+            if disc >= 0.0 {
+                let s = sqrt(disc);
+                let inv = 0.5 / a;
+                t0 = (-b - s) * inv;
+                t1 = (-b + s) * inv;
+            }
+        }
+        for (var r_idx = 0u; r_idx < 2u; r_idx++) {
+            let t = select(t1, t0, r_idx == 0u);
+            if t > 0.0 && t < best_t {
+                let u = (eye.y + t * dir.y - below.y) / dy;
+                let rad = r_base + r_slope * t;
+                if u >= -1e-4 && u <= 1.0001 && rad >= -1e-3 {
+                    best_t = t;
+                    hit = vec4(f32(j), saturate(u), 1.0, t);
+                }
+            }
+        }
         below = above;
-        side_below = side_above;
     }
     return hit;
 }
@@ -231,7 +262,7 @@ fn dome_vertex(j: u32, plan: vec2<f32>, lit: CloudLayerLight, height: f32, tex: 
     let scale = lit.dome.x;
     let n = normalize(vec3(plan.x * built.x * scale, built.y * height, plan.y * built.x * scale));
     let world = vec3(plan.x * moved.x * scale, moved.y * height, plan.y * moved.x * scale);
-    let depth = dot(world, -view.world_from_view[2].xyz);
+    let depth = dot(world - view.world_position, -view.world_from_view[2].xyz);
     let fog = look.haze[1];
     let clear = max(1.0 - saturate((depth * 0.001 - fog.y) * fog.x), 0.0);
     let scatter = saturate(look.haze[0].a * (1.0 - pow(clear, fog.z))) * lit.dome.y;
@@ -350,6 +381,7 @@ fn game_layer(
     layer: CloudLayer,
     lit: CloudLayerLight,
     look: Look,
+    eye: vec3<f32>,
     dir: vec3<f32>,
     base_texture: texture_2d<f32>,
     base_blend: texture_2d<f32>,
@@ -357,8 +389,9 @@ fn game_layer(
     noise_blend: texture_2d<f32>,
 ) -> vec4<f32> {
     let height = layer.shape.x;
-    let hit = dome_hit(dir, lit.dome.x, height);
-    let plan = normalize(dir.xz + vec2(1e-7, 0.0));
+    let hit = dome_hit(eye, dir, lit.dome.x, height);
+    let world_hit = eye + dir * hit.w;
+    let plan = normalize(world_hit.xz + vec2(1e-7, 0.0));
     let tex = layer.pattern.x * lit.dome.w;
     let j = u32(hit.x);
     let lo = dome_vertex(j, plan, lit, height, tex, look);
@@ -460,11 +493,11 @@ fn sky_clouds(dir: vec3<f32>) -> vec4<f32> {
     if game.scale.y > 0.5 {
         // The layers end where their meshes do, just under the horizon.
         let upper = game_layer(
-            swayed(params.upper), game.upper, look, dir,
+            swayed(params.upper), game.upper, look, eye, dir,
             upper_base, upper_base_blend, upper_noise, upper_noise_blend,
         );
         let lower = game_layer(
-            swayed(params.lower), game.lower, look, dir,
+            swayed(params.lower), game.lower, look, eye, dir,
             lower_base, lower_base_blend, lower_noise, lower_noise_blend,
         );
         return lower + upper * (1.0 - lower.a);

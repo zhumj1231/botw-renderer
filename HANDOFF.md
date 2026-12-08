@@ -114,6 +114,80 @@ i9-13900HX, 31.7 GiB RAM) runs the release renderer at ~13–20 s per
     (`3.750 → 7.591`). Acceptance remains 0/3 pending Snow night cool/warm
     color-balance resolution.
 
+### Active checkpoint (2026-12-08 23:35): S4 + S5 complete, ready for S6
+
+- **Working tree state (2026-12-09 00:41)**: Branch `rendering_deep_dive` (HEAD `2b35676`). Two
+  uncommitted, verified production fixes:
+  1. `crates/render/src/sky_lut.rs`: Wii U `cEffectiveBelowHorizon = 0.0` below-horizon clamping (6/6 `sky_lut` release unit tests pass).
+  2. `crates/render/src/clouds.wgsl`: World-origin-centered cloud dome ray-frustum intersection (`dome_hit(eye, dir, ...)` + `depth = dot(world - view.world_position, ...)`), matching Native Wii U `cScaleMat` (zero world translation, proved via `EID 984/988` in `frame133790.rdc` and `EID 960/964` in `frame123839.rdc`).
+  - `target/release/render.exe` is rebuilt with both fixes.
+- **Local Windows toolchain & paths** (for immediate continuation by any agent):
+  - Rust toolchain: `C:/Users/111/.codex/visualizations/2026/10/31/01a191ab-5402-7f72-b578-e7fd843cee60/_toolchains/rust`
+    (`RUSTUP_HOME=$rust/rustup`, `CARGO_HOME=$rust/cargo`, `PATH=$rust/cargo/bin;$PATH`).
+  - Shared release target cache (fast ~15–30 s incremental release test/build;
+    use `--release` for `cargo test` too so Bevy does not cold-compile debug):
+    `CARGO_TARGET_DIR=C:/Users/111/.codex/visualizations/2026/10/31/01a191ab-5402-7f72-b578-e7fd843cee60/botw-renderer-deep-dive/target`;
+    copy `$cache/release/render.exe` to `target/release/render.exe`.
+  - Python: `C:/Users/111/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe`.
+  - Snow assets: `..\local-evidence\assets\snow`; baselines:
+    `..\local-evidence\reference\baselines\cemu-rain-followup-2026-11-27T16-08-33Z\*frame{133790,142924}.presented.png`.
+  - RenderDoc replay wrapper: `.\tools\research\run_renderdoc_replay.ps1 -RenderDoc 'C:\Program Files\RenderDoc\qrenderdoc.exe' ...`.
+- **S4 (Snow `133790` full-chain attribution — complete)**:
+  - Native `EID 978` exact clock is **`04:01:31.871`** (with `BOTW_CAPTURE_CUBE_WITHOUT_CLOUDS=1`
+    + `BOTW_EXPERIMENT_HEIGHT_FOG_YFOG=rgba-range` + `BOTW_OBJECT_HEIGHT_FOG_MIP1=1`,
+    Snow `133790` reaches **`3.5593` env MAE / `63.98% <=4` / `p90 = 9.0`**,
+    signed `[-2.297, -2.162, +0.517]`, `B-R = +2.814`).
+  - Cleared: Native Bloom chain (`EID 14063/14074/14085` gather weights identical
+    to Viewer `PostFx::blend_constants()`) and `LightAnalyzer` (`11964_vs`
+    `textureUnitVS0[1] = [3.6875, 0.5, 0.7969]` vs Viewer `[3.652, 0.5, 0.8]`, `<1%`).
+  - Three isolated divergences:
+    1. `sky_lut.rs` below-horizon (`sy < 128`): Native `EID 145` has
+       `cEffectiveBelowHorizon = 0.0` (clamps Bruneton lookup to `mu_horizon`
+       upper-sky branch while keeping `alpha = 0` and unclamped `g`), whereas
+       Viewer took the ground branch (200–398× too dark in R).
+    2. Cubemap `face2 (+Y)` opaque zenith cloud hole: Viewer `res101 mip5_8x8`
+       `[0.0513, 0.0859, 0.0801]` vs Native `PS7 mip3_8x8` `[0.0889, 0.1289, 0.1191]`,
+       directly causing `-21%..-24% R` `PreShading` diffuse deficit on `left_slope`
+       and `lower_snow` (`43%` of frame).
+    3. Right ridge `[896,192,960,320]` (#1/#3 worst tiles, `MAE 9.33`,
+       `signed [-13.9, -7.6, -5.7]`): Native `EID 13805` (`VolumeMaskAdd01test`,
+       `24x20` particles -> `ResourceId::1551598` -> `EID 13868`) adds warm haze
+       `[0.1168, 0.1445, 0.1378]`, whereas Viewer `EID 16788` outputs `[0, 0, 0, 1]`.
+- **S5 (`sky_lut.rs` below-horizon fix + 4-arm RTX 4080 A/B — complete)**:
+  - Fixed `Lookup::at` in `crates/render/src/sky_lut.rs` to match Wii U
+    `cEffectiveBelowHorizon = 0.0` (unit test `below_horizon_clamps_to_upper_sky_horizon_with_zero_alpha`
+    added, 6/6 pass).
+  - RTX 4080 4-arm A/B (`yfog=rgba-range` + `object_mip1=1`, `04:01:31.871` / `09:06:03.814`):
+    - `133790` clouds: `MAE 3.95491`, `<=4 56.33%`, `p90 10.0`, `signed [-2.683, -3.023, -0.412]`, `B-R +2.271`.
+    - `133790` noclouds: `MAE 3.56021`, `<=4 63.95%`, `p90 9.0`, `signed [-2.298, -2.163, +0.531]`, `B-R +2.829`
+      (pre-fix `3.55926 / 63.98%`; `sky_top` alone is `signed [-1.928, -1.345, +0.874]`, `B-R +2.801`).
+    - `142924` clouds: `MAE 4.61029`, `<=4 57.17%`, `p90 12.0` (bit-exact, zero regression).
+    - `142924` noclouds: `MAE 4.63321`, `<=4 56.28%`, `p90 12.0`.
+  - **Key takeaway**: `sky_lut.rs` fix is faithful to Wii U with zero regression,
+    and cleanly **falsifies** below-horizon LUT darkening as the cause of the
+    global `B-R ≈ +2.8` cool shift on `133790` (even `sky_top` above the horizon
+    carries `B-R = +2.801`).
+- **Next step — S6 (in progress; Stage A RenderDoc diff complete 2026-12-09 00:04)**:
+  - **Completed S6-A (`s6-native-133790.json` vs fresh `04:01:31.871 + noclouds + yfog=rgba-range` `viewer-133790-s6_capture.rdc` -> `s6-viewer-133790.json`)**:
+    - **Bit-exact / ~1% cleared**: `PS13` fog (`low_snow` `[0.023438, 0.040527, 0.039062]` exact to 6 digits; `L1` `[0.027100, 0.046387, 0.044922]` vs `0.045898`), `look_row0` (`YFog`, `adhoc` fog, `sun_dir` exact), `sky_R` (`[0.1121, 0.1920, 0.1899]` vs `[0.1113, 0.1895, 0.1875]`), `sky_M` pre-puff (`[0.0970, 0.1686, 0.1648]` vs `[0.0996, 0.1699, 0.1641]`), `face0/1/3/4/5` of cubemap, `display` (`ufBlock_var[0] = [0.99, 0.18, 0.875, 0.0625]`, no 3D LUT), and `low_snow` `compose` Blue channel (`0.084045` vs `0.083984`).
+    - **Only 2 real discrepancies remain on Snow `133790`**:
+      1. **`face2 (+Y)` zenith irradiance**: Native `ResourceId::33964` `face2 mip0 (32,32)` = `[0.0820, 0.1406, 0.1406]` (`mip3_8x8` = `[0.0889, 0.1289, 0.1191]`), whereas Viewer `noclouds` `mip0 (128,128)` = `[0.0405, 0.0723, 0.0723]` (`0.50×`, `mip5_8x8` = `[0.0576, 0.0967, 0.0898]`) and Viewer `with clouds` `mip0 (128,128)` = `[0.0139, 0.0227, 0.0254]` (`0.17×`, because `clouds.wgsl:234` `depth = dot(world, -view_forward)` spikes on `+Y` and `clouds.wgsl:424` `adhoc` fog drops to `0` at `up = 1.0`). Via `deferred_light.wgsl:512` (`c_sat` amplification), this single `face2` deficit explains the entire `PS10` diffuse R/G shortfall (`low_snow` `[0.0444, 0.1777, 0.1523]` vs `[0.0537, 0.2012, 0.1523]`; `L1` `[0.1465, 0.3203, 0.2891]` vs `[0.1875, 0.3750, 0.3125]`).
+      2. **`r_ridge [896,192,960,320]` (`MAE 9.33`, `-13.9 R`)**: Native `EID 13805` is a reduced-buffer **wind-blown `FieldHaze_Plus` / snow haze emitter** (`na=35..45 m, fa=90..110 m`, 20 instances -> `ResourceId::1551598` `[0.1162, 0.1442, 0.1377, 0.5991]`), NOT `VolumeMaskAdd01test`.
+  - **Completed S6-B (world-origin-centered cloud dome fix — MAJOR BREAKTHROUGH 2026-12-09 00:41)**:
+    - Live `face2 (+Y)` RenderDoc trace on `frame123839.rdc` (`EID 954/960/964`, `face2-tail-123839.json`, `face2-clouds-123839.json`) plus `EID 984` vertex/index buffer inspection (`dome-rings-984.json`) proved that Native Wii U's cloud dome is **fixed at world origin `(0, 0, 0)`** (`ModelView` translation = `-camera_pos`), NOT centered on the camera (`wiiu-sky-resources.md:363` had noted "camera position, not checked").
+    - In Hebra (`4.62 km` NW of origin), looking straight up hits the dome's side (`n.y ≈ 0.726` on lower layer -> `f = 0.566` adhoc fog -> `[0.078, 0.134, 0.133]`, matching Native `face2 (32,32) = [0.083, 0.141, 0.141]` and the NW→SE gradient), whereas Viewer's camera-centered dome hit the apex (`n.y = 1.0`, `f = 0.0`, `[0.0139, 0.0227, 0.0254]`).
+    - Fixed `dome_hit` and `dome_vertex` in `crates/render/src/clouds.wgsl` (`scratch\snow-rtx4080-world-dome\`):
+      - **Snow Night `133790` (WITH stock cubemap clouds, NO `noclouds` workaround!)**:
+        - **MAE: `3.9549 → 3.1523` (`-0.8026`)** (beats `noclouds` `3.5589` by `-0.4066`!).
+        - **`<=4` agreement: `56.33% → 72.57%` (`+16.24%`!)**, `p90 = 9.0`, `signed = [-1.212, -0.274, +1.817]`.
+        - Regions: `sky_top` `2.009` (`87.09% <=4`), `left_slope` `5.285 → 3.316` (`27.43% → 69.08%`), `lower_snow` `5.936 → 4.645` (`28.91% → 56.10%`, `signed R = -0.216`), `right_cliff` `2.675` (`76.69%`).
+      - **Snow Day `142924` (WITH stock cubemap clouds, `09:06:03.814`)**:
+        - **MAE: `4.6103 → 4.5988` (`-0.0115`)**, **`<=4`: `57.17% → 57.46%` (`+0.29%`)**, `p90 = 12.0` (both frames improved, zero regression!).
+  - **Immediate next action (S7 — Snow 1/3 acceptance gate & commit)**:
+    1. Generate fresh Snow `133790` (`3.152`) and `142924` (`4.599`) visual quad comparison images for user review toward **1/3 acceptance** (note remaining `133790` `B-R ≈ +3.0` / `signed B = +1.82` and `r_ridge` stochastic `FieldHaze_Plus` puff `MAE 9.46`).
+    2. Update `docs/research/wiiu-sky-resources.md` (`cScaleMat` world-origin proof + `cEffectiveBelowHorizon = 0`) and commit `sky_lut.rs` + `clouds.wgsl`.
+    3. Once Snow `1/3` is signed off, transition to **Tarrey (`T5`)** (which is `4.26 km` from world origin and also benefits directly from `sky_lut.rs`, `clouds.wgsl`, and `VolumeMaskColorNoUse × F`).
+
 ## Intel Windows continuation, 2026-12-05
 
 Intel Iris Xe `8086:9a49` with Windows driver `27.20.100.8935`

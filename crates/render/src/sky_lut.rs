@@ -280,7 +280,7 @@ pub fn rayleigh_coefficients() -> Vec3 {
 /// view's angle to the sun, `ν = 2 sin(u π/2) − 1`; v (y) the view's height,
 /// `μ = 2v − 1`. Alpha is 0 below the horizon. PS 413 with its vertex
 /// shader: `BAKED_SUNVIEW_NON_LINEAR`, `ADHOC_PROC`, below the horizon
-/// sampled (`cEffectiveBelowHorizon` 1).
+/// clamped to the horizon (`cEffectiveBelowHorizon` 0).
 pub fn bake(table: &Inscatter, p: &BakeParams) -> Vec<[f32; 4]> {
     let size = LOOK_SKY as usize;
     let beta = rayleigh_coefficients();
@@ -353,6 +353,7 @@ fn radiance(s: Vec4, nu: f32, g: f32, p: &BakeParams, beta: Vec3) -> Vec3 {
 struct Lookup<'a> {
     table: &'a Inscatter,
     r: f32,
+    mu_horizon: f32,
     u_r: f32,
     u_mu_s: f32,
 }
@@ -361,10 +362,12 @@ impl<'a> Lookup<'a> {
     fn new(table: &'a Inscatter, r: f32, mu_s: f32) -> Self {
         let h = (RT * RT - RG * RG).sqrt();
         let rho = (r * r - RG * RG).max(0.0).sqrt();
+        let mu_horizon = -(1.0 - (RG / r).powi(2)).clamp(0.0, 1.0).sqrt();
         let (res_r, res_mu_s) = (RES_R as f32, RES_MU_S as f32);
         Self {
             table,
             r,
+            mu_horizon,
             u_r: 0.5 / res_r + rho / h * (1.0 - 1.0 / res_r),
             u_mu_s: 0.5 / res_mu_s
                 + ((1.0 - (-3.0 * mu_s - 0.6).exp()) * 1.0281).max(0.0) * (1.0 - 1.0 / res_mu_s),
@@ -376,13 +379,12 @@ impl<'a> Lookup<'a> {
         let (r, res_mu) = (self.r, RES_MU as f32);
         let h = (RT * RT - RG * RG).sqrt();
         let rho = (r * r - RG * RG).max(0.0).sqrt();
+        // Wii U PS 413 sets `cEffectiveBelowHorizon = 0`, clamping below-horizon
+        // lookups to the upper-sky horizon rather than sampling the ground branch.
+        let mu = mu.max(self.mu_horizon);
         let rmu = r * mu;
         let delta = rmu * rmu - r * r + RG * RG;
-        let (c0, c1, c2, c3) = if rmu < 0.0 && delta > 0.0 {
-            (1.0, 0.0, 0.0, 0.5 - 0.5 / res_mu)
-        } else {
-            (-1.0, h * h, h, 0.5 + 0.5 / res_mu)
-        };
+        let (c0, c1, c2, c3) = (-1.0, h * h, h, 0.5 + 0.5 / res_mu);
         let u_mu =
             c3 + (rmu * c0 + (delta + c1).max(0.0).sqrt()) / (rho + c2) * (0.5 - 1.0 / res_mu);
         let slice = nu_slice.floor();
@@ -529,5 +531,34 @@ mod tests {
         let size = LOOK_SKY as usize;
         let row = &lut[size * 3 / 4 * size..][..size];
         assert!(row.iter().all(|t| (t[0] - row[0][0]).abs() < 1e-6));
+    }
+
+    #[test]
+    fn below_horizon_clamps_to_upper_sky_horizon_with_zero_alpha() {
+        let (w, h, d) = (Inscatter::WIDTH, Inscatter::HEIGHT, Inscatter::DEPTH);
+        let mut texels = vec![[0.0; 4]; (w * h * d) as usize];
+        for z in 0..d {
+            for y in (h / 2)..h {
+                for x in 0..w {
+                    let idx = ((z * h + y) * w + x) as usize;
+                    texels[idx] = [0.2, 0.1, 0.05, 0.1];
+                }
+            }
+        }
+        let table = Inscatter { texels };
+        let lut = bake(&table, &params());
+        let size = LOOK_SKY as usize;
+        let at = |i: usize, j: usize| lut[j * size + i];
+        let nadir = at(size / 2, 0);
+        let mid_below = at(size / 2, size / 4 - 1);
+        assert_eq!(nadir[3], 0.0);
+        assert_eq!(mid_below[3], 0.0);
+        assert!(nadir[0] > 0.1, "expected upper-sky horizon radiance, got {nadir:?}");
+        for c in 0..3 {
+            assert!(
+                (nadir[c] - mid_below[c]).abs() < 1e-6,
+                "expected constant horizon radiance at u=0.5 below horizon: {nadir:?} vs {mid_below:?}"
+            );
+        }
     }
 }
