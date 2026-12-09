@@ -256,3 +256,90 @@ Terrain pixel shader 从 material map 解出两个 material ID，再读取各自
 从帧 3830 的一块交叠地形开始。用 **Pixel History** 找到谁先写 albedo 和 depth。切到 E5680、E5681 读取 RT0、RT1、RT3 的原始字节，再切到 Pre-Shading 及 HDR compositing，检查这些字节怎样被消费。同一帧要看阴影或 AO，就切到 Field Expand 的 E9949，打开 `Expand`（RenderDoc 资源 12397），分别检查 R（sun visibility）和 B（AO）。这样能确定差异首先出在场景几何、输入数据、shader 运算还是显示。 [帧 3830 的 Expand 读回](wiiu-deferred-shading.md#clear-day-terrain-expand-at-eid-9949)
 
 原始抓帧可以在本机打开。晴天昼夜、晴雨、雪地昼夜和雨中雨后都有登记的固定机位。各章也链接了记录数值和复验方法的技术笔记。 [固定机位基线](wiiu-fixed-camera-baselines.md) · [七项研究清单](wiiu-deferred-shading.md#original-wii-u-capture-checklist) · [研究索引](README.md)
+
+## Web Demo Algorithm Notes
+
+这些小场景用合成输入来复现已有证据支持的计算。各页都可以切换 preset、拖动参数和查看中间值。时间、材质、地形和粒子源属于实验输入。原版参数和适用范围见下面的出处。运行 `node tools/research/check_web_experiments.cjs` 可检查 terrain morph、SSAO、cubemap history、LightAnalyzer、雾合成、wetness 以及 PBR/display 的数值用例。
+
+### Geometry and Materials Algorithm
+
+G-buffer 可以理解成一张给后续着色用的表。每个像素先确定相机能看到的最近表面，再记录 base color、normal、material class 及材质参数。用 camera projection 和 camera depth 重建 view-space position。material class 用于选择后续的 shading path，surface normal 给出表面朝向。用 alpha test 的几何先丢弃透明区域，再写深度和材质。grass card 因此也能成为 SSAO 的 occluder。 [地形、树叶和角色的材质路径](wiiu-deferred-shading.md#outdoor-material-paths) · [草丛深度复验](outdoor-frame-evidence.zh-CN.md#2-screen-space-ambient-occlusion-ssao--先问深度是谁写的)
+
+地形还要解决 tile seams 和连续的 material blending。原版追到两层高度在 tile 边缘插值，以及一个地表像素从 material map 选出两个材质，再从 texture array 读取和混合 base color、normal 和 gloss。前者决定轮廓和深度，后者决定着色。实现时要区分 color textures 和 data textures。base color 转换到 linear color space 参与着色，normal slopes 和 gloss 的采样保持线性。两个材质在哪些像素需要沿用之前绘制的数据，已有局部复验，完整的 shader variant selection 和地形资产生成还需要单独补齐。 [地形高度与材质输入](wiiu-field-shading.md#terrain-mesh-transitions-and-material-inputs) · [地形材质混合复验](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830) · [纹理色彩空间错误的对照](wiiu-fixed-camera-baselines.md#terrain-normalgloss-input-color-space)
+
+### Terrain SSAO Algorithm
+
+Screen-space ambient occlusion (SSAO) 通过邻近深度估计接收点受到多少局部遮挡。这里输出 ambient visibility。**1 保留 ambient light，0 表示 AO 最强**。地形的后续着色在 material flag 启用时用它调整 ambient light 强度和饱和度，direct lighting 使用单独的 sun visibility。以下算法对应已复验的 Wii U 户外地形路径。 [四个 depth taps、作用范围和 ambient light 公式](wiiu-field-shading.md#ps-128-shadows-and-ssao--expand) · [地形 ambient light 公式](wiiu-field-shading.md#ps-112-pre-shading-relief)
+
+#### 输入与采样
+
+1. 在 half-resolution grid 的 pixel center，对 full-resolution camera depth 取一个样本（point sampling）。将 hardware depth 换算为沿相机前方轴的 linear depth `z`，单位为米。原版这个路径从每个 half-resolution 像素对应的位置取一个深度样本。
+2. 按 material classification 选出 terrain receiver，四个 tap 从 scene depth 读取，可以由其他几何写入。用 half-resolution 像素坐标 `(x mod 4, y mod 4)` 取重复的 rotation noise。把两个归一化通道 按 `2 × value − 1` 解码为旋转的 `(cosθ, sinθ)`。
+3. 将两组偏移 `A = (−0.0036606, 0.0364835)` 和 `B = (0.0199001, 0.0019967)` 分别旋转，再把两轴都乘以half-resolution viewport 的**高度**得到以 pixel 为单位的偏移。以 receiver 的 pixel center 为起点，取 `+A、−A、+B、−B` 四个 half-resolution linear-depth taps。在回放复算中，point sampling 使用 clamp，将坐标限制在 depth texture 范围内。
+
+[half-resolution depth 的生成](wiiu-deferred-shading.md#half-resolution-depth) · [四点位置与旋转复算](../../tools/research/validate_day_night_stages.py)
+
+#### 计算
+
+下面用米表达已对照的 normalized linear depth 公式。`near` 为 near plane 距离，`outerRange` 为当前最远的 cascade split，`sat` 把数值限制到 [0, 1]。式中 `q` 是加了 depth bias 的 receiver depth。
+
+~~~text
+terrainAO(z, near, outerRange, Aplus, Aminus, Bplus, Bminus):
+    if z >= outerRange:
+        return 1
+
+    q = 0.995 * z + 0.005 * near
+    a = pair(q, Aplus, Aminus, 14.70871)
+    b = pair(q, Bplus, Bminus, 10.91090)
+    return 1 - sat(6 * (0.17764 * a + 0.254544 * b - 0.4321855))
+
+pair(q, zPlus, zMinus, gain):
+    for i in {Plus, Minus}:
+        delta[i] = q - z[i]
+        threshold[i] = sat(gain * delta[i] + 0.5)
+        falloff[i] = sat(1 - delta[i] / 1.2)
+        oppositeTerm[i] = 0.5 + falloff[i] * (0.5 - threshold[i])
+
+    return lerp(oppositeTerm[Minus], threshold[Plus], falloff[Plus])
+         + lerp(oppositeTerm[Plus], threshold[Minus], falloff[Minus])
+~~~
+
+#### 验收
+
+先测试四个深度已知的采样点。设 `z = 20 m`、`near = 1 m`、`outerRange = 120 m`，四个邻点均为 20 m 时，AO 为 1。四个邻点均为 19.1 m 时，AO 约为 0.719，写成 8-bit UNORM 后为 183。将范围缩到 20 m 时，同一接收点回到 1。再用一面墙与一块地面生成depth map，同时输出四个实际采样位置和最终 AO，把坐标或深度输入错误与计算错误分开。现有晴昼和晴夜的对照中，使用各自抓帧深度复算的代表样本，与各自的 GPU 输出相差至多 1 个 8-bit 码值。 [原版与独立版深度隔离](wiiu-deferred-shading.md#ssao-depth-source-isolation) · [合成墙的回放验证](wiiu-deferred-shading.md#ssao-depth-and-material-boundaries)
+
+这个测试覆盖地形接收路径。其他材质如何写可见度和遮挡，要按各自的接收公式判断。若追求逐字节一致，还要拿到与原版一致的 rotation noise texture、depth sampling phase 和 UNORM 量化。
+
+### Indirect Lighting Algorithm
+
+**environment cubemap** 保存不同方向来的颜色。地形可以沿 surface normal 读取低频环境颜色，也可以沿 reflection vector 按 gloss 选取 mip 给 specular reflection 使用。已验证的地形输入为 64×64、六面、四个 mip levels。原版部分更新 cubemap，scene geometry capture 与 terrain shading 使用的 cubemap 有各自的更新节奏。后者的更新把新样本按 0.2 混入先前的结果，其余部分保留历史。 [地形 cubemap 的连续帧与滤波](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) · [滤波目标与混合](wiiu-deferred-shading.md#live-filter-targets-and-terrain-binding)
+
+**LightAnalyzer** 另做一次 image reduction，给材质提供 ambient lighting controls。原版第一级 image reduction 只读 sun visibility，以 bilinear filtering 采样 sun visibility buffer 水平方向居中的 80%，从 640×360 的 half-resolution 输入得到 64×45 的第一级，再逐级减至 2×2。每一维按向上取整的一半递减，最低为 2。背景分类写入满可见度 1，因此会进入统计。最后一级应用天气相关的 forced-shadow multiplier，再从 2×2 中心读出结果，结合 main-light blend factor 和 environment cubemap 的颜色摘要，生成材质使用的分析表。 [原版归约、背景规则与分析表](wiiu-character-shading.md#the-light-of-the-environment-lightanalyzer--gsys_user4--sem2) · [2×2 输入和最终表读回](wiiu-character-shading.md#clear-day-lightanalyzer-readback-in-frame-3830)
+
+可以分别用固定颜色的 cubemap 和已知分布的sun visibility buffer测试这两条输入链，然后再开启增量更新。完整复现仍要继续追踪 probe 在 world space 中的布置、filtering 使用的临时 render targets 如何初始化，以及环境状态切换时历史如何接续。
+
+### Atmosphere and Day–Night Algorithm
+
+时刻、气候和天气共同决定主光与调色参数。天空和地形雾都能使用 atmospheric scattering lookup table (LUT)。天空沿视线取查表颜色，地表还要根据深度、view direction、world-space height 和场景状态求 fog color 与 transmittance。对本文讨论的地形主路径，可把结果写成下面这个关系。
+
+~~~text
+sceneHDR = fogInscattering + transmittance * surfaceLighting
+~~~
+
+`fogInscattering` 是空气沿视线贡献的线性 RGB，`transmittance` 是表面光保留的比例。雾更亮或更厚可以分别改变这两项。原版区分 scattering fog、ad hoc fog 和 height fog，projected fog effects 则能在后续阶段再合入 scene HDR。雪景样本还确认 cloud dome 以 world origin 为中心。cloud dome 的空间位置会改变 reflection probe 看到的天空颜色，进而影响雪坡的 indirect lighting。 [sky LUT](wiiu-sky-resources.md#wii-u-v208-shipped-table-and-the-precompute-passes) · [地形雾的原版读回](wiiu-deferred-shading.md#clear-day-atmosphere-in-frame-3830) · [雾公式与参数来源](wiiu-deferred-shading.md#pre-shading-fog-ps-140-read-in-cemu-glsl) · [雪地天空的证据](outdoor-frame-evidence.zh-CN.md#雪地-sky-rendering--cloud-dome-如何影响-indirect-lighting)
+
+做移植验证时，分别输出天空颜色、fog color、transmittance、雾合成前后的 linear HDR。固定几何与相机，只改时刻，就能看到颜色差异首先进入哪张图。full-resolution sky 与 projected fog 的完整启停条件仍需补齐。
+
+### Weather and Seasons Algorithm
+
+天气状态的更新给天空、主光、风、雾和粒子提供参数。一场雨同时有至少两类可独立验证的图像变化。**Surface wetness** 由 rain intensity、地表位置、top-down occlusion、距离和噪声等算出，先保存为标量，随后在 material shading 中改变 gloss 并应用 normal perturbation。**Rain and snow particles** 来自 particle emitters，有各自的 particle data、textures、depth test 和 blending。雪坡的积雪还涉及资产里已有的地形材质，降雪粒子可单独开关。 [wetness 及其材质消费者](weather.md#114-shadowy-wetness-of-the-pre-shading-programs) · [rain and snow particles 的控制](weather.md#31-rain-and-snow--the-rainsnow-tree) · [雪地材质与降雪](weather.md#12-snow-covered-mainfield-terrain-in-jp-v208)
+
+固定相机与主光，把 wetness 从 0 调到 1，先核对 specular highlights 和 normals。再保持地表不变，单独测试 rain and snow particles 的 depth test 和 blending。这样可以保留真正造成视觉变化的计算。现有证据覆盖局部天气转换和雪地，季节是否由独立的全局参数驱动仍待证实。
+
+### PBR and Display Algorithm
+
+本节的 physically based rendering (PBR) 以已核对的地形分支为例。地形以 `N·L` 计算 direct diffuse lighting，specular term 使用 GGX normal distribution 和 Schlick Fresnel，并接受 sun visibility、cloud shadows、environment cubemap 和材质参数。这里取 `L` 为从表面指向主光的单位向量，normal-incidence reflectance F₀ 为 `lerp(0.04, baseColor, metallic)`。地形使用自己的 gloss remapping、ambient light 饱和度和 contour brightening。叶片、角色和水需要逐族补充 transmission、reflection、material selection 和 blending。 [地形着色公式](wiiu-field-shading.md#ps-32-field_hybrid-main-pass) · [材质分支的研究清单](wiiu-deferred-shading.md#outdoor-material-paths)
+
+在 half resolution 计算的光照数据需要用到 full-resolution shading。已核对的地形路径使用 full-resolution depth 和 normal，根据 half-resolution grid 的 four-tap footprint 调整采样位置，再取 diffuse ambient light、shadow visibility 和 fog。最后和 full-resolution 的 base color、normal、gloss 一起算出 linear HDR。实现时可先用两块深度差很大的表面验证边界。当前证据支持用深度和 encoded normal 的均值参与引导，material class 用于选择绘制分支。 [原版 depth- and normal-guided upsampling 输入和实现对照](wiiu-deferred-shading.md#ssao-depth-and-material-boundaries)
+
+后续的 transparent geometry、particles 和 projected fog按各自的规则写入或读取 scene color，再进入 display mapping。两张图即使屏幕颜色接近，linear HDR 内也可能有差异。读者可以分别检查后期效果前的 HDR、display mapping 输入和屏幕结果。完整的 transparent material shading 和 post-processing 链属于后续章节。 [原版 display mapping 与相同输入的复验](wiiu-paired-tarrey-3830.md#same-input-display-curve-verification)
