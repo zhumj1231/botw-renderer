@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="An interactive synthetic test of cascaded terrain shadows and baked shadow blending.">
+  <title>Field Shadows · Rendering Lab</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="shadow.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="heading">
+      <a class="lab" href="../">Rendering Lab</a>
+      <h1>Field Shadows</h1>
+      <p>Move a receiver across three cascaded shadow maps. Inspect the comparison taps and see where baked visibility takes over.</p>
+    </header>
+
+    <section class="controls panel" aria-label="Experiment controls">
+      <label for="preset">Preset
+        <select id="preset"><option value="">Custom receiver</option></select>
+      </label>
+      <label for="receiver-z">View-space depth <output id="z-value" for="receiver-z"></output>
+        <input id="receiver-z" type="range" min="0" max="140" step="0.1" value="20">
+      </label>
+      <label for="receiver-x">Receiver X <output id="x-value" for="receiver-x"></output>
+        <input id="receiver-x" type="range" min="-4" max="4" step="0.05" value="0">
+      </label>
+      <label for="time">Effective time <output id="time-value" for="time"></output>
+        <input id="time" type="range" min="0" max="1439" step="1" value="750">
+      </label>
+      <label for="scale">Depth shadow scale <output id="scale-value" for="scale"></output>
+        <input id="scale" type="range" min="0" max="1" step="0.01" value="1">
+      </label>
+    </section>
+
+    <div class="workspace">
+      <section class="panel ground">
+        <div class="panel-heading">
+          <h2>Ground visibility</h2>
+          <span id="cascade" class="cascade"></span>
+        </div>
+        <canvas id="ground" width="900" height="380" aria-label="Top-down map of final sun visibility. The marker is the selected receiver. Use the sliders to move it with a keyboard."></canvas>
+        <div class="legend">
+          <span><i class="visibility"></i>Sun visibility, 0–1</span>
+          <span><i class="caster"></i>Caster footprint</span>
+          <span><i class="receiver"></i>Receiver</span>
+        </div>
+      </section>
+
+      <section class="panel sample">
+        <div class="panel-heading">
+          <h2>Shadow map</h2>
+          <span class="size">64 × 64</span>
+        </div>
+        <canvas id="zoom" width="300" height="200" aria-label="Texel grid near the receiver. The four labeled dots represent the comparison sample locations."></canvas>
+        <ol class="taps" id="taps" aria-label="Comparison tap results"></ol>
+        <p id="map-caption" class="caption"></p>
+      </section>
+    </div>
+
+    <section class="readout" aria-label="Receiver calculation" aria-live="polite">
+      <div class="metric panel"><span>Four-tap PCF</span><strong id="raw"></strong><small id="raw-detail"></small></div>
+      <div class="metric panel"><span>After previous cascade</span><strong id="filtered"></strong><small id="previous-detail"></small></div>
+      <div class="metric panel"><span>Dynamic visibility</span><strong id="dynamic"></strong><small id="baked-detail"></small></div>
+      <div class="metric panel final"><span>Final sun visibility</span><strong id="final"></strong><small id="expected"></small></div>
+    </section>
+
+    <footer>
+      <div class="toggles">
+        <label><input id="previous" type="checkbox" checked> Previous cascade comparison</label>
+        <label><input id="baked" type="checkbox" checked> Baked shadow blend</label>
+      </div>
+      <a href="https://github.com/zhumj1231/botw-renderer/blob/rendering_deep_dive/docs/research/outdoor-frame-evidence.zh-CN.md#real-time-shadows-algorithm">Algorithm and fixture notes ↗</a>
+    </footer>
+  </main>
+</body>
+</html>
