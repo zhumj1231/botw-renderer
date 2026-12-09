@@ -73,8 +73,8 @@
 // Light left deep inside a crown, next to its centre: the game's crowns are
 // dark inside and bright on their rims (a fit, standing for the vertex
 // shader's factor on the leaves' albedo, `Sem6.x`, not read).
-// SI-LGT-18: crown core light and bend are ours, not VS field_leaf.
-const CROWN_CORE_LIGHT: f32 = 0.4;
+// SI-LGT-18: VS field_leaf has no crown-core albedo darkening (1.0 matches native).
+const CROWN_CORE_LIGHT: f32 = 1.0;
 
 struct ObjectParams {
     clouds: CloudParams,
@@ -698,7 +698,7 @@ fn fragment(
 #endif
 #ifdef FIELD_OBJECT_HEIGHT_FOG_MIP1
     let fog_alpha_mode = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
-    if params.leaf.x <= 0.5 && fog_alpha_mode <= STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK
+    if fog_alpha_mode <= STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK
         && all(view.viewport.zw == vec2<f32>(1280.0, 720.0)) {
         haze_look = authored_height_fog_look(look_t, haze_look, world);
     }
