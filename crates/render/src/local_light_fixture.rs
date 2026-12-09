@@ -265,8 +265,9 @@ fn build_blocker_meshes(
             &MeshMaterial3d<ObjectMaterial>,
             &GlobalTransform,
             Option<&VisibilityRange>,
+            Option<&RenderLayers>,
         ),
-        (Without<RenderLayers>, Without<NotShadowCaster>),
+        Without<NotShadowCaster>,
     >,
     region_min: Vec3,
     region_max: Vec3,
@@ -276,7 +277,10 @@ fn build_blocker_meshes(
     let broad_min = region_min - pad;
     let broad_max = region_max + pad;
     let mut out = Vec::new();
-    for (mesh_handle, mat_handle, transform, range) in blockers {
+    for (mesh_handle, mat_handle, transform, range, layers) in blockers {
+        if layers.is_some_and(|l| !l.intersects(&RenderLayers::layer(0))) {
+            continue;
+        }
         let origin = transform.translation();
         if !(origin.cmpge(broad_min).all() && origin.cmple(broad_max).all()) {
             continue;
@@ -366,8 +370,9 @@ fn update_authored_lights(
             &MeshMaterial3d<ObjectMaterial>,
             &GlobalTransform,
             Option<&VisibilityRange>,
+            Option<&RenderLayers>,
         ),
-        (Without<RenderLayers>, Without<NotShadowCaster>),
+        Without<NotShadowCaster>,
     >,
     mut images: ResMut<Assets<Image>>,
     mut cached: Local<HashMap<([u32; 3], bool), AuthoredOcclusion>>,
