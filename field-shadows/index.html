@@ -7,6 +7,7 @@
   <title>Field Shadows · Rendering Lab</title>
   <link rel="stylesheet" href="styles.css">
   <script src="shadow.js" defer></script>
+  <script src="scene.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -14,7 +15,7 @@
     <header class="heading">
       <a class="lab" href="../">Rendering Lab</a>
       <h1>Field Shadows</h1>
-      <p>Move a receiver across three cascaded shadow maps. Inspect the comparison taps and see where baked visibility takes over.</p>
+      <p>Move the receiver from sunlight into the shadow cast by a raised slab. Follow the same point through the shadow calculations.</p>
     </header>
 
     <section class="controls panel" aria-label="Experiment controls">
@@ -35,30 +36,24 @@
       </label>
     </section>
 
-    <div class="workspace">
-      <section class="panel ground">
-        <div class="panel-heading">
-          <h2>Ground visibility</h2>
+    <section class="panel scene">
+      <div class="panel-heading">
+        <h2>Receiver playground</h2>
+        <div class="scene-actions">
           <span id="cascade" class="cascade"></span>
+          <button id="sweep" type="button" aria-pressed="false">Sweep receiver</button>
         </div>
-        <canvas id="ground" width="900" height="380" aria-label="Top-down map of final sun visibility. The marker is the selected receiver. Use the sliders to move it with a keyboard."></canvas>
-        <div class="legend">
-          <span><i class="visibility"></i>Sun visibility, 0–1</span>
-          <span><i class="caster"></i>Caster footprint</span>
-          <span><i class="receiver"></i>Receiver</span>
+      </div>
+      <canvas id="scene" width="1180" height="400" aria-label="Three-dimensional view of a raised caster above a tiled ground. The turquoise marker is the receiver. Click the ground or use the receiver sliders to move it."></canvas>
+      <div class="scene-footer">
+        <p class="caption">Click the ground or sweep the receiver through the shadow.</p>
+        <div class="toggles">
+          <label><input id="caster" type="checkbox" checked> Caster slab</label>
+          <label><input id="previous" type="checkbox" checked> Previous cascade comparison</label>
+          <label><input id="baked" type="checkbox" checked> Baked shadow blend</label>
         </div>
-      </section>
-
-      <section class="panel sample">
-        <div class="panel-heading">
-          <h2>Shadow map</h2>
-          <span class="size">64 × 64</span>
-        </div>
-        <canvas id="zoom" width="300" height="200" aria-label="Texel grid near the receiver. The four labeled dots represent the comparison sample locations."></canvas>
-        <ol class="taps" id="taps" aria-label="Comparison tap results"></ol>
-        <p id="map-caption" class="caption"></p>
-      </section>
-    </div>
+      </div>
+    </section>
 
     <section class="readout" aria-label="Receiver calculation" aria-live="polite">
       <div class="metric panel"><span>Four-tap PCF</span><strong id="raw"></strong><small id="raw-detail"></small></div>
@@ -67,11 +62,34 @@
       <div class="metric panel final"><span>Final sun visibility</span><strong id="final"></strong><small id="expected"></small></div>
     </section>
 
-    <footer>
-      <div class="toggles">
-        <label><input id="previous" type="checkbox" checked> Previous cascade comparison</label>
-        <label><input id="baked" type="checkbox" checked> Baked shadow blend</label>
+    <details class="diagnostics" id="diagnostics">
+      <summary>Inspect shadow maps and PCF taps</summary>
+      <div class="workspace">
+        <section class="panel ground">
+          <div class="panel-heading">
+            <h2>Ground visibility</h2>
+          </div>
+          <canvas id="ground" width="900" height="380" aria-label="Top-down map of final sun visibility. The marker is the selected receiver. Use the sliders to move it with a keyboard."></canvas>
+          <div class="legend">
+            <span><i class="visibility"></i>Sun visibility, 0–1</span>
+            <span><i class="caster"></i>Caster footprint</span>
+            <span><i class="receiver"></i>Receiver</span>
+          </div>
+        </section>
+
+        <section class="panel sample">
+          <div class="panel-heading">
+            <h2>Shadow map</h2>
+            <span class="size">64 × 64</span>
+          </div>
+          <canvas id="zoom" width="300" height="200" aria-label="Texel grid near the receiver. The four labeled dots represent the comparison sample locations."></canvas>
+          <ol class="taps" id="taps" aria-label="Comparison tap results"></ol>
+          <p id="map-caption" class="caption"></p>
+        </section>
       </div>
+    </details>
+
+    <footer>
       <a href="https://github.com/zhumj1231/botw-renderer/blob/rendering_deep_dive/docs/research/outdoor-frame-evidence.zh-CN.md#real-time-shadows-algorithm">Algorithm and fixture notes ↗</a>
     </footer>
   </main>
