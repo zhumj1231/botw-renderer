@@ -338,6 +338,18 @@ flowchart LR
 
 原始抓帧可以在本机打开。晴天昼夜、晴雨、雪地昼夜和雨中雨后都有登记的固定机位。各章也链接了记录数值和复验方法的技术笔记。 [固定机位基线](wiiu-fixed-camera-baselines.md) · [七项研究清单](wiiu-deferred-shading.md#original-wii-u-capture-checklist) · [研究索引](README.md)
 
+### 后续野外扩展抓帧计划（按未覆盖子系统排序）
+
+现有 3 组 6 帧已通过视觉验收，覆盖了雪地昼夜、村庄建筑/局部灯与山坡晴雨/树冠/wetness。后续若继续扩展野外抓帧，建议按“每组打通一块未测子系统”的思路优先补齐以下 5 组同机位配对抓帧（拍摄时尽量避开镜头前景随机走动的 NPC）：
+
+| 优先级 | 建议场景与配对 | 目标覆盖的渲染子系统 / Open Questions |
+| --- | --- | --- |
+| **P0** | **水体岸边**（海利亚湖 / 双子山河岸，晴天 + 黄昏） | Class 22→6（`TeraWater`/`field_water`）、Pre-Shading Layer 1 水下着色底色、折射、水深吸收、cubemap 镜面反射与岸边泡沫 |
+| **P1** | **雷暴与闪电**（同机位：雷雨常态 vs 闪电瞬间） | `lightning ratio` 对 `LightAnalyzer` 与主光的瞬时切换、重雨饱和 `wetness` 路面高光、强风 `FieldHaze_Plus` |
+| **P1** | **格鲁德沙漠**（晴天 vs 沙尘暴）或 **奥尔汀火山**（岩浆 + 火山灰） | 极端干燥/沙尘 `FeatureFogColor` 与远景 `baked irradiance shadow`；高亮岩浆触发的 4-layer Bloom 与极暖气候调色板 |
+| **P2** | **密林 / 迷雾森林**（Korok Forest 或菲罗尼雨林，晨光带光柱） | 非 `row 0`（森林行）气候门控、大面积 Class 7（`field_leaf`）叠层透射、`VolumeMask` 强体积光柱（light shafts） |
+| **P2** | **半室内 / 洞口交界**（驿站屋檐下 / 山洞口 / 神庙入口） | `hemi_inner` 半球光接管、`top-down occlusion` 遮雨/天顶阴影过渡、进出室内时 `gsys_cube_map` 探针是否切换 |
+
 ## Web Demo Algorithm Notes
 
 这些小场景用合成输入来复现已有证据支持的计算。各页都可以切换 preset、拖动参数和查看中间值。时间、材质、地形和粒子源属于实验输入。原版参数和适用范围见下面的出处。运行 `node tools/research/check_web_experiments.cjs` 可检查 terrain morph、SSAO、cubemap history、LightAnalyzer、雾合成、wetness 以及 PBR/display 的数值用例。

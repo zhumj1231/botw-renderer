@@ -255,6 +255,10 @@ i9-13900HX, 31.7 GiB RAM) runs the release renderer at ~13–20 s per
            - **Hillside Rain `85916`**: **`6.9121` env MAE** (`H4c` with world-origin cubemap, `hillside_right_ground = 6.81`; `H2d` control with `(0, y, 0)` cubemap reached **`5.5583` / `23.66% <=4`**).
            - Visual quads (`hillside_78333_h4c_foliage_quad.png`, `hillside_85916_h4c_foliage_quad.png`) passed user visual acceptance (**`3/3` complete!**).
          - **Hillside polish backlog (logged, non-blocking for `3/3`)**: (1) `78333` `23 m` leaf `apply_haze` blue veil (`0.0517` vs Native `0.0323` linear HDR); (2) `78333` `DrawCross` road grass fixture; (3) `118 m` terrain cliff LOD / `tera_material` clipmap blend (`SI-LGT-20`); (4) `85916` rain raw cubemap `+Y` radiance/gain excess (`HANDOFF.md:3316-3359`).
+       - **Next-phase outdoor capture expansion plan (post-`3/3`, prioritized by uncovered subsystems; see `docs/research/outdoor-frame-evidence.zh-CN.md`)**:
+         - **P0**: Water shoreline pair (Lake Hylia / Dueling Peaks river, clear + dusk) — Class 22→6 `TeraWater`/`field_water`, Pre-Shading Layer 1 underwater color, refraction, absorption, cubemap reflection.
+         - **P1**: Thunderstorm steady vs lightning-flash pair (`lightning ratio`, saturated rain `wetness`, strong `FieldHaze_Plus`) + Gerudo Desert clear/sandstorm or Eldin Volcano lava (extreme `FeatureFogColor`, 4-layer Bloom).
+         - **P2**: Dense forest morning light shafts (non-`row 0` forest climate gate, stacked `field_leaf`, `VolumeMask` god rays) + semi-indoor/cave/shrine threshold (`hemi_inner`, `top-down occlusion`, cubemap probe switching).
 
 ## Intel Windows continuation, 2026-12-05
 
