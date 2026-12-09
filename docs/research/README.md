@@ -10,8 +10,15 @@ Start with the [source catalog](sources.md), then check the
 [original Wii U capture checklist](wiiu-deferred-shading.md#original-wii-u-capture-checklist)
 and the module notes below. The repository [handoff](../../HANDOFF.md)
 records the current checkpoint and how to run the renderer.
-For a walkthrough of the outdoor frame and the seven study topics,
-read the [Chinese field guide](reading-an-outdoor-frame.zh-CN.md).
+The [Chinese outdoor rendering guide](reading-an-outdoor-frame.zh-CN.md)
+explains the data flow and engine-independent algorithms. The
+[capture and implementation appendix](outdoor-frame-evidence.zh-CN.md)
+records attachment maps, native replay evidence, and independent renderer comparisons.
+
+For each portable algorithm, specify input units and coordinate spaces,
+sampling and boundary rules, outputs and their consumers, temporal state,
+and a synthetic case with expected results. Record API bindings and engine
+integration in the implementation notes.
 
 ## Terminology
 

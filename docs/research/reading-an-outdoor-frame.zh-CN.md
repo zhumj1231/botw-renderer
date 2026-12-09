@@ -1,150 +1,141 @@
 # 从一帧读懂《旷野之息》的户外渲染
 
-这份笔记面向熟悉编程、想理解实时渲染的人。先看一帧有哪些 GPU 任务，再挑一个像素，追它如何经过texture、shader 和 render target。
+这篇正文从一帧的输入讲到最终图像。目标是把每项技术写到可以独立实现的程度。读者应能看清用什么数据、在哪个空间计算、输出给哪一步，以及怎样用合成场景验收。研究基准是 Wii U 日版 v208。Cemu Vulkan 里的事件号、颜色输出槽和 Bevy 的实现检查点集中在[抓帧与实现附录](outdoor-frame-evidence.zh-CN.md)。
 
-主要证据来自 **Wii U 日版 v208，Cemu 1.26.2f Vulkan，关闭图形包**。事件号仅在对应抓帧内有效。本文标出了独立渲染器的结果。Switch 上的实现与性能需要对应平台的证据。 [复验机位和抓帧信息](wiiu-paired-tarrey-3830.md)
+## 一帧的全景
 
-## 0. 一帧怎样从三角形变成画面
+先把画面想成三个问题。相机看见了什么表面？这些表面收到多少直接光和间接光？表面的光经过空气和显示映射后，还剩下什么？
 
 ~~~mermaid
 flowchart LR
-    G["Opaque geometry<br/>G-buffer + camera depth"] --> X["Half-resolution Expand<br/>Sun visibility, AO"]
-    S["Cascaded shadow maps"] --> X
-    X --> P["Half-resolution Pre-Shading<br/>Lighting, fog, transmittance, upsampling guides"]
-    G --> C["Full-resolution material composition<br/>Scene HDR"]
-    P --> C
-    C --> T["Effects and display mapping"]
+    E["时刻、气候、天气<br/>太阳、月亮、风与雾参数"] --> K["天空与云<br/>可见天空、散射查找表"]
+    E --> S["级联阴影图<br/>从光源看谁挡住光"]
+    E --> W["降雨强度"]
+    E --> Q["雨雪粒子"]
+    M["场景几何和材质"] --> G["可见表面<br/>相机深度、材质、法线"] --> V["日照可见度与地形 AO"]
+    M --> S
+    S --> V
+    M --> C
+    K --> C["环境 cubemap<br/>更新并保留历史"]
+    C --> A["LightAnalyzer<br/>环境光控制量"]
+    V -->|"日照可见度"| A
+    G --> P["半分辨率光照准备<br/>环境光、雾、湿润度、上采样引导"]
+    V --> P
+    A --> P
+    K --> P
+    W --> P
+    G --> H["全分辨率材质着色<br/>场景线性 HDR"]
+    P --> H
+    C --> H
+    K --> H
+    H --> F["后续雾效、透明物和粒子<br/>显示映射"]
+    Q --> F
 ~~~
 
-图按主要数据依赖组织，抓帧里还有 material classification、environment cubemap 更新、transparent materials 和 effects等分支。以地形为例，geometry pass 先写入 **G-buffer**，Pre-Shading 准备 half-resolution lighting，最后在 full-resolution material composition 中执行 depth- and normal-guided upsampling，再写入 HDR。Depth 和 normal 提供采样权重，降低物体边缘跨到另一侧取错光照的概率。
+箭头表示数据依赖。图中的材质主链以户外地形为例，树叶、角色和水有各自的着色分支。天空既能被相机直接看见，又能通过环境 cubemap 影响不朝向天空的表面。雨则同时改变空气里的粒子、地表材质和光照环境。环境 cubemap、天气过渡和粒子都有历史，相同的相机、时钟和天气标签只能固定一部分输入。 [地形与其他材质的路径](wiiu-deferred-shading.md#outdoor-material-paths) · [环境 cubemap 的连续帧记录](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) · [天气状态的变化规则](weather.md#22-how-the-concentrations-are-chased-fact-weather_calc-0x03667d20)
 
-### 原版抓帧的渲染附件索引
+## 1. 几何与材质 | 先确定谁占据像素
 
-**RT0、RT1 等是当前绘制的颜色输出槽号。** 同一帧里，G-buffer 的 RT0 保存材质类别，Pre-Shading 的 RT0 保存透射率等数据。同一个 pass 在相同配置下可以跨帧复用布局。整帧经过的 pass、使用的附件及其 mip 或 array slice 要按抓帧核对。槽位可以跳号，RT5 的存在本身无法说明这笔绘制用了六张颜色附件。深度附件单独列。另需区分绑定与写入，某一绘制可以绑定深度进行测试，同时关掉深度写入。 [Vulkan 颜色槽与深度附件](https://docs.vulkan.org/refpages/latest/refpages/source/VkSubpassDescription.html)
+G-buffer 可以理解成一张给后续着色用的表。每个像素先确定最近可见表面，再记录基础色、法线、材质类别及材质参数。相机的投影和深度可还原视空间位置。材质类别用于选择后续的计算路径，法线负责告诉光照计算表面朝向哪里。用 alpha test 的几何先丢弃透明区域，再写深度和材质。草丛因此也能挡住屏幕空间 AO 的采样。 [地形、树叶和角色的材质路径](wiiu-deferred-shading.md#outdoor-material-paths) · [草丛深度复验](outdoor-frame-evidence.zh-CN.md#2-screen-space-ambient-occlusionssao-先问深度是谁写的)
 
-#### 帧 3830 | 泰瑞镇晴天 17:40
+地形还要解决瓦片接缝和连续的材质过渡。原版追到两层高度在瓦片边缘插值，以及一个地表像素从材质图选出两个材质，再从纹理数组读取和混合基础色、法线与 gloss。前者决定轮廓和深度，后者决定着色。实现时要区分色彩和数据纹理。基础色转换到线性空间参与着色，法线斜率和 gloss 的采样保持线性。两个材质在哪些像素需要沿用之前绘制的数据，已有局部复验，完整的变体选择和地形资产生成还需要单独补齐。 [地形高度与材质输入](wiiu-field-shading.md#terrain-mesh-transitions-and-material-inputs) · [地形材质混合复验](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830) · [纹理色彩空间错误的对照](wiiu-fixed-camera-baselines.md#terrain-normalgloss-input-color-space)
 
-下面列出正文所用的主要阶段和现有回放记录能确认的附件。「槽号待核」表示已经定位附件或用途，仍需用原始 RDC 核对颜色槽与同一事件的其他绑定。尺寸列会区分有效绘制区域和有 padding 的附件分配尺寸。
+## 2. 实时阴影 | 计算直接光的可见度
 
-| 阶段 | RenderDoc 事件 | 输出槽或深度附件 | 格式与尺寸 | 内容 |
-| --- | --- | --- | --- | --- |
-| 天空 LUT | E205 | 资源 11528，槽号待核 | 256×256 | E5760 的天空绘制读取该表 |
-| 不透明 G-buffer | E1822、地形 E5681 | RT0 | `R8G8_UNORM`，1280×720 | R 是 material class，G 是第二个 8-bit 材质字段 |
-| 不透明 G-buffer | 同上 | RT1 | `R8G8B8A8_SRGB`，1280×720 | RGB 是 albedo，A 是额外材质数据 |
-| 不透明 G-buffer | 同上 | RT3 | `R8G8B8A8_UNORM`，1280×720 | RGB 是编码后的视空间法线，A 打包 gloss 和 flags |
-| 不透明几何 | 同上 | Camera depth | `D32`，1280×720 | 相机深度，用于重建视空间位置 |
-| 半分辨率材质分类 | E5774 | 分类深度附件 | `D16`，640×360 | 为半分辨率材质 pass 生成类别筛选 |
-| 太阳级联阴影 | E6041、E6873、E8155 | 阴影深度数组的三层视图 | `D16`，每层有效区域 720×720 | 三层 sun shadow map |
-| Field Expand | E9949 | `Expand`，资源 12397，槽号待核 | `RGBA8_UNORM`，有效区域 640×360 | R 是日照可见度，B 是 AO。同一事件的分类深度资源是 12332（`D16`） |
-| 投影雾遮罩 | E10797–E10819 | 资源 12571，槽号待核 | `R16F`，绘制区域 160×90，分配 192×96 | E13751 复制出供雾几何读取的遮罩 |
-| LightAnalyzer 归约 | E10839、E10850、E10864、E10874、E10888、E10903 | 多级归约目标，槽号待核 | `R16F`，有效区域从 64×45 到 2×2 | 最后一级资源 12699 被 E10918 读取 |
-| LightAnalyzer 表 | E10918 | `gsys_user4`，资源 12404，槽号待核 | `R11G11B10F`，12×1 | E11011 的顶点 shader 读取这张分析表 |
-| 地形 Pre-Shading | E11011 | RT0 `Shadow`，资源 12784 | `RGBA8_UNORM`，有效区域 640×360 | B 是雾透射率 |
-| 地形 Pre-Shading | E11011 | RT1 `Fog`，资源 12787 | `R11G11B10F`，有效区域 640×360 | RGB 是线性雾的加色项 |
-| Pre-Shading 的其余输出 | E11011–E11023 | Diffuse、Specular、Upscale guide，槽号待核 | 有效区域 640×360。前两个是同一 `R11G11B10F` 纹理的两层，guide 为 `R8` | 分别用于漫反射、高光和上采样 |
-| 全分辨率材质分类 | E12831 | 另一份分类深度附件 | `D16`，1280×720 | 为全分辨率合成准备类别筛选 |
-| 材质合成 | E12855–E12894 | 场景 HDR，槽号待核 | `R11G11B10F`，1280×720 | 合成后的线性场景颜色 |
-| 投影雾几何与合成 | E13765、E13778 | 先写资源 20013，再由后续合成写场景 HDR，槽号待核 | 雾几何目标为 `RGBA16F`，分配 640×368。场景 HDR 为 1280×720 | 雾目标经 E13769 复制，再由 E13778 合入场景 |
-| 显示映射 | E14248 | 显示映射输出，槽号待核 | `R10G10B10A2` | 读取场景 HDR 和 320×180 的 HDR 输入后写入 10-bit 颜色 |
+**输入**是相机、主光方向、投影物、接收点位置与法线，以及远景的烘焙遮挡。**输出**是一张日照可见度图。约定 0 为遮挡，1 为可见。一般的级联阴影流程是沿相机深度划分区间，从光源方向分别绘制阴影深度图，再把接收点变换到对应阴影图中。使用 percentage-closer filtering（PCF）时，先逐样本比较深度，再对比较结果加权。 [级联阴影与 PCF 的通用原理](https://learn.microsoft.com/en-us/windows/win32/dxtecharts/cascaded-shadow-maps)
 
-[几何、分类和合成回放记录](wiiu-deferred-shading.md#hateno-terrain-buffer-diagnostic) · [地形 G-buffer 读回](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830) · [Expand](wiiu-deferred-shading.md#clear-day-terrain-expand-at-eid-9949) · [Pre-Shading 格式与显示映射](wiiu-deferred-shading.md#clear-day-atmosphere-in-frame-3830) · [LightAnalyzer](wiiu-character-shading.md#clear-day-lightanalyzer-readback-in-frame-3830) · [投影雾](wiiu-paired-tarrey-3830.md#e13765-effect-geometry-and-mask)
+原版户外样本用了三层级联。近层使用正交投影，中、远层使用 light-space perspective warping。分界按当时的相机和运行时范围确定。相同世界点在投射和接收时必须使用一致的变换。地形还把实时结果逐渐过渡到烘焙遮挡。叶片和不透明角色是另外两条接收公式的样本，代表走各自共用材质路径的对象。 [级联投影与运行时数据](wiiu-deferred-shading.md#cascade-projections-in-the-two-original-frames) · [远景阴影的昼夜权重](wiiu-field-shading.md#far-shadow-weights-by-time-of-day) · [叶片与不透明角色的接收路径](wiiu-character-shading.md#expand-visibility-for-foliage-and-opaque-characters)
 
-这里的 R 和 G 是同一像素的两个数据通道，各存一个 0～255 的无符号字节。Shader 按 UNORM 读取时会除以 255，所以 terrain 的类别码 4 读出来是 `4/255`。G 要沿具体绘制看。例如帧 4188 的石子绘制 E5132，把像素 Shader 常量缓冲中编号 1 的向量的 `.z` 写入 G，抓帧读值为 `96/255`。 [石子绘制的附件与读回](wiiu-fixed-camera-baselines.md#tarrey-drawstone-asset-and-vertex-height-validation)
+移植时可先给场景一对固定的遮挡物和接收面，分别核对光空间深度、级联编号和最终可见度。原版矩阵、PCF 采样与接收偏移是复现原版外观的参数。本章给出了算法顺序，详细参数和已验证的材质分支在技术笔记中。
 
-#### 对照帧 | 逐帧定位正文使用的附件
+## 3. 地形 SSAO | 根据相机深度估计局部遮挡
 
-下表按帧给出已在研究记录或配套回放脚本中定位的关键附件。表中的「—」表示该帧对应的检查点待查。Field Expand 与 terrain Pre-Shading 的下列检查点使用 640×360 的有效绘制区域。显示映射一列列的是 **HDR 作为输入**时的检查事件。
+Screen-space ambient occlusion（SSAO）通过邻近深度估计接收点受到多少局部遮挡。这里的输出是一个环境光可见度：**1 保留环境光，0 表示 AO 最强**。地形的后续着色在材质标志启用时用它调整环境光强度和饱和度，直射阴影有独立的可见度。以下算法对应已复验的 Wii U 户外地形路径。 [四点采样、作用范围和环境光公式](wiiu-field-shading.md#ps-128-shadows-and-ssao--expand) · [地形环境光公式](wiiu-field-shading.md#ps-112-pre-shading-relief)
 
-| 原版帧 | Field Expand，RT5 的 R / B | Terrain Pre-Shading，RT0 Shadow / RT1 Fog / RT2 Diffuse | 显示映射的 HDR 输入 | 其他已定位的附件 |
-| --- | --- | --- | --- | --- |
-| 4188 泰瑞镇晴昼 | E10327 | E11389 | E13867 | E4621 写相机 `D32` 深度。E11296 写 LightAnalyzer `R11G11B10F`，槽号待核 |
-| 12902 泰瑞镇晴夜 | E8677 | E9763 | E12258 | E9670 写 LightAnalyzer `R11G11B10F`，槽号待核 |
-| 78333 山坡晴天 | E11585 | E12655 | E16458 | — |
-| 85916 同机位雨天 | E9273 | E10343 | E14200 | — |
-| 133790 雪坡夜间 | E11007 | E11964 | E14172 | — |
-| 142924 同机位雪坡白天 | E10404 | E11337 | E13537 | E13225 的 `VolumeMaskFog01` 写半分辨率 `RGBA16F` 特效目标，E13238 才合入全分辨率场景 HDR。两处槽号待核 |
-| 46236 雨中 | — | E10972 的 RT0 Shadow.G | — | 有效区域内的地表 wetness |
-| 53396 雨后 | — | E11905 的 RT0 Shadow.G | — | 同机位的地表 wetness |
-| 123839 另一机位的雪夜 | — | — | — | E10370 的飘雪写 1280×720 的 `R11G11B10F` 场景色（资源 32641，槽号待核），以相机 `D32` 做深度测试，关闭深度写入 |
+### 输入与采样
 
-[固定机位与抓帧编号](wiiu-fixed-camera-baselines.md) · [Expand 和 Pre-Shading 的输出槽读取](../../tools/research/validate_day_night_stages.py) · [雨中与雨后](weather.md#live-rain-and-post-rain-comparison) · [雪坡体积雾](wiiu-fixed-camera-baselines.md) · [飘雪附件与深度状态](eft-shaders.md#live-snowfall-in-frame-123839)
+1. 在半分辨率像素中心，对全分辨率相机深度做点采样。将硬件深度换算为沿相机前方轴的线性深度 `z`，单位为米。原版这个路径从每个半分辨率像素对应的位置取一个深度样本。
+2. 按材料分类选出地形接收点，其四个邻居从场景深度读取，可以由其他几何写入。用半分辨率像素坐标 `(x mod 4, y mod 4)` 取周期性旋转数据。把归一化的两个通道按 `2 × value − 1` 解码为旋转的 `(cosθ, sinθ)`。
+3. 将两组偏移 `A = (−0.0036606, 0.0364835)` 和 `B = (0.0199001, 0.0019967)` 分别旋转，再把两轴都乘以有效半分辨率的**高度**得到像素偏移。以接收点的像素中心为起点，取 `+A、−A、+B、−B` 四个半分辨率线性深度样本。在回放复算中，点采样坐标钳在该深度图范围内。
 
-补完整表时，在 RenderDoc 选中对应事件，打开 **Pipeline State → Framebuffer**，记录每个颜色槽的绑定、格式、mip 和 array slice，再记录深度附件及写入状态。要区分「绑定到这个槽」和「这笔绘制实际改了像素」，可以用 **Pixel History** 或对比事件前后的附件。
+[半分辨率深度的生成](wiiu-deferred-shading.md#half-resolution-depth) · [四点位置与旋转复算](../../tools/research/validate_day_night_stages.py)
 
-## 1. 实时阴影 | 同样三层级联，投影方式可以不同
+### 计算
 
-Shadow map 记录从光源看到的最近 occluder depth。着色时把 receiver 投影到 shadow map，比较双方深度，再对邻域采样进行过滤。研究帧里有三张有效区域为 **720×720** 的 D16 阴影图。从接收 Shader 读出矩阵第四行，可以看到近层的齐次分母是常数，另外两层随位置变化。后两层使用 light-space perspective warping。
+下面用米表达已对照的归一化深度公式。`near` 为近裁面距离，`outerRange` 为当前最外级联边界，`sat` 把数值限制到 [0, 1]。式中 `q` 是带偏置的接收点深度。
 
-把抓帧矩阵同时接到独立渲染器的投射和接收两侧，可以固定投影变量。夜间仍有一片阴影不同。原版 E5599 的前后深度对比确认，这是一笔角色投射。在 3,109 个满足筛选条件的严重差异样本里，**942 个**的中心投影采样在这一笔后由可见变为遮挡。按三纹素方形邻域筛掉这笔绘制可能影响的样本后，平均绝对误差从 **23.35 降到 11.15 个 8-bit 码值**。这个筛选是一种误差归因，实际阴影过滤有自己的采样位置。 [投影与角色投射复验](wiiu-deferred-shading.md#fixed-camera-projection-and-caster-check)
+~~~text
+terrainAO(z, near, outerRange, Aplus, Aminus, Bplus, Bminus):
+    if z >= outerRange:
+        return 1
 
-## 2. Screen-space ambient occlusion（SSAO）| 先问深度是谁写的
+    q = 0.995 * z + 0.005 * near
+    a = pair(q, Aplus, Aminus, 14.70871)
+    b = pair(q, Bplus, Bminus, 10.91090)
+    return 1 - sat(6 * (0.17764 * a + 0.254544 * b - 0.4321855))
 
-AO 用邻近几何估算环境光被挡住多少。以原版帧 4188 为例，在 RenderDoc 选中 Field Expand 的 **E10327**，查看 **颜色输出槽 5（RT5）→ `Expand` → B 通道**。这是半分辨率 RGBA8 附件。用来对照的独立渲染器在自己的 Expand pass 把同名附件绑定到 **RT0**。用两边抓帧各自的深度复算，日夜代表样本与各自的 GPU 输出都相差至多 **1 个 8-bit 码值**。同一套运算吃到不同深度，可以产生明显不同的接触阴影。 [原版与独立版的附件读取](../../tools/research/validate_cross_card_ao.py)
+pair(q, zPlus, zMinus, gain):
+    for i in {Plus, Minus}:
+        delta[i] = q - z[i]
+        threshold[i] = sat(gain * delta[i] + 0.5)
+        falloff[i] = sat(1 - delta[i] / 1.2)
+        oppositeTerm[i] = 0.5 + falloff[i] * (0.5 - threshold[i])
 
-这里挡住视线的是一片 **grass card**，也就是一个贴着草丛纹理的 quad，由四个顶点组成两个三角形。纹理的 alpha 描出草叶轮廓。Alpha test 丢掉透明空隙，留下的片元才能写入深度。
+    return lerp(oppositeTerm[Minus], threshold[Plus], falloff[Plus])
+         + lerp(oppositeTerm[Plus], threshold[Minus], falloff[Minus])
+~~~
 
-帧 4188 的原版绘制 **E4621** 在全分辨率像素 **(492, 442)** 写入了场景 **D32 深度附件**。把缓冲值换算成相机空间深度，原版是 **19.44 m**，独立渲染器是 **20.93 m**。保留原版几何和纹理，把 alpha test 前的 **+0.2** 偏置置零后，E4621 在该点没有写入。后续 AO 读到 **20.89 m**，半分辨率接收点 **(239, 222)** 的 `Expand.B` 由 **0 变为 255**。
+### 验收
 
-再到独立渲染器做反向实验。加上 0.2，甚至完全放行 alpha test 后，目标点仍为 20.93 m。把两边的顶点投影到屏幕后，确认在 alpha test 之前，原版已有六个三角形覆盖像素中心，独立版的 grass card 几何没有覆盖该点。排查时先问三角形是否盖住像素，再问片元是否通过 alpha test。 [AO 深度来源](wiiu-deferred-shading.md#ssao-depth-source-isolation) · [裁切对照](wiiu-deferred-shading.md#native-tuft-alpha-bias-ab) · [三角形覆盖对照](wiiu-deferred-shading.md#projected-card-coverage-at-the-ao-blocker)
+先测试四个深度已知的采样点。设 `z = 20 m`、`near = 1 m`、`outerRange = 120 m`，四个邻点均为 20 m 时，AO 为 1。四个邻点均为 19.1 m 时，AO 约为 0.719，写成 8-bit UNORM 后为 183。将范围缩到 20 m 时，同一接收点回到 1。再用一面墙与一块地面生成深度图，同时输出四个实际采样位置和最终 AO，把坐标或深度输入错误与计算错误分开。现有晴昼和晴夜的对照中，使用各自抓帧深度复算的代表样本，与各自的 GPU 输出相差至多 1 个 8-bit 码值。 [原版与独立版深度隔离](wiiu-deferred-shading.md#ssao-depth-source-isolation) · [合成墙的回放验证](wiiu-deferred-shading.md#ssao-depth-and-material-boundaries)
 
-继续往 CPU 追，挡住目标像素的是 `TeraFlower/DrawCross` 地表散布层。它生成两套模板，每套 576 个 grass card。一套围绕单个中心作高斯散布，另一套分成八簇。按原算法重算后，两套模板合计 18,432 字节和抓帧顶点缓冲完全一致。原版可以整瓦片提交，也可以按每个 quad 的第一个顶点在 4×4 网格里的位置分桶，再按密度取各桶的前缀。目标绘制从编号 15 的桶里取了 64 个 quad。 [DrawCross 模板生成与验证](wiiu-deferred-shading.md#jp-v208-cpu-cross-card-templates)
+这个测试覆盖地形接收路径。其他材质如何写可见度和遮挡，要按各自的接收公式判断。若追求逐字节一致，还要拿到与原版一致的旋转纹理、深度采样相位和 UNORM 量化。
 
-独立渲染器用自己的 terrain height 和 normal 重算了 quad 顶点。采用rebuilt mip chain 时，中心深度从 **20.928 m** 变为 **19.442 m**，周围却遮得偏多。换上原版纹理的九级 mip chain 后，13×13 区域的深度平均绝对误差从 **0.279 m** 降到 **0.151 m**，中心仍有差异。读 AO 还要核对材质分类，因为 `Expand.B` 对未分类区域也可能写出 **0**。实验使用抓帧里的瓦片参数，地形摘要与瓦片选择仍需继续核对。 [可重跑的 Vulkan 对照](wiiu-deferred-shading.md#independent-drawcross-camera-depth-ab)
+## 4. 间接光照 | 区分方向信息和全局控制量
 
-把深度和材质目标交给同一笔绘制后，接收点周围的 169 个半分辨率样本均恢复为第 4 类。相对原版，`Expand.B` 的平均绝对误差从未绘制 grass card 时的 **3.178** 降到 **2.071** 个 8 位码值。接收点本身仍是 **255**，原版为 **0**。Pixel Debug 显示，两边对照的 grass card 都采样 mip 2，因 UV 的 V 分量偏移，alpha 加上 0.2 分别得到 **0.5219** 和 **0.4972**，刚好跨过 **0.5** 裁切门限。这个局部差异保留作后续复现用例。
+**环境 cubemap** 保存不同方向来的颜色。地形可以沿法线读低细节的环境颜色，也可以沿反射方向按 gloss 选取 mip 给镜面反射使用。已验证的地形输入为 64×64、六面、四级 mip。原版部分更新 cubemap，环境几何捕获与地形消费的 cubemap 有各自的更新节奏。后者的更新把新样本按 0.2 混入先前的结果，其余部分保留历史。 [地形 cubemap 的连续帧与滤波](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) · [滤波目标与混合](wiiu-deferred-shading.md#live-filter-targets-and-terrain-binding)
 
-## 3. 间接光照 | 把六张面分到不同帧
+**LightAnalyzer** 另做一次图像归约，给材质提供环境光控制量。原版第一轮只读日照可见度，以双线性过滤采样可见度图水平中央的 80%，从 640×360 的半分辨率源得到 64×45 的第一级，再逐级减至 2×2。每一维按向上取整的一半递减，最低为 2。背景分类写入满可见度 1，因此会进入统计。最后一级应用天气相关的强制阴影系数，再从 2×2 中心读出结果，结合主光切换系数和环境 cubemap 的颜色摘要，生成材质使用的分析表。 [原版归约、背景规则与分析表](wiiu-character-shading.md#the-light-of-the-environment-lightanalyzer--gsys_user4--sem2) · [2×2 输入和最终表读回](wiiu-character-shading.md#clear-day-lightanalyzer-readback-in-frame-3830)
 
-Environment cubemap 相当于从一个中心看向六个方向，低细节 mip 让环境颜色更加平滑。Terrain composition 读取的 cubemap是 **64×64，六面、四级 mip**。连续抓帧显示地形读取的资源每帧发布两个面，另一路几何捕获观测到每帧写一面。地形滤波写入使用 **0.2 × 本次采样 + 0.8 × 目的值**，较小临时目标怎样初始化仍在追。
+可以分别用固定颜色的 cubemap 和已知分布的可见度图测试这两条输入链，然后再开启增量更新。完整复现仍要继续追踪探针在世界中的布置、滤波临时目标初始化，以及环境状态切换时历史如何接续。
 
-LightAnalyzer 是另一条多级归约的数据流，负责为后续着色提供参数。独立渲染器在离线对比时，因默认 cubemap 反馈与 20/80 时域历史会随异步启动帧数漂移（雪夜连续两帧曾相差 0.85 个 8-bit 码值），新增 opt-in 确定性门控（`BOTW_DETERMINISTIC_CAPTURE=1`）后已把连续 A/A 漂移压至 **0.00000 MAE**。世界范围的探针布局仍未知。 [立方体更新](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) · [滤波目标](wiiu-deferred-shading.md#live-filter-targets-and-terrain-binding) · [LightAnalyzer](wiiu-character-shading.md#clear-day-lightanalyzer-readback-in-frame-3830)
+## 5. 大气与昼夜 | 天空和地表共享散射输入
 
-## 4. 大气与昼夜 | 先看 HDR，再看屏幕颜色
+时刻、气候和天气共同决定主光与调色参数。天空和地形雾都能使用散射 lookup table（LUT）。天空沿视线取查表颜色，地表还要根据深度、视线方向、世界高度和场景状态求雾色与透射率。对本文讨论的地形主路径，可把结果写成下面这个关系。
 
-可以先用 **fog inscattering + transmittance × surface lighting**理解一个地形像素。雾色表示沿视线加入的光，透射率决定表面信号保留多少。泰瑞镇日夜同机位帧中，约 **14 m** 处的透射码值从 215 变到 237，约 **210 m** 处从 149 变到 131，都是 8-bit 码值。
+~~~text
+sceneHDR = fogInscattering + transmittance * surfaceLighting
+~~~
 
-两帧的显示 Shader 和已核对的显示常量一致。进入显示 pass 的 HDR 已变化，所以要先查前面的光照与雾。独立渲染器已跑通实时粒子驱动的雾遮罩与 HDR 合成；在雪地白天帧 `142924` 中，进一步确认原生 `VolumeMaskFog01`（E13225）的雾色遵循 `VolumeMaskColorNoUse` 回退 `BgDifColor` 并乘以 row-0 气候特征色 `F`，修正该色度并配对开启 `YFog=rgba-range` 与前向 `mip 1` 后，雪地白天 4-code 一致率升至 **57.17%**（右崖误差降至 **0.915** 个 8-bit 码值）。原版浓度与启停条件仍待完整验证。 [日夜原版读回](wiiu-deferred-shading.md#fixed-camera-clear-day-and-night-in-tarrey-town) · [实时雾对照](wiiu-deferred-shading.md#live-haze-intensity-and-mask-after-the-daynight-comparison) · [体积雾调色板](light-shafts.md#the-palette-colour-volumemaskcolor-volumemaskintencity)
+`fogInscattering` 是空气沿视线贡献的线性 RGB，`transmittance` 是表面光保留的比例。雾更亮或更厚可以分别改变这两项。原版区分散射雾、ad hoc fog 和高度相关的雾，投影雾效则能在后续阶段再合入场景 HDR。雪景样本还确认云穹以世界原点为中心。云穹的空间位置会改变反射探针看到的天空颜色，进而影响雪坡的间接光。 [天空 LUT](wiiu-sky-resources.md#wii-u-v208-shipped-table-and-the-precompute-passes) · [地形雾的原版读回](wiiu-deferred-shading.md#clear-day-atmosphere-in-frame-3830) · [雾公式与参数来源](wiiu-deferred-shading.md#pre-shading-fog-ps-140-read-in-cemu-glsl) · [雪地天空的证据](outdoor-frame-evidence.zh-CN.md#雪地天空--云穹的位置会改变雪坡的间接光)
 
-### 雪地天空 | 云穹的位置会改变雪坡的间接光
+做移植验证时，分别输出天空颜色、雾色、透射率、雾合成前后的线性 HDR。固定几何与相机，只改时刻，就能看到颜色差异首先进入哪张图。全尺寸天空与局部投影雾的完整启停条件仍需补齐。
 
-在雪夜帧 `133790` 和另一机位的雪景帧 `123839`，原版云穹的绘制矩阵显示它以世界原点为中心。独立渲染器原先把云穹放在相机周围。站在离原点约 4.6 km 的海布拉向上看，原版会采到云穹侧面，旧实现却采到穹顶。这个差异压暗了独立版 environment cubemap 的 `+Y` 面，进一步影响了雪坡的间接光。改回世界原点后，在保留 cubemap 云层的 RTX 4080 Vulkan 固定机位 A/B 中，雪夜 `133790` 的环境画面 RGB8 MAE 从 **3.955 降到 3.152**，误差在 4 个码值以内的比例从 **56.33% 升到 72.57%**。雪地白天 `142924` 的 MAE 从 **4.610 降到 4.599**。 [云穹矩阵与天空实验](wiiu-sky-resources.md) · [12 月 9 日交接记录](../../HANDOFF.md)
+## 6. 天气与季节 | 天气状态、地表材质、粒子各有输入
 
-另一处修正在 sky LUT。雪夜原版 E145 的 `cEffectiveBelowHorizon` 为 0。地平线以下的行保留 alpha 为 0，散射查表钳在地平线。单独开启这项修正时，雪地白天的独立版输出与修正前逐字节一致，雪夜整体偏蓝也基本没变，因而可排除这项查表差异是该偏色的主因。交接记录将这组固定机位的雪地昼夜标为**通过目视评审**。雪夜仍有小幅偏蓝和右侧山脊的 `FieldHaze_Plus` 局部差异。 [原版天空 LUT 读回](wiiu-sky-resources.md) · [雪地验收与剩余差异](../../HANDOFF.md)
+天气状态的更新给天空、主光、风、雾和粒子提供参数。一场雨同时有至少两类可独立验证的图像变化。**地表湿润度**由降雨强度、地表位置、高度遮挡、距离和噪声等算出，先保存为标量，随后在材质着色中改变 gloss 并扰动法线。**雨滴与雪花**来自发射器，有各自的粒子、贴图、遮挡和混合。雪坡的积雪还涉及资产里已有的地形材质，降雪粒子可单独开关。 [湿润度及其材质消费者](weather.md#114-shadowy-wetness-of-the-pre-shading-programs) · [雨雪粒子的控制](weather.md#31-rain-and-snow--the-rainsnow-tree) · [雪地材质与降雪](weather.md#12-snow-covered-mainfield-terrain-in-jp-v208)
 
-### 泰瑞镇雾与光照 | 分开检查物体着色与后续雾合成
+固定相机与主光，把湿润度从 0 调到 1，先核对高光和法线。再保持地表不变，单独测试雨雪粒子的深度测试和混合。这样可以保留真正造成视觉变化的计算。现有证据覆盖局部天气转换和雪地，季节是否由独立的全局参数驱动仍待证实。
 
-体积雾的颜色取决于调色板。如果 `VolumeMaskColorNoUse` 打开，读取原版调色板时以 `BgDifColor` 的 RGB 作为雾色来源。独立版接上了这条回退，并在 postfx 里把所选颜色乘以气候特征色 `F`。雾色选取和雾强度需要分别对照。 [原版调色板与抓帧常量](light-shafts.md#the-palette-colour-volumemaskcolor-volumemaskintencity)
+## 7. PBR、全分辨率着色与显示 | 把各条输入合到同一个像素
 
-泰瑞镇白天 `4188` 的对照发现，一批在原版走 class 4 延迟着色的表面，在独立版走的是 forward `object_material`。把 `4188` 的 ad hoc fog 参数和黑色远景环境光作为对照输入接到这条路径后，这批表面在 **120～250 m** 的不透明阶段线性 HDR MAE 从 **0.0804 降到 0.0418**，在 **250～1,000 m** 从 **0.0746 降到 0.0363**。这些是用 `4188` 的输入做的局部 A/B，通用场景里的雾和远景环境光仍需验证。 [泰瑞镇分阶段对照](../../HANDOFF.md)
+此处的 PBR（physically based rendering）先从 **地形已核对的分支**讲起。地形以 `N·L` 计算直接漫反射，镜面项使用 GGX 法线分布和 Schlick Fresnel，并接受直接光可见度、云影、环境 cubemap 和材质参数。这里取 `L` 为从表面指向主光的单位向量，基础 Fresnel 反射率为 `lerp(0.04, baseColor, metallic)`。地形有自己的 gloss 映射、环境光饱和度和轮廓增亮。叶片、角色和水需要逐族补充透光、反射、材质选择与混合。 [地形着色公式](wiiu-field-shading.md#ps-32-field_hybrid-main-pass) · [材质分支的研究清单](wiiu-deferred-shading.md#outdoor-material-paths)
 
-进入后续合成才看到白天还有一层差异。原版悬崖采样点的 `VolumeMaskFog01` 有可测贡献，独立版在对照中为零。启用实时雾、按记录预热遮罩，并配合物体雾和环境光对齐后，白天 `4188` 和夜间 `12902` 的环境画面 RGB8 MAE 分别达到 **8.016** 和 **5.592**。这两个数字来自组合对照。白天仍需核对雾强度和不透明 HDR 亮度，夜间要继续拆分窗户自发光、灯和道路附近的局部光照。 [组合对照和待查区域](../../HANDOFF.md)
+在低分辨率准备的光照数据需要回到全分辨率。已核对的地形路径使用原像素的深度和法线，对半分辨率的四点足迹调整采样位置，再取漫反射环境光、阴影和雾。最后和全分辨率的基础色、法线、gloss 一起算出线性 HDR。实现时可先用两块深度差很大的表面验证边界。当前证据支持用深度和编码法线均值参与引导，材质类别用于选择绘制分支。 [原版上采样输入和实现对照](wiiu-deferred-shading.md#ssao-depth-and-material-boundaries)
 
-## 5. 天气 | 地面湿润和空气里的粒子各有输入
+后续透明几何、粒子和投影雾按各自的规则写入或读取场景色，再进入显示映射。两张图即使屏幕颜色接近，线性 HDR 内也可能有差异。读者可以分别检查后期效果前的 HDR、显示映射输入和屏幕结果。完整的透明材质和后处理链属于后续章节。 [原版显示映射与相同输入的复验](wiiu-paired-tarrey-3830.md#same-input-display-curve-verification)
 
-雨中和雨后抓帧显示，terrain Pre-Shading 的 **颜色输出槽 0（RT0）** 绑定半分辨率 RGBA8 附件 `Shadow`，其 **G 通道**存 wetness。雨中是帧 46236 的 E10972，雨后是帧 53396 的 E11905。约 **80 m** 处的一点从 **184 降到 0**。Full-resolution shading 随后调整 terrain 和 foliage 的 gloss，并在湿度升高时加入 normal perturbation。想解释雨天路面为什么更亮，可以继续追这个通道如何影响高光。两张实帧的光照和雾也有变化，湿润对 HDR 的单独贡献要固定其余输入再测。 [Pre-Shading 输出槽与湿润度](weather.md#111-result-of-the-differential-run-fact)
+## 怎样知道一个专题已经写到可以移植
 
-雪地材质混合来自瓦片数据。飘雪则以启用 depth test 的 additive draw进入 HDR，且该笔绘制不写深度。两条链可以分别验证。 [雨中与雨后](weather.md#live-rain-and-post-rain-comparison) · [雪花绘制](eft-shaders.md#live-snowfall-in-frame-123839)
+一章至少给出输入的单位和坐标空间、公式与边界规则、输出及其消费者、时序和历史，以及一组不依赖游戏素材的验收输入与预期结果。纹理封装、RT 槽号和具体引擎的 Render Graph 节点放在实现笔记里。采样位置、过滤方式、颜色空间和量化只要会改变结果，就属于算法规格需要注明的条件。
 
-天气还会直接影响阴影的可见性幅度。雨帧的 Expand 和 LightAnalyzer 读取相同的 **0.2** 比例。把这项原版控制接回独立渲染器后，雨天 Expand 红通道的平均误差从 **205.21 降到 1.93 个 8-bit 码值**。雪地白天帧的原版比例为 **1**，说明雪地表面和正在进行的天气状态需要分别核对。 [天气阴影实测](wiiu-fixed-camera-baselines.md#weather-shadow-scale-and-controlled-snow-readback)
+| 专题 | 可以按正文动手验证的部分 | 要补齐才能完整复现原版的部分 |
+| --- | --- | --- |
+| 实时阴影 | 分别测试投射变换、级联选择与接收可见度 | 把运行时投影范围、过滤核和各接收族整理成独立规格 |
+| 地形 SSAO | 用四个预设深度和半分辨率点采样重算 AO | 扩展到其他接收类别前须核对它们的算法与材质规则 |
+| 间接光照 | 固定 cubemap 与可见度图，分别测试输入与归约 | 补全探针、滤波历史与分析表各项的可移植规格 |
+| 大气与昼夜 | 分别读出天空、雾色、透射率和线性 HDR | 补全各层雾的参数与运行时切换规则 |
+| 阴晴雨雪与四季 | 分别测试湿润材质和雨雪粒子 | 核对天气与季节状态及其对所有渲染分支的影响 |
+| PBR 与材质 | 先搭地形的直接光、环境光和材质合成 | 按材质族补齐参数解码、光照公式和测试场景 |
 
-白天雪坡还能看到云影和雾各自在哪里改变画面。同一个坡面像素在两边的 Expand 都是满日照，进入 Pre-Shading 后却只有独立渲染器把它压暗。用原版投影矩阵读出的云影偏移对齐后，81,916 个深度和材质类别相匹配的半分辨率样本里，日照平均误差从 **156.32 降到 2.03 个 8-bit 码值**。蓝雾则走另一条输入链。原版雪地气候的 **10 m/s** 世界风速对应 **60%** 雾湿度目标，接入这条分支后线性雾色平均误差从 **0.0849 降到 0.0058**。 [云影和雾的独立对照](wiiu-fixed-camera-baselines.md#snow-day-cloud-projector-and-wind-driven-fog)
-
-## 6. PBR 与材质 | 从一个像素倒查地形混合
-
-`MaterialCmb` 在原版抓帧中绑定为 `BC1_UNORM`。旧版独立渲染器用了 `BC1_SRGB`，对 normal slopes 和 gloss 误做了 sRGB decode。修正后，村庄白天帧的 RT3 normal 误差中位数从 **45 降到 11 个 8-bit 码值**，gloss 从 **6 降到 0 个 6-bit 码值**。白天雪景也观察到同方向的改善。 [格式与逐像素对照](wiiu-fixed-camera-baselines.md#terrain-normalgloss-input-color-space)
-
-Terrain pixel shader 从 material map 解出两个 material ID，再读取各自的 albedo 和 `MaterialCmb`。后者的 RG 存 normal slopes，B 存 gloss。在帧 3830，E5681 写入的 **12,062 个变化像素**都属于类别 4。其中 12,059 个的 RT1.A 为 0，另三处保留了此前绘制的部分材质数据。Pixel History 把三处的前一笔写入都追到了 E3529。
-
-这三个例外给了我们一个可独立复验的检查点。按 Shader 的混合权重和量化重算，三个输出字节为 **240、248、252**，与原版回放一致。同一套混合权重也参与albedo 和 encoded normal 的混合。待验证的是原版变体选择、Wii U 如何访问前序缓冲，以及同一批像素在独立渲染器中的 HDR 输出。 [带公式的地形实验](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830) · [材质变体](wiiu-material-variants.md)
-
-## 7. 具体特效 | 用事件前后差分找到雾与粒子
-
-已实现一条投影雾路径。它先写 **160×90 mask**，再用雾几何与深度引导合进场景 HDR。固定输入的 mask 和 fog draw能精确重现对应目标。独立渲染器也能从实时粒子和天空调色驱动这两段。
-
-录像里的贴地风雾、碎草叶和落地雨花仍待对应到具体绘制。下一步可以挑出效果出现的像素，对相邻事件做差分，再从绑定纹理和顶点数据回查发射器。 [已复验的雾](wiiu-deferred-shading.md#live-haze-intensity-and-mask-after-the-daynight-comparison) · [风带碎叶](eft-shaders.md#wind-blown-ground-haze-and-airborne-debris) · [落地雨花](eft-shaders.md#rain-impacts-on-the-ground)
-
-## 动手读一帧
-
-从帧 3830 的一块交叠地形开始。用 **Pixel History** 找到谁先写 albedo 和 depth。切到 E5680、E5681 读取 RT0、RT1、RT3 的原始字节，再切到 Pre-Shading 及 HDR composition，检查这些字节怎样被消费。同一帧要看阴影或 AO，就切到 Field Expand 的 E9949，打开 `Expand`（RenderDoc 资源 12397），分别检查 R（日照可见度）和 B（AO）。这样能确定差异首先出在场景几何、输入数据、Shader 运算还是显示。 [帧 3830 的 Expand 读回](wiiu-deferred-shading.md#clear-day-terrain-expand-at-eid-9949)
-
-原始抓帧可以在本机打开。晴天昼夜、晴雨、雪地昼夜和雨中雨后都有登记的固定机位。各章也链接了记录数值和复验方法的技术笔记。 [固定机位基线](wiiu-fixed-camera-baselines.md) · [七项研究清单](wiiu-deferred-shading.md#original-wii-u-capture-checklist) · [研究索引](README.md)
+正文中的算法可接入 Bevy 或其他允许自定义着色与 pass 的引擎。先用同一套合成输入比较中间结果，再比较原版抓帧。 [抓帧与实现附录](outdoor-frame-evidence.zh-CN.md) · [各模块的技术笔记](README.md)
