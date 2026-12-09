@@ -198,9 +198,14 @@ fn game_frame(p: vec3<f32>, uv: vec2<f32>) -> Frame {
     return frame;
 }
 
-// The depth gap `offset` game pixels away on screen (y up).
+// The depth gap `offset` game pixels away on screen (y up). Without a depth
+// prepass (e.g. cubemap face cameras), there is no silhouette gap to read.
 fn edge(frame: Frame, offset: vec2<f32>) -> f32 {
+#ifdef DEPTH_PREPASS
     return depth_gap(frame.p, frame.uv + offset * vec2<f32>(1.0, -1.0) * frame.pixel);
+#else
+    return 0.0;
+#endif
 }
 
 // --- The main light ---

@@ -17,8 +17,12 @@ if (Test-Path -LiteralPath $reportPath) {
 $start = [Diagnostics.ProcessStartInfo]::new($launcher)
 $start.UseShellExecute = $false
 $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
-$start.ArgumentList.Add('--python')
-$start.ArgumentList.Add($scriptPath)
+if ($null -ne $start.ArgumentList) {
+    $start.ArgumentList.Add('--python')
+    $start.ArgumentList.Add($scriptPath)
+} else {
+    $start.Arguments = '--python "{0}"' -f ($scriptPath -replace '"', '\"')
+}
 $process = [Diagnostics.Process]::Start($start)
 $timer = [Diagnostics.Stopwatch]::StartNew()
 try {
@@ -46,7 +50,11 @@ try {
 finally {
     try {
         if (!$process.HasExited) {
-            $process.Kill($true)
+            if ($PSVersionTable.PSVersion.Major -ge 6) {
+                $process.Kill($true)
+            } else {
+                & taskkill.exe /PID $process.Id /T /F 2>$null | Out-Null
+            }
             if (!$process.WaitForExit(5000)) {
                 throw "RenderDoc PID $($process.Id) did not exit after stop"
             }

@@ -544,6 +544,18 @@ mod tests {
     }
 
     #[test]
+    fn rim_edge_requires_depth_prepass() {
+        let shader = include_str!("deferred_light.wgsl");
+        let start = shader.find("fn edge(").expect("edge function");
+        let end = start + shader[start..].find("\n}").expect("edge closing brace");
+        let body = &shader[start..end];
+        assert!(
+            body.contains("#ifdef DEPTH_PREPASS") && body.contains("return 0.0;"),
+            "cubemap faces have no depth prepass; edge() must return 0.0 without DEPTH_PREPASS"
+        );
+    }
+
+    #[test]
     fn faces_see_what_the_cube_holds() {
         for face in 0..6 {
             let (forward, up) = face_axes(face);
