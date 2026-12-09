@@ -36,11 +36,15 @@ flowchart LR
 
 ## 1. Geometry and Materials | 先确定谁占据像素
 
+这一阶段先通过 G-buffer 与 `D32` camera depth 确定每个像素的最近可见表面，写入 `material class`、sRGB `albedo`、编码后的 view-space `normal` 以及 `gloss` / flags。地形额外需要处理 LOD tile 接缝（height slice geomorphing）与双材质 `.mate` 混合，同时严格区分 color texture（sRGB decode）与 data texture（`MaterialCmb` 保持 `BC1_UNORM` 线性解码）；alpha-tested 植被（如 `DrawCross` grass card）则先裁剪透明空隙再写深度，成为后续 SSAO 的真实遮挡体。[抓帧证据与地形混合复验](outdoor-frame-evidence.zh-CN.md#6-pbr-and-materials--从一个像素倒查地形混合) · [算法要点](outdoor-frame-evidence.zh-CN.md#geometry-and-materials-algorithm)
+
 ![地形小场景，两个不同精度的瓦片在接缝处过渡](../demos/previews/geometry-materials.png)
 
 [打开 Geometry & Materials 交互实验](https://zhumj1231.github.io/botw-renderer/geometry-materials/)
 
 ## 2. Real-Time Shadows | 计算 direct lighting 的可见度
+
+主光（太阳/月亮）使用三层 `720×720 D16` Cascaded Shadow Maps (CSMs)：近层用 orthographic projection，中远两层用 light-space perspective shadow maps (LiSPSM) 提高近景 texel 利用率。在 half-resolution `Expand` pass 中，terrain receiver 先按 view-space depth 与法线做 receiver bias 偏移，再经 4-tap PCF（中远层在非全亮时额外乘上一层中心采样）求动态阴影，最后在远景平滑过渡到按时间权重加权的 world-space baked irradiance shadow，并乘以天气相关的 `depthShadowScale`（如雨天 `0.2`）。[算法公式与合成验收](outdoor-frame-evidence.zh-CN.md#1-real-time-shadows--三个-cascades-可以采用不同的-projection)
 
 ![Field Shadows 小场景，一块悬空遮挡板投影到地面，小人位于阳光和阴影的交界处](../demos/previews/field-shadows.png)
 
@@ -48,11 +52,15 @@ flowchart LR
 
 ## 3. Terrain SSAO | 根据 camera depth 估计局部遮挡
 
+Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility（`1` 保留全部 ambient light，`0` 表示遮挡最强）供后续 ambient 强度与饱和度调节使用。它对 full-resolution `D32` depth 做 half-resolution point sampling 得到线性深度 `z`，用 `4×4` rotation noise 旋转两组偏移并按 viewport 高度缩放，读取四个邻域深度后通过双对对称 falloff 汇总遮挡；因此草丛与小石块是否写入深度缓冲，会直接改变地面的 contact shadow。[深度来源排查与 SSAO 公式](outdoor-frame-evidence.zh-CN.md#2-screen-space-ambient-occlusion-ssao--先问深度是谁写的) · [算法要点](outdoor-frame-evidence.zh-CN.md#terrain-ssao-algorithm)
+
 ![SSAO 小场景，墙角附近的地面像素标出四个深度采样点](../demos/previews/terrain-ssao.png)
 
 [打开 Terrain SSAO 交互实验](https://zhumj1231.github.io/botw-renderer/terrain-ssao/)
 
 ## 4. Indirect Lighting | 区分方向信息和全局控制量
+
+间接光照由两条互补的数据流组成：一是 `64×64×6`、4 级 mip 的 **environment cubemap**，跨帧增量更新并以 `0.2 × 新样本 + 0.8 × 历史值` 做 temporal filtering，为地形与物体提供分方向的低频漫反射和高光反射（渲染 cubemap 面时无 depth prepass，需关闭依赖深度的屏幕边缘 rim 增强）；二是 **LightAnalyzer**，将 half-resolution sun visibility 逐级规约到 `2×2` 并结合 cubemap 均值生成 `12×1` 控制表，统一调节环境光增益与饱和度。[Cubemap 与 LightAnalyzer 证据](outdoor-frame-evidence.zh-CN.md#3-indirect-lighting--把六张面分到不同帧) · [算法要点](outdoor-frame-evidence.zh-CN.md#indirect-lighting-algorithm)
 
 ![环境光小场景，球体受 cubemap 各方向的颜色影响](../demos/previews/indirect-lighting.png)
 
@@ -60,11 +68,15 @@ flowchart LR
 
 ## 5. Atmosphere and Day–Night Cycle | 天空和地表共享散射输入
 
+时刻、气候与天气共同驱动主光、atmospheric scattering LUT、cloud dome 与多层雾参数。地形主路径在 linear HDR 空间中满足 `sceneHDR = fogInscattering + transmittance × surfaceLighting`，并区分 scattering fog、ad hoc fog、height fog 以及后续合入的 projected volumetric fog（`VolumeMaskFog01`，其颜色按 `VolumeMaskColorNoUse` 回退 `BgDifColor` 并乘以气候/天气特征色 `F`）。实测还表明原版主相机 cloud dome 在 XZ 上跟随相机（中心 `(camera.x, 0, camera.z)`），而 cubemap cloud dome 位于世界原点 `(0, 0, 0)`，两者分别决定可见云层位置与天顶环境光亮度。[大气与云穹实测证据](outdoor-frame-evidence.zh-CN.md#4-atmosphere-and-daynight-cycle--先看-hdr再看屏幕颜色) · [算法要点](outdoor-frame-evidence.zh-CN.md#atmosphere-and-daynight-algorithm)
+
 ![大气小场景，远近不同的小屋受到不同程度的雾化](../demos/previews/atmosphere.png)
 
 [打开 Atmosphere & Day–Night 交互实验](https://zhumj1231.github.io/botw-renderer/atmosphere/)
 
 ## 6. Weather and Seasons | 天气状态、地表材质、粒子各有输入
+
+天气并非单一滤镜，而是分路作用于多条管线：降雨一方面把 `Expand` / `LightAnalyzer` 的 `depthShadowScale` 压至 `0.2` 并提高雾湿度与特征色衰减，另一方面在 Pre-Shading 的 `RT0.G` 写入 **surface wetness**，在 full-resolution shading 中提高地表与树叶的 gloss 并施加 normal perturbation；雨丝与飘雪则作为独立 particle emitter，以 depth test + additive/alpha blending 叠加到 scene HDR。[雨雪与 wetness 实测证据](outdoor-frame-evidence.zh-CN.md#5-weather-rendering--分别追踪-surface-wetness-和-particles) · [算法要点](outdoor-frame-evidence.zh-CN.md#weather-and-seasons-algorithm)
 
 ![天气小场景，同一块路面上有露天和遮雨区域](../demos/previews/weather.png)
 
@@ -72,22 +84,33 @@ flowchart LR
 
 ## 7. PBR, Full-Resolution Shading, and Display Mapping | 把各条输入合到同一个像素
 
+Full-resolution material composition 读取 G-buffer 的全分辨率 `albedo`、`normal`、`gloss`，并利用 depth- and normal-guided upsampling 从 half-resolution Pre-Shading 采样 diffuse、shadow 与雾，再结合 GGX specular、Schlick Fresnel 与 cubemap 反射写入 `R11G11B10F` linear scene HDR。对于局部灯光（如村庄路灯），游戏通过 `3×3×6` `ray_cube` 遮挡图阻挡穿墙/底座漏光；对于树叶（`field_leaf`），则叠加透射光与 CSM 自阴影。最后经过 transparent、particles、`VolumeMaskFog01` 合成与 display mapping 输出到屏幕。[PBR、局部光与合成证据](outdoor-frame-evidence.zh-CN.md#6-pbr-and-materials--从一个像素倒查地形混合) · [算法要点](outdoor-frame-evidence.zh-CN.md#pbr-and-display-algorithm)
+
 ![材质小场景，三颗球显示各自的高光和漫反射](../demos/previews/pbr.png)
 
 [打开 PBR & Display 交互实验](https://zhumj1231.github.io/botw-renderer/pbr/)
 
 ## 怎样知道一个专题已经写到可以移植
 
-一章至少给出输入的单位和坐标空间、公式与边界规则、输出及其消费者、时序和历史，以及一组不依赖游戏素材的验收输入与预期结果。纹理封装、color attachment slot和具体引擎的 Render Graph 节点放在实现笔记里。采样位置、texture filtering、color space 和量化只要会改变结果，就属于算法规格需要注明的条件。
+一章至少给出输入的单位和坐标空间、公式与边界规则、输出及其消费者、时序和历史，以及一组不依赖游戏素材的验收输入与预期结果。纹理封装、color attachment slot 和具体引擎的 Render Graph 节点放在实现笔记里。采样位置、texture filtering、color space 和量化只要会改变结果，就属于算法规格需要注明的条件。
 
 | 专题 | 可以按正文动手验证的部分 | 要补齐才能完整复现原版的部分 |
 | --- | --- | --- |
 | Geometry and Materials | 比较 tile geomorph 前后的接缝，并检查前序 G-buffer 的材质混合 | 核对不同 terrain tiles 的 height slices、变体选择和资产生成 |
 | Real-Time Shadows | 重建 terrain 的三层投影，并用合成几何验证 PCF、cascade selection 和 baked blend | 核对其他 scene modes 的原版 crop / caster bounds、sampler state 和其他 receiver 材质 |
 | Terrain SSAO | 用四个预设深度和 half-resolution point sampling 重算 AO | 扩展到其他接收类别前须核对它们的算法与材质规则 |
-| Indirect lighting | 观察两个 cubemap face 的历史更新和 LightAnalyzer 的逐级归约 | 补全探针、滤波历史与分析表各项的可移植规格 |
+| Indirect Lighting | 观察两个 cubemap face 的历史更新和 LightAnalyzer 的逐级归约 | 补全探针、滤波历史与分析表各项的可移植规格 |
 | Atmosphere and Day–Night Cycle | 分别读出天空、fog color、transmittance 和 linear HDR | 补全各层雾的参数与运行时切换规则 |
 | Weather and Seasons | 检查地表 wetness、湿润高光和雪粒子的 depth test 与 additive blending | 核对天气与季节状态及其对所有渲染分支的影响 |
 | PBR and Materials | 比较地形 direct BRDF、depth/normal guides 和 no-LUT display mapping | 按材质族补齐参数解码、光照公式和测试场景 |
+
+### 两层验收标准与固定机位进展
+
+由于 environment cubemap、天气过渡和粒子系统都带有多帧历史，单纯要求整帧 100% 像素零误差并不现实。本项目采用**两层验收标准**：
+
+1. **Tier 1（单 pass 无状态 shader 级等价）**：在深度一致的静态内部像素上，对比单个 pass 的 linear HDR 输出，要求误差 `< 1e-4`（或与原版量化步长一致）。
+2. **Tier 2（整帧呈现视觉与统计等价）**：允许随机粒子位置、风摆相位和细碎几何边缘的局部残差，但要求无系统性色偏/亮度偏置，且在成对机位（日/夜、晴/雨）上同时泛化成立。
+
+按此标准，独立渲染器在 Wii U 日版 v208 的三组登记固定机位（6 帧）上已全部通过目视与统计验收（**3/3**）：雪地昼夜（`133790` / `142924`）、泰瑞镇昼夜（`12902` / `4188`）、山坡晴雨（`78333` / `85916`），具体数值与剩余精磨项见[抓帧与实现附录](outdoor-frame-evidence.zh-CN.md)。
 
 正文中的算法可接入 Bevy 或其他允许自定义着色与 pass 的引擎。先用同一套合成输入比较中间结果，再比较原版抓帧。 [抓帧与实现附录](outdoor-frame-evidence.zh-CN.md) · [各模块的技术笔记](README.md)
