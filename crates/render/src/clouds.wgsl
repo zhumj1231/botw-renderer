@@ -178,8 +178,13 @@ fn dome_moved(ring: vec2<f32>) -> vec2<f32> {
 }
 
 // Where the view ray `eye + t·dir` meets the moved mesh of a layer
-// `scale` across and `height` high (`cScaleMat`: `mSkyScale`, `mSkyHeight`,
-// centred at world origin (0, 0, 0) as confirmed on Wii U v208 EID 984 / 960):
+// `scale` across and `height` high (`cScaleMat`: `mSkyScale`, `mSkyHeight`):
+// - Main camera (`REDUCED_BUFFER`): centred at `(camera.x, 0, camera.z)` as
+//   confirmed on Wii U v208 frame 85916 E13005 (`ModelView` translation =
+//   `R · (0, -camera.y, 0)`).
+// - Cubemap faces (`fragment`): centred at world origin `(0, 0, 0)` as
+//   confirmed on Wii U v208 frame 123839 EID 960 (`ModelView` translation =
+//   `-camera_pos`).
 // returns (ring j, fraction u toward j+1, hit 1/0, ray distance t).
 // Turned about the vertical, the mesh's 24 sides are taken as round.
 // SI-SKY-07: the dome mesh's 24 sides are taken as round.
@@ -252,7 +257,7 @@ struct DomeVertex {
 //   n   = normalize(cScaleMat·q)  (q: the vertex as built);
 //   tA  = sat(depth·Dist.x − Dist.y),  S = sat(Coeff.z·(1 − (1 − tA)^Coeff.x))·mScatterHeight;
 //   sky = table(1 − (2/π)·acos(0.5 + 0.5·n·(−L)), 0.5 + 0.5·(1 − tA)^Coeff.y).
-fn dome_vertex(j: u32, plan: vec2<f32>, lit: CloudLayerLight, height: f32, tex: f32, look: Look) -> DomeVertex {
+fn dome_vertex(j: u32, plan: vec2<f32>, lit: CloudLayerLight, height: f32, tex: f32, look: Look, eye: vec3<f32>) -> DomeVertex {
     let built = dome_ring(j);
     let moved = dome_moved(built);
     let scroll = lit.scroll.xy;
@@ -262,7 +267,7 @@ fn dome_vertex(j: u32, plan: vec2<f32>, lit: CloudLayerLight, height: f32, tex: 
     let scale = lit.dome.x;
     let n = normalize(vec3(plan.x * built.x * scale, built.y * height, plan.y * built.x * scale));
     let world = vec3(plan.x * moved.x * scale, moved.y * height, plan.y * moved.x * scale);
-    let depth = dot(world - view.world_position, -view.world_from_view[2].xyz);
+    let depth = dot(world - eye, -view.world_from_view[2].xyz);
     let fog = look.haze[1];
     let clear = max(1.0 - saturate((depth * 0.001 - fog.y) * fog.x), 0.0);
     let scatter = saturate(look.haze[0].a * (1.0 - pow(clear, fog.z))) * lit.dome.y;
@@ -394,8 +399,8 @@ fn game_layer(
     let plan = normalize(world_hit.xz + vec2(1e-7, 0.0));
     let tex = layer.pattern.x * lit.dome.w;
     let j = u32(hit.x);
-    let lo = dome_vertex(j, plan, lit, height, tex, look);
-    let hi = dome_vertex(j + 1u, plan, lit, height, tex, look);
+    let lo = dome_vertex(j, plan, lit, height, tex, look, eye);
+    let hi = dome_vertex(j + 1u, plan, lit, height, tex, look, eye);
     let uv = mix(lo.uv, hi.uv, hit.y);
     let sky = mix(lo.sky, hi.sky, hit.y);
     let up = mix(lo.up.x, hi.up.x, hit.y);
@@ -477,18 +482,17 @@ fn reduced(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let ndc = vec2(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
     let near = view.world_from_clip * vec4(ndc, 1.0, 1.0);
     let dir = normalize(near.xyz / near.w - view.world_position);
-    return select(sky_clouds(dir), vec4(0.0), scene);
+    return select(sky_clouds(vec3(0.0, view.world_position.y, 0.0), dir), vec4(0.0), scene);
 }
 #else
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    return sky_clouds(normalize(in.world_position.xyz - view.world_position));
+    return sky_clouds(view.world_position, normalize(in.world_position.xyz - view.world_position));
 }
 #endif
 
 // The clouds seen along `dir`, premultiplied.
-fn sky_clouds(dir: vec3<f32>) -> vec4<f32> {
-    let eye = view.world_position;
+fn sky_clouds(eye: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
     let look = read_look(look_texture);
     if game.scale.y > 0.5 {
         // The layers end where their meshes do, just under the horizon.
