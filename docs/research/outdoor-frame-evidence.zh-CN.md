@@ -79,6 +79,10 @@ Shadow map 记录从光源看到的最近 occluder depth。着色时把 shadow r
 
 把抓帧矩阵同时接到独立渲染器的投射和接收两侧，可以固定投影变量。夜间仍有一片阴影不同。原版 E5599 的前后 depth comparison 确认，这是一笔 character shadow caster 的 draw call。在 3,109 个满足筛选条件的严重差异样本里，**942 个**的中心投影采样在这一笔后由可见变为遮挡。按宽三个 texels 的方形邻域 筛掉这笔绘制可能影响的样本后，平均绝对误差从 **23.35 降到 11.15 个 8-bit 码值**。这个筛选是一种误差归因，实际阴影过滤有自己的采样位置。 [shadow projection 和 character caster 的复验](wiiu-deferred-shading.md#fixed-camera-projection-and-caster-check)
 
+### Bevy 对照入口
+
+`--native-shadow-projection` 从当前 camera 和 directional light 构建三个 projections，`--shadow-fixture` 则使用已有抓帧导出的 matrices 和 splits。做原版 A/B 时先确认 caster 和 receiver 使用同一个 projection，再比较选定接收点的 shadow-map depth 与 `Expand.R`。这里的 fixture 指原版 matrices 对照。正文的 [Synthetic fixture](reading-an-outdoor-frame.zh-CN.md#synthetic-fixture--一块地面一块遮挡板) 只需要本地 Python。 [独立版 native projection 开关](wiiu-deferred-shading.md#live-perspective-middle-and-far-cascades) · [RenderDoc 矩阵注入核查](wiiu-deferred-shading.md#fixed-camera-projection-and-caster-check)
+
 ## 2. Screen-Space Ambient Occlusion (SSAO) | 先问深度是谁写的
 
 AO 用邻近几何估算 ambient light 被挡住多少。以原版帧 4188 为例，在 RenderDoc 选中 Field Expand 的 **E10327**，查看 **color attachment slot 5 (RT5)→ `Expand` → B channel**。这是 half-resolution RGBA8 附件。用来对照的独立渲染器在自己的 Expand pass 把同名附件绑定到 **RT0**。用两边抓帧各自的 depth 重算，日夜代表样本与各自的 GPU 输出都相差至多 **1 个 8-bit 码值**。同一套计算读到不同的 depth，可以产生明显不同的contact shadow。 [原版与独立版的附件读取](../../tools/research/validate_cross_card_ao.py)
