@@ -18,20 +18,58 @@ flowchart LR
 
 图按主要数据依赖组织，抓帧里还有 material classification、environment cubemap 更新、transparent materials 和 effects等分支。以地形为例，geometry pass 先写入 **G-buffer**，Pre-Shading 准备 half-resolution lighting，最后在 full-resolution material composition 中执行 depth- and normal-guided upsampling，再写入 HDR。Depth 和 normal 提供采样权重，降低物体边缘跨到另一侧取错光照的概率。
 
-| 帧 3830 的附件 | 观察到的格式 | 读图时先看什么 |
-| --- | --- | --- |
-| G-buffer RT0 | `R8G8_UNORM` | R 存 material class，例如 terrain 的原始字节是 4。G 是同一像素的第二个 8-bit 数据字段。 |
-| G-buffer RT1 | `R8G8B8A8_SRGB` | RGB 存 albedo，A 存额外材质数据 |
-| G-buffer RT3 | `R8G8B8A8_UNORM` | RGB 存 encoded view-space normal，A 打包 gloss 和 flags |
-| Camera depth | `D32` | 重建 view-space position，检查 occluder |
-| Material classification attachments | Half-resolution 和 full-resolution 各一份 `D16` | 用 depth comparison 筛选 material class |
-| 场景 HDR | R11G11B10F | 判断光照和特效，再往后看显示映射 |
+### 原版抓帧的渲染附件索引
 
-这里的 R 和 G 是两个数据通道。每个通道各存一个 0～255 的无符号字节，Shader 按 UNORM 读取时会除以 255，所以 terrain 的类别码 4 读出来是 `4/255`。G 要沿具体绘制看。例如另一帧泰瑞镇白天 `4188` 的石子绘制 E5132，把像素 Shader 常量缓冲中编号 1 的向量的 `.z` 写入 G，抓帧读值为 `96/255`。 [石子绘制的附件与读回](wiiu-fixed-camera-baselines.md#tarrey-drawstone-asset-and-vertex-height-validation)
+**RT0、RT1 等是当前绘制的颜色输出槽号。** 同一帧里，G-buffer 的 RT0 保存材质类别，Pre-Shading 的 RT0 保存透射率等数据。同一个 pass 在相同配置下可以跨帧复用布局。整帧经过的 pass、使用的附件及其 mip 或 array slice 要按抓帧核对。槽位可以跳号，RT5 的存在本身无法说明这笔绘制用了六张颜色附件。深度附件单独列。另需区分绑定与写入，某一绘制可以绑定深度进行测试，同时关掉深度写入。 [Vulkan 颜色槽与深度附件](https://docs.vulkan.org/refpages/latest/refpages/source/VkSubpassDescription.html)
 
-RT 编号是当前绘制的颜色输出槽，从 0 开始。读抓帧时，要一起看 pass、输出槽、绑定的附件和通道。同一个 RT 编号在不同 pass 可以绑定不同的附件。
+#### 帧 3830 | 泰瑞镇晴天 17:40
 
-在这帧，半分辨率是 **640×360 对 1280×720**，覆盖四分之一的像素位置。整帧帧时还取决于重建、访存、顶点与状态切换。 [原版事件、附件与格式](wiiu-deferred-shading.md#hateno-terrain-buffer-diagnostic)
+下面列出正文所用的主要阶段和现有回放记录能确认的附件。「槽号待核」表示已经定位附件或用途，仍需用原始 RDC 核对颜色槽与同一事件的其他绑定。尺寸列会区分有效绘制区域和有 padding 的附件分配尺寸。
+
+| 阶段 | RenderDoc 事件 | 输出槽或深度附件 | 格式与尺寸 | 内容 |
+| --- | --- | --- | --- | --- |
+| 天空 LUT | E205 | 资源 11528，槽号待核 | 256×256 | E5760 的天空绘制读取该表 |
+| 不透明 G-buffer | E1822、地形 E5681 | RT0 | `R8G8_UNORM`，1280×720 | R 是 material class，G 是第二个 8-bit 材质字段 |
+| 不透明 G-buffer | 同上 | RT1 | `R8G8B8A8_SRGB`，1280×720 | RGB 是 albedo，A 是额外材质数据 |
+| 不透明 G-buffer | 同上 | RT3 | `R8G8B8A8_UNORM`，1280×720 | RGB 是编码后的视空间法线，A 打包 gloss 和 flags |
+| 不透明几何 | 同上 | Camera depth | `D32`，1280×720 | 相机深度，用于重建视空间位置 |
+| 半分辨率材质分类 | E5774 | 分类深度附件 | `D16`，640×360 | 为半分辨率材质 pass 生成类别筛选 |
+| 太阳级联阴影 | E6041、E6873、E8155 | 阴影深度数组的三层视图 | `D16`，每层有效区域 720×720 | 三层 sun shadow map |
+| Field Expand | E9949 | `Expand`，资源 12397，槽号待核 | `RGBA8_UNORM`，有效区域 640×360 | R 是日照可见度，B 是 AO。同一事件的分类深度资源是 12332（`D16`） |
+| 投影雾遮罩 | E10797–E10819 | 资源 12571，槽号待核 | `R16F`，绘制区域 160×90，分配 192×96 | E13751 复制出供雾几何读取的遮罩 |
+| LightAnalyzer 归约 | E10839、E10850、E10864、E10874、E10888、E10903 | 多级归约目标，槽号待核 | `R16F`，有效区域从 64×45 到 2×2 | 最后一级资源 12699 被 E10918 读取 |
+| LightAnalyzer 表 | E10918 | `gsys_user4`，资源 12404，槽号待核 | `R11G11B10F`，12×1 | E11011 的顶点 shader 读取这张分析表 |
+| 地形 Pre-Shading | E11011 | RT0 `Shadow`，资源 12784 | `RGBA8_UNORM`，有效区域 640×360 | B 是雾透射率 |
+| 地形 Pre-Shading | E11011 | RT1 `Fog`，资源 12787 | `R11G11B10F`，有效区域 640×360 | RGB 是线性雾的加色项 |
+| Pre-Shading 的其余输出 | E11011–E11023 | Diffuse、Specular、Upscale guide，槽号待核 | 有效区域 640×360。前两个是同一 `R11G11B10F` 纹理的两层，guide 为 `R8` | 分别用于漫反射、高光和上采样 |
+| 全分辨率材质分类 | E12831 | 另一份分类深度附件 | `D16`，1280×720 | 为全分辨率合成准备类别筛选 |
+| 材质合成 | E12855–E12894 | 场景 HDR，槽号待核 | `R11G11B10F`，1280×720 | 合成后的线性场景颜色 |
+| 投影雾几何与合成 | E13765、E13778 | 先写资源 20013，再由后续合成写场景 HDR，槽号待核 | 雾几何目标为 `RGBA16F`，分配 640×368。场景 HDR 为 1280×720 | 雾目标经 E13769 复制，再由 E13778 合入场景 |
+| 显示映射 | E14248 | 显示映射输出，槽号待核 | `R10G10B10A2` | 读取场景 HDR 和 320×180 的 HDR 输入后写入 10-bit 颜色 |
+
+[几何、分类和合成回放记录](wiiu-deferred-shading.md#hateno-terrain-buffer-diagnostic) · [地形 G-buffer 读回](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830) · [Expand](wiiu-deferred-shading.md#clear-day-terrain-expand-at-eid-9949) · [Pre-Shading 格式与显示映射](wiiu-deferred-shading.md#clear-day-atmosphere-in-frame-3830) · [LightAnalyzer](wiiu-character-shading.md#clear-day-lightanalyzer-readback-in-frame-3830) · [投影雾](wiiu-paired-tarrey-3830.md#e13765-effect-geometry-and-mask)
+
+这里的 R 和 G 是同一像素的两个数据通道，各存一个 0～255 的无符号字节。Shader 按 UNORM 读取时会除以 255，所以 terrain 的类别码 4 读出来是 `4/255`。G 要沿具体绘制看。例如帧 4188 的石子绘制 E5132，把像素 Shader 常量缓冲中编号 1 的向量的 `.z` 写入 G，抓帧读值为 `96/255`。 [石子绘制的附件与读回](wiiu-fixed-camera-baselines.md#tarrey-drawstone-asset-and-vertex-height-validation)
+
+#### 对照帧 | 逐帧定位正文使用的附件
+
+下表按帧给出已在研究记录或配套回放脚本中定位的关键附件。空白表示该帧对应的检查点待查。Field Expand 与 terrain Pre-Shading 的下列检查点使用 640×360 的有效绘制区域。显示映射一列列的是 **HDR 作为输入**时的检查事件。
+
+| 原版帧 | Field Expand，RT5 的 R / B | Terrain Pre-Shading，RT0 Shadow / RT1 Fog / RT2 Diffuse | 显示映射的 HDR 输入 | 其他已定位的附件 |
+| --- | --- | --- | --- | --- |
+| 4188 泰瑞镇晴昼 | E10327 | E11389 | E13867 | E4621 写相机 `D32` 深度。E11296 写 LightAnalyzer `R11G11B10F`，槽号待核 |
+| 12902 泰瑞镇晴夜 | E8677 | E9763 | E12258 | E9670 写 LightAnalyzer `R11G11B10F`，槽号待核 |
+| 78333 山坡晴天 | E11585 | E12655 | E16458 | |
+| 85916 同机位雨天 | E9273 | E10343 | E14200 | |
+| 133790 雪坡夜间 | E11007 | E11964 | E14172 | |
+| 142924 同机位雪坡白天 | E10404 | E11337 | E13537 | E13225 的 `VolumeMaskFog01` 写半分辨率 `RGBA16F` 特效目标，E13238 才合入全分辨率场景 HDR。两处槽号待核 |
+| 46236 雨中 | | E10972 的 RT0 Shadow.G | | 有效区域内的地表 wetness |
+| 53396 雨后 | | E11905 的 RT0 Shadow.G | | 同机位的地表 wetness |
+| 123839 另一机位的雪夜 | | | | E10370 的飘雪写 1280×720 的 `R11G11B10F` 场景色（资源 32641，槽号待核），以相机 `D32` 做深度测试，关闭深度写入 |
+
+[固定机位与抓帧编号](wiiu-fixed-camera-baselines.md) · [Expand 和 Pre-Shading 的输出槽读取](../../tools/research/validate_day_night_stages.py) · [雨中与雨后](weather.md#live-rain-and-post-rain-comparison) · [雪坡体积雾](wiiu-fixed-camera-baselines.md) · [飘雪附件与深度状态](eft-shaders.md#live-snowfall-in-frame-123839)
+
+补完整表时，在 RenderDoc 选中对应事件，打开 **Pipeline State → Framebuffer**，记录每个颜色槽的绑定、格式、mip 和 array slice，再记录深度附件及写入状态。要区分「绑定到这个槽」和「这笔绘制实际改了像素」，可以用 **Pixel History** 或对比事件前后的附件。
 
 ## 1. 实时阴影 | 同样三层级联，投影方式可以不同
 
