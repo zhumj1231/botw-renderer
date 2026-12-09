@@ -42,7 +42,7 @@ G-buffer 可以理解成一张给后续着色用的表。每个像素先确定�
 
 ## 2. Real-Time Shadows | 计算 direct lighting 的可见度
 
-![Field Shadows 实验截图，显示 middle cascade 的四个 PCF taps 与最终 sun visibility](demo-images/field-shadows.png)
+![Field Shadows 小场景，一块悬空遮挡板投影到地面，小人位于阳光和阴影的交界处](demo-images/field-shadows.png)
 
 [打开 Field Shadows 交互实验](https://zhumj1231.github.io/botw-renderer/field-shadows/)
 

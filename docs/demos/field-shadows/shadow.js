@@ -4,6 +4,7 @@
   const MAP_SIZE = 64;
   const WARP = [0, 1 / 256, 1 / 160];
   const BAKED_RGB = [0.5, 0.75, 1];
+  const CASTER = { xMin: -2, xMax: 0, y: 2, zMin: 5, zMax: 130 };
   const SPLITS = [10, 26.5, 120];
   const CASES = [
     { key: "near-shadow", label: "Near shadow", x: -1, z: 10, scale: 1, expected: 0 },
@@ -36,12 +37,13 @@
       if (denominator <= 0) return 1;
       const z = 160 * v / denominator;
       const x = (u - 0.5) * 8 * (1 + WARP[cascade] * z);
-      if (x < -2 || x >= 0 || z < 5 || z > 130) return 1;
-      return project(x, 2, z, cascade)[2];
+      if (x < CASTER.xMin || x >= CASTER.xMax || z < CASTER.zMin || z > CASTER.zMax) return 1;
+      return project(x, CASTER.y, z, cascade)[2];
     });
   }
 
   const depthMaps = WARP.map((_, index) => buildShadowMap(index));
+  const emptyDepthMap = new Float64Array(MAP_SIZE ** 2).fill(1);
   const clampIndex = index => Math.max(0, Math.min(MAP_SIZE - 1, index));
 
   function compareSample(map, u, v, reference) {
@@ -55,10 +57,11 @@
     return lerp(top, bottom, y - y0);
   }
 
-  function compareProjected(cascade, uvDepth, du, dv) {
+  function compareProjected(cascade, uvDepth, du, dv, casterEnabled) {
     const [u, v, depth] = uvDepth;
     const reference = sat(depth - 0.002 - 0.0005 * cascade);
-    return compareSample(depthMaps[cascade], u + du, v + dv, reference);
+    const map = casterEnabled ? depthMaps[cascade] : emptyDepthMap;
+    return compareSample(map, u + du, v + dv, reference);
   }
 
   function clockWeights(hour) {
@@ -83,7 +86,7 @@
     return clockWeights(hour).reduce((sum, weight, i) => sum + weight * BAKED_RGB[i], 0) ** 4;
   }
 
-  function evaluate(x, z, { baked, scale, previousEnabled, bakedEnabled }) {
+  function evaluate(x, z, { baked, scale, previousEnabled, bakedEnabled, casterEnabled = true }) {
     const cascade = cascadeIndex(z);
     const uvDepth = project(x, 0, z, cascade);
     const dynamicFade = sat((z - (SPLITS[2] - 20)) / 20);
@@ -95,10 +98,10 @@
     let dynamic = 1;
 
     if (dynamicFade < 1) {
-      taps = TAPS.map(([du, dv]) => compareProjected(cascade, uvDepth, du, dv));
+      taps = TAPS.map(([du, dv]) => compareProjected(cascade, uvDepth, du, dv, casterEnabled));
       raw = taps.reduce((sum, tap) => sum + tap, 0) / taps.length;
       if (previousEnabled && cascade > 0 && raw < 1) {
-        previous = compareProjected(cascade - 1, project(x, 0, z, cascade - 1), 0, 0);
+        previous = compareProjected(cascade - 1, project(x, 0, z, cascade - 1), 0, 0, casterEnabled);
       }
       filtered = raw * (previous ?? 1);
       dynamic = lerp(filtered, 1, dynamicFade);
@@ -108,7 +111,7 @@
     return { cascade, uvDepth, raw, previous, filtered, dynamic, taps, bakedFade, final: sat(mixed * scale) };
   }
 
-  const model = { MAP_SIZE, SPLITS, TAPS, CASES, bakedAt, cascadeIndex, depthMaps, evaluate };
+  const model = { MAP_SIZE, SPLITS, CASTER, TAPS, CASES, bakedAt, cascadeIndex, depthMaps, emptyDepthMap, evaluate };
   if (typeof module !== "undefined") module.exports = model;
   else window.FieldShadows = model;
 })();

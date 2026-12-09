@@ -10,6 +10,7 @@ const inputs = {
   scale: byId("scale"),
   previous: byId("previous"),
   baked: byId("baked"),
+  caster: byId("caster"),
 };
 
 const canvas = byId("ground");
@@ -19,12 +20,22 @@ const heat = document.createElement("canvas");
 heat.width = 420;
 heat.height = 116;
 const heatContext = heat.getContext("2d");
+const sceneTexture = document.createElement("canvas");
+sceneTexture.width = heat.width;
+sceneTexture.height = heat.height;
+const sceneContext = sceneTexture.getContext("2d");
+const sceneCanvas = byId("scene");
+const scene = window.createFieldScene(sceneCanvas, sceneTexture, model.CASTER);
+const sweep = byId("sweep");
+let sweepFrame = 0;
 const chart = { left: 62, top: 42, width: 808, height: 284 };
 const depthLimit = 140;
 const xLimit = 4;
 const names = ["Near", "Middle", "Far"];
 const visibilityColor = [242, 193, 110];
 const shadowColor = [24, 40, 65];
+const shadedFloor = [54, 69, 85];
+const litFloor = [218, 197, 149];
 let heatKey = "";
 
 function chartX(z) { return chart.left + chart.width * z / depthLimit; }
@@ -41,6 +52,7 @@ function renderHeat(settings) {
   if (key === heatKey) return;
   heatKey = key;
   const frame = heatContext.createImageData(heat.width, heat.height);
+  const floor = sceneContext.createImageData(heat.width, heat.height);
   let index = 0;
   for (let y = 0; y < heat.height; y += 1) {
     const x = (y + 0.5) / heat.height * 2 * xLimit - xLimit;
@@ -48,12 +60,16 @@ function renderHeat(settings) {
       const z = (column + 0.5) / heat.width * depthLimit;
       const v = model.evaluate(x, z, settings).final;
       for (let channel = 0; channel < 3; channel += 1) {
-        frame.data[index++] = shadowColor[channel] + (visibilityColor[channel] - shadowColor[channel]) * v;
+        frame.data[index] = shadowColor[channel] + (visibilityColor[channel] - shadowColor[channel]) * v;
+        floor.data[index] = shadedFloor[channel] + (litFloor[channel] - shadedFloor[channel]) * v;
+        index += 1;
       }
-      frame.data[index++] = 255;
+      frame.data[index] = floor.data[index] = 255;
+      index += 1;
     }
   }
   heatContext.putImageData(frame, 0, 0);
+  sceneContext.putImageData(floor, 0, 0);
 }
 
 function drawGround(x, z) {
@@ -122,7 +138,7 @@ function drawGround(x, z) {
   ground.fillRect(px - 2, py - 2, 4, 4);
 }
 
-function drawZoom(reading) {
+function drawZoom(reading, casterEnabled) {
   zoom.clearRect(0, 0, 300, 200);
   const size = model.MAP_SIZE;
   const [u, v] = reading.uvDepth;
@@ -131,7 +147,7 @@ function drawZoom(reading) {
   const left = 38;
   const top = 13;
   const unit = 32;
-  const depthMap = model.depthMaps[reading.cascade];
+  const depthMap = casterEnabled ? model.depthMaps[reading.cascade] : model.emptyDepthMap;
   for (let y = 0; y < 5; y += 1) {
     for (let x = 0; x < 7; x += 1) {
       const column = clamp(ix + x, 0, size - 1);
@@ -172,6 +188,7 @@ function render() {
     scale,
     previousEnabled: inputs.previous.checked,
     bakedEnabled: inputs.baked.checked,
+    casterEnabled: inputs.caster.checked,
   };
   const reading = model.evaluate(x, z, settings);
   const preset = model.CASES.find(c => c.key === inputs.preset.value);
@@ -203,11 +220,13 @@ function render() {
   });
   byId("taps").replaceChildren(...taps);
   renderHeat(settings);
+  scene.draw(x, z, reading.final, settings.casterEnabled);
   drawGround(x, z);
-  drawZoom(reading);
+  drawZoom(reading, settings.casterEnabled);
 }
 
 function setPreset(value) {
+  stopSweep();
   const preset = model.CASES.find(c => c.key === value);
   if (preset) {
     inputs.x.value = preset.x;
@@ -216,6 +235,7 @@ function setPreset(value) {
     inputs.time.value = 750;
     inputs.previous.checked = true;
     inputs.baked.checked = true;
+    inputs.caster.checked = true;
   }
   render();
 }
@@ -228,6 +248,7 @@ inputs.preset.addEventListener("change", () => setPreset(inputs.preset.value));
 for (const [key, input] of Object.entries(inputs)) {
   if (key === "preset") continue;
   input.addEventListener("input", () => {
+    stopSweep();
     inputs.preset.value = "";
     render();
   });
@@ -238,10 +259,50 @@ canvas.addEventListener("click", event => {
   const localY = (event.clientY - rect.top) * canvas.height / rect.height;
   if (localX < chart.left || localX > chart.left + chart.width ||
       localY < chart.top || localY > chart.top + chart.height) return;
-  inputs.z.value = Math.round((localX - chart.left) / chart.width * depthLimit * 10) / 10;
-  inputs.x.value = Math.round(((localY - chart.top) / chart.height * 2 * xLimit - xLimit) * 20) / 20;
+  moveReceiver(((localY - chart.top) / chart.height * 2 - 1) * xLimit,
+    (localX - chart.left) / chart.width * depthLimit);
+});
+
+sceneCanvas.addEventListener("click", event => {
+  const rect = sceneCanvas.getBoundingClientRect();
+  const picked = scene.receiverAt((event.clientX - rect.left) * sceneCanvas.width / rect.width,
+    (event.clientY - rect.top) * sceneCanvas.height / rect.height);
+  if (picked) moveReceiver(picked.x, picked.depth);
+});
+
+function moveReceiver(x, z) {
+  stopSweep();
+  inputs.x.value = Math.round(x * 20) / 20;
+  inputs.z.value = Math.round(z * 10) / 10;
   inputs.preset.value = "";
   render();
+}
+
+function stopSweep() {
+  if (sweepFrame) cancelAnimationFrame(sweepFrame);
+  sweepFrame = 0;
+  sweep.textContent = "Sweep receiver";
+  sweep.setAttribute("aria-pressed", "false");
+}
+
+sweep.addEventListener("click", () => {
+  if (sweepFrame) {
+    stopSweep();
+    return;
+  }
+
+  inputs.preset.value = "";
+  sweep.textContent = "Stop sweep";
+  sweep.setAttribute("aria-pressed", "true");
+  const start = performance.now();
+  function advance(now) {
+    const progress = clamp((now - start) / 3200, 0, 1);
+    inputs.x.value = Math.round((-1.5 + 3 * progress) * 20) / 20;
+    render();
+    if (progress < 1) sweepFrame = requestAnimationFrame(advance);
+    else stopSweep();
+  }
+  sweepFrame = requestAnimationFrame(advance);
 });
 
 setPreset(inputs.preset.value);
