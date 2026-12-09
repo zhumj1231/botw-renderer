@@ -201,11 +201,42 @@ AO 用邻近几何估算 ambient light 被挡住多少。以原版帧 4188 为�
 
 把 depth attachment 和 G-buffer 交给同一笔绘制后，接收点周围的 169 个 half-resolution 样本均恢复为第 4 类。相对原版，`Expand.B` 的平均绝对误差从未绘制 grass card 时的 **3.178** 降到 **2.071** 个 8 位码值。接收点本身仍是 **255**，原版为 **0**。Pixel Debug 显示，两边对照的 grass card 都采样 mip 2，因 UV 的 V 分量偏移，alpha 加上 0.2 分别得到 **0.5219** 和 **0.4972**，刚好跨过 **0.5** alpha cutoff。这个局部差异保留作后续复现用例。
 
-## 3. Indirect Lighting | 把六张面分到不同帧
+## 3. Indirect Lighting | 动态单探针、Cubemap 与 LightAnalyzer 全局布局
 
-Environment cubemap 相当于从一个中心看向六个方向，较粗的 mip levels 让环境颜色更加平滑。Terrain composition 读取的 cubemap 是 **64×64，六面、四个 mip levels**。连续抓帧显示地形读取的资源每帧发布两个面，另一路几何捕获观测到每帧写一面。地形滤波写入使用 **0.2 × 本次采样 + 0.8 × 目的值**，较小临时目标怎样初始化仍在追。
+### 3.1 户外探针有哪些、怎么排布
 
-LightAnalyzer 是另一条 multi-stage reduction 的数据流，负责为后续着色提供参数。独立渲染器在离线对比时，因默认 cubemap 反馈与 20/80 temporal blending 会随异步启动帧数漂移（雪夜连续两帧曾相差 0.85 个 8-bit 码值），新增 opt-in 确定性门控（`BOTW_DETERMINISTIC_CAPTURE=1`）后已把连续 A/A 漂移压至 **0.00000 MAE**。世界范围的 probe 布局仍未知。 [cubemap 更新](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) · [滤波目标](wiiu-deferred-shading.md#live-filter-targets-and-terrain-binding) · [LightAnalyzer](wiiu-character-shading.md#clear-day-lightanalyzer-readback-in-frame-3830)
+与传统开放世界在地图上预烘焙成百上千个静态 Light Probe 不同，Wii U v208 户外的核心间接光由**单个跟随相机的实时动态 cubemap（`gsys_cube_map`）**配合 **`LightAnalyzer` `12×1` 全局分析表（`gsys_user4`）**驱动：
+
+~~~mermaid
+flowchart LR
+    CAM["相机位置<br/>0.1–300 m"] --> RAW["Raw Cubemap 捕获<br/>每帧画 1 面（地形 + gsys_cube_map 物体 + 原点云穹）"]
+    RAW --> FLT["Filtered Cubemap<br/>64×64×6 · 4 mips<br/>每帧更新 2 面 · 0.2 新 + 0.8 历史"]
+    EXP["Expand.R (640×360)<br/>中央 80% 逐级规约 → 2×2"] --> LA["LightAnalyzer<br/>12×1 R11G11B10F (gsys_user4)"]
+    FLT --> LA
+    FLT -->|"mip 3 (8×8) diffuse<br/>mip 3−3·gloss specular"| SHD["Pre-Shading & Main Pass<br/>近景方向性环境光 (z < 50 m)"]
+    LA -->|"T[1] 增益/饱和度<br/>T[2,3] 远景半球 (50–150 m)<br/>T[4,5] 角色 / T[6,7] 灰均值 / T[8,9] 特效"| SHD
+~~~
+
+1. **主动态环境探针（`gsys_cube_map`）**：
+   - **空间位置与裁剪**：固定围绕当前相机位置渲染，`near = 0.1 m`、`far = 300 m`（`FUN_03405f48`）。只包含地形和材质显式标注 `gsys_cube_map` 的静态物体（房屋、岩石、树干等），跳过细碎前景物；因 cubemap 面不跑 depth prepass，需关闭依赖深度的屏幕边缘 rim 增强（`edge()`）。最后绘制位于**世界原点 `(0, 0, 0)`** 的天空与云穹（`FUN_0340b6cc`）。
+   - **双层分帧与时间滤波**：Raw 几何捕获每帧刷新 1 个面（6 帧一轮）；Terrain 实际绑定的 filtered cubemap 为 **`64×64×6`、4 个 mip levels**，每帧刷新 2 个面并做 Gaussian 链滤波（`FUN_03a8e7f4`），同时按 **`0.2 × 本次采样 + 0.8 × 历史目的值`** 做 temporal blending，平滑昼夜/移动过程中的环境光变化。
+   - **离线确定性门控**：独立渲染器在离线 A/B 对照时，因异步启动帧数与 20/80 temporal blending 曾导致连续两帧相差 0.85 个 8-bit 码值；加入 opt-in `BOTW_DETERMINISTIC_CAPTURE=1` 后，已把连续 A/A 漂移压至 **0.00000 MAE**。
+2. **`LightAnalyzer` `12×1` 全局分析表（`gsys_user4`，`R11G11B10F`）**：
+   - 负责把局部遮光状态与环境亮度汇总成全局控制量，按 texel 索引分工如下：
+     - **`T[0]`**：曝光与主光权重（`Master`）；
+     - **`T[1]`**：户外地形/树叶 ambient 增益与饱和度（驱动 `PS 112` / `PS 108` 的 `c_sat` 饱和度增强）；
+     - **`T[2, 3]`**：**远景上下半球环境光**（`cube up / down`），在 `50–150 m` 随 `saturate(0.01·z − 0.5)` 接替近景方向性 cubemap；
+     - **`T[4, 5]`**：角色上下渐变环境光（`Sem2.rgb = lerp(T[4], T[5], v)`）；
+     - **`T[6, 7]`**：无色均值（gray），供 raw cubemap 自身渲染地形时打破“cubemap 照亮自己”的反馈循环；
+     - **`T[8, 9]`**：特效/粒子 ambient；**`T[10]`**：归一化 cubemap 均值；**`T[11]`**：light prepass 阈值。
+3. **室内与局部辅助**：
+   - 场景环境配置（`env_set`）另含 `hemi_inner` 半球光（供室内/洞穴分支）；局部点/聚光源（如路灯 `E10950`）则携带独立的 **`3×3×6 R8_UNORM` `ray_cube` 遮挡深度图**（量程 `20 m`，用于遮挡判定而非颜色 probe）。
+
+### 3.2 尚未闭合的边界（Open Questions）
+
+- 玩家长距离快速移动/传送时，`gsys_cube_map` 的位置重置阈值与过渡规则；
+- 室内、神庙（`CDungeon`）或特殊区域是否存在预烘焙静态 cubemap / probe array 切换；
+- Filtered cubemap 首次初始化时较小临时 render target 的初值，以及雨天 raw cubemap `+Y` 面在历史帧中的完整 producer 增益链。 [cubemap 更新](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) · [滤波目标](wiiu-deferred-shading.md#live-filter-targets-and-terrain-binding) · [LightAnalyzer 12×1 读回](wiiu-character-shading.md#the-light-of-the-environment-lightanalyzer--gsys_user4--sem2)
 
 ## 4. Atmosphere and Day–Night Cycle | 先看 HDR，再看屏幕颜色
 

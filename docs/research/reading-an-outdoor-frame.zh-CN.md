@@ -58,9 +58,17 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 
 [打开 Terrain SSAO 交互实验](https://zhumj1231.github.io/botw-renderer/terrain-ssao/)
 
-## 4. Indirect Lighting | 区分方向信息和全局控制量
+## 4. Indirect Lighting | 相机中心动态单探针与全局自适应控制
 
-间接光照由两条互补的数据流组成：一是 `64×64×6`、4 级 mip 的 **environment cubemap**，跨帧增量更新并以 `0.2 × 新样本 + 0.8 × 历史值` 做 temporal filtering，为地形与物体提供分方向的低频漫反射和高光反射（渲染 cubemap 面时无 depth prepass，需关闭依赖深度的屏幕边缘 rim 增强）；二是 **LightAnalyzer**，将 half-resolution sun visibility 逐级规约到 `2×2` 并结合 cubemap 均值生成 `12×1` 控制表，统一调节环境光增益与饱和度。[Cubemap 与 LightAnalyzer 证据](outdoor-frame-evidence.zh-CN.md#3-indirect-lighting--把六张面分到不同帧) · [算法要点](outdoor-frame-evidence.zh-CN.md#indirect-lighting-algorithm)
+《旷野之息》的户外没有在世界里预摆一张密集的静态 Light Probe 网格，而是采用**“单探针实时动态 cubemap + `LightAnalyzer` 全局自适应表 + 远景半球过渡”**的三层混合间接光架构：
+
+| 层次 | 空间排布与尺寸 | 更新机制与作用 |
+| --- | --- | --- |
+| **动态环境探针 (`gsys_cube_map`)** | **单个探针，跟随当前相机位置**（`0.1–300 m`，`64×64×6`、4 级 mip） | 仅绘制地形、带 `gsys_cube_map` 标记的静态物体与世界原点云穹；每帧分摊渲染 1 个 raw 面，滤波端每帧刷新 2 个面并以 `0.2 × 新样本 + 0.8 × 历史` 平滑。近中景沿法线查 mip 3（`8×8`）算 diffuse，沿反射向量按 `mip = 3 − 3·gloss` 算 specular |
+| **`LightAnalyzer` 控制表 (`gsys_user4`)** | 屏幕空间规约生成的 **`12×1 R11G11B10F` 全局表** | 把画面中央 80% 的 `Expand.R`（sun visibility）从 `640×360` 逐级规约到 `2×2`，结合 cubemap 均值输出 12 个控制项：分别供应地形/树叶 ambient 增益（`T[1]`）、**远景上下半球光**（`T[2,3]`，随距离在 `50–150 m` 接替近景 cubemap）、角色渐变环境光（`T[4,5]`）、无色防反馈均值（`T[6,7]`）与特效环境光（`T[8,9]`） |
+| **局部遮挡与室内辅助** | 局部光源自带 `3×3×6 R8_UNORM` `ray_cube`；室内另有 `hemi_inner` | `ray_cube` 记录光源周围 `20 m` 内的最近遮挡距离（用于路灯防穿墙/灯座自遮挡，不是颜色探针） |
+
+这套设计在 Wii U 的低预算下实现了全昼夜、全天气无缝变化的全局间接光；待补齐的边界主要是长距离瞬移时的 cubemap 重置策略，以及神庙/室内是否存在独立静态探针切换。[Cubemap 分帧更新、`LightAnalyzer` 12×1 全表与未闭合问题](outdoor-frame-evidence.zh-CN.md#3-indirect-lighting--动态单探针cubemap-与-lightanalyzer-全局布局) · [算法要点](outdoor-frame-evidence.zh-CN.md#indirect-lighting-algorithm)
 
 ![环境光小场景，球体受 cubemap 各方向的颜色影响](../demos/previews/indirect-lighting.png)
 
