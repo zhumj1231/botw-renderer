@@ -29,6 +29,8 @@ flowchart LR
 
 这里的 R 和 G 是两个数据通道。每个通道各存一个 0～255 的无符号字节，Shader 按 UNORM 读取时会除以 255，所以 terrain 的类别码 4 读出来是 `4/255`。G 要沿具体绘制看。例如另一帧泰瑞镇白天 `4188` 的石子绘制 E5132，把像素 Shader 常量缓冲中编号 1 的向量的 `.z` 写入 G，抓帧读值为 `96/255`。 [石子绘制的附件与读回](wiiu-fixed-camera-baselines.md#tarrey-drawstone-asset-and-vertex-height-validation)
 
+RT 编号是当前绘制的颜色输出槽，从 0 开始。读抓帧时，要一起看 pass、输出槽、绑定的附件和通道。同一个 RT 编号在不同 pass 可以绑定不同的附件。
+
 在这帧，半分辨率是 **640×360 对 1280×720**，覆盖四分之一的像素位置。整帧帧时还取决于重建、访存、顶点与状态切换。 [原版事件、附件与格式](wiiu-deferred-shading.md#hateno-terrain-buffer-diagnostic)
 
 ## 1. 实时阴影 | 同样三层级联，投影方式可以不同
@@ -39,17 +41,19 @@ Shadow map 记录从光源看到的最近 occluder depth。着色时把 receiver
 
 ## 2. Screen-space ambient occlusion（SSAO）| 先问深度是谁写的
 
-AO 用邻近几何估算环境光被挡住多少。在这里可以检查 **Expand 蓝通道**。用两边抓帧各自的深度复算，日夜代表样本与各自的 GPU 输出都相差至多 **1 个 8-bit 码值**。同一套运算吃到不同深度，可以产生明显不同的接触阴影。
+AO 用邻近几何估算环境光被挡住多少。以原版帧 4188 为例，在 RenderDoc 选中 Field Expand 的 **E10327**，查看 **颜色输出槽 5（RT5）→ `Expand` → B 通道**。这是半分辨率 RGBA8 附件。用来对照的独立渲染器在自己的 Expand pass 把同名附件绑定到 **RT0**。用两边抓帧各自的深度复算，日夜代表样本与各自的 GPU 输出都相差至多 **1 个 8-bit 码值**。同一套运算吃到不同深度，可以产生明显不同的接触阴影。 [原版与独立版的附件读取](../../tools/research/validate_cross_card_ao.py)
 
-帧 4188 的全分辨率像素 **(492, 442)** 在原版由草卡片写到 **19.44 m**，独立渲染器为 **20.93 m**。原版用了四顶点草卡片。保留原版几何和纹理、去掉裁切前的 **alpha + 0.2** 后，这笔绘制就没有写入目标点。后续 AO 读到 **20.89 m**，测得接收点的蓝通道由 **0 变为 255**。
+这里挡住视线的是一片 **grass card**，也就是一个贴着草丛纹理的 quad，由四个顶点组成两个三角形。纹理的 alpha 描出草叶轮廓。Alpha test 丢掉透明空隙，留下的片元才能写入深度。
 
-再到独立渲染器做反向实验。加上 0.2，甚至完全放行alpha test后，目标点仍为 20.93 m。投影两边的顶点后，看到原版在裁切前已有六个三角形覆盖这里，独立渲染器的草卡片则没有三角形覆盖像素中心。现在可以分别检查两件事，卡片能否盖住像素，以及像素是否通过alpha test。 [AO 深度来源](wiiu-deferred-shading.md#ssao-depth-source-isolation) · [裁切对照](wiiu-deferred-shading.md#native-tuft-alpha-bias-ab) · [三角形覆盖对照](wiiu-deferred-shading.md#projected-card-coverage-at-the-ao-blocker)
+帧 4188 的原版绘制 **E4621** 在全分辨率像素 **(492, 442)** 写入了场景 **D32 深度附件**。把缓冲值换算成相机空间深度，原版是 **19.44 m**，独立渲染器是 **20.93 m**。保留原版几何和纹理，把 alpha test 前的 **+0.2** 偏置置零后，E4621 在该点没有写入。后续 AO 读到 **20.89 m**，半分辨率接收点 **(239, 222)** 的 `Expand.B` 由 **0 变为 255**。
 
-继续往 CPU 追，挡住目标像素的是 `TeraFlower/DrawCross` 地表散布层。它生成两套模板，每套 576 张。一套围绕单个中心作高斯散布，另一套分成八簇。按原算法重算后，两套模板合计 18,432 字节和抓帧顶点缓冲完全一致。原版可以整瓦片提交，也可以按卡片第一个顶点在 4×4 网格里的位置分桶，再按密度取各桶的前缀。目标绘制从编号 15 的桶里取了 64 张。 [CPU 草卡片生成与验证](wiiu-deferred-shading.md#jp-v208-cpu-cross-card-templates)
+再到独立渲染器做反向实验。加上 0.2，甚至完全放行 alpha test 后，目标点仍为 20.93 m。把两边的顶点投影到屏幕后，确认在 alpha test 之前，原版已有六个三角形覆盖像素中心，独立版的 grass card 几何没有覆盖该点。排查时先问三角形是否盖住像素，再问片元是否通过 alpha test。 [AO 深度来源](wiiu-deferred-shading.md#ssao-depth-source-isolation) · [裁切对照](wiiu-deferred-shading.md#native-tuft-alpha-bias-ab) · [三角形覆盖对照](wiiu-deferred-shading.md#projected-card-coverage-at-the-ao-blocker)
 
-独立渲染器用自己的terrain height 和 normal重算了卡片顶点。采用rebuilt mip chain 时，中心深度从 **20.928 m** 变为 **19.442 m**，周围却遮得偏多。换上原版纹理的九级 mip chain 后，13×13 区域的深度平均绝对误差从 **0.279 m** 降到 **0.151 m**，中心仍有差异。读 AO 还要核对材质分类，因为 Expand 对未分类区域也可能写出蓝通道 **0**。实验使用抓帧里的瓦片参数，地形摘要与瓦片选择仍需继续核对。 [可重跑的 Vulkan 对照](wiiu-deferred-shading.md#independent-drawcross-camera-depth-ab)
+继续往 CPU 追，挡住目标像素的是 `TeraFlower/DrawCross` 地表散布层。它生成两套模板，每套 576 个 grass card。一套围绕单个中心作高斯散布，另一套分成八簇。按原算法重算后，两套模板合计 18,432 字节和抓帧顶点缓冲完全一致。原版可以整瓦片提交，也可以按每个 quad 的第一个顶点在 4×4 网格里的位置分桶，再按密度取各桶的前缀。目标绘制从编号 15 的桶里取了 64 个 quad。 [DrawCross 模板生成与验证](wiiu-deferred-shading.md#jp-v208-cpu-cross-card-templates)
 
-把深度和材质目标交给同一笔绘制后，接收点周围的 169 个半分辨率样本均恢复为第 4 类。相对原版，AO 蓝通道的平均绝对误差从无卡片时的 **3.178** 降到 **2.071** 个 8 位码值。接收点本身仍是 **255**，原版为 **0**。Pixel Debug显示，同一张卡片在两边都采样 mip 2，因 UV 的 V 分量偏移，alpha 加上 0.2 分别得到 **0.5219** 和 **0.4972**，刚好跨过 **0.5** 裁切门限。这个局部差异保留作后续复现用例。
+独立渲染器用自己的 terrain height 和 normal 重算了 quad 顶点。采用rebuilt mip chain 时，中心深度从 **20.928 m** 变为 **19.442 m**，周围却遮得偏多。换上原版纹理的九级 mip chain 后，13×13 区域的深度平均绝对误差从 **0.279 m** 降到 **0.151 m**，中心仍有差异。读 AO 还要核对材质分类，因为 `Expand.B` 对未分类区域也可能写出 **0**。实验使用抓帧里的瓦片参数，地形摘要与瓦片选择仍需继续核对。 [可重跑的 Vulkan 对照](wiiu-deferred-shading.md#independent-drawcross-camera-depth-ab)
+
+把深度和材质目标交给同一笔绘制后，接收点周围的 169 个半分辨率样本均恢复为第 4 类。相对原版，`Expand.B` 的平均绝对误差从未绘制 grass card 时的 **3.178** 降到 **2.071** 个 8 位码值。接收点本身仍是 **255**，原版为 **0**。Pixel Debug 显示，两边对照的 grass card 都采样 mip 2，因 UV 的 V 分量偏移，alpha 加上 0.2 分别得到 **0.5219** 和 **0.4972**，刚好跨过 **0.5** 裁切门限。这个局部差异保留作后续复现用例。
 
 ## 3. 间接光照 | 把六张面分到不同帧
 
@@ -79,7 +83,7 @@ LightAnalyzer 是另一条多级归约的数据流，负责为后续着色提供
 
 ## 5. 天气 | 地面湿润和空气里的粒子各有输入
 
-雨中和雨后抓帧显示，terrain Pre-Shading 把 wetness写到 **Shadow.G**。约 **80 m** 处的一点从 **184 降到 0**。Full-resolution shading 随后调整 terrain 和 foliage 的 gloss，并在湿度升高时加入 normal perturbation。想解释雨天路面为什么更亮，可以继续追这个通道如何影响高光。两张实帧的光照和雾也有变化，湿润对 HDR 的单独贡献要固定其余输入再测。
+雨中和雨后抓帧显示，terrain Pre-Shading 的 **颜色输出槽 0（RT0）** 绑定半分辨率 RGBA8 附件 `Shadow`，其 **G 通道**存 wetness。雨中是帧 46236 的 E10972，雨后是帧 53396 的 E11905。约 **80 m** 处的一点从 **184 降到 0**。Full-resolution shading 随后调整 terrain 和 foliage 的 gloss，并在湿度升高时加入 normal perturbation。想解释雨天路面为什么更亮，可以继续追这个通道如何影响高光。两张实帧的光照和雾也有变化，湿润对 HDR 的单独贡献要固定其余输入再测。 [Pre-Shading 输出槽与湿润度](weather.md#111-result-of-the-differential-run-fact)
 
 雪地材质混合来自瓦片数据。飘雪则以启用 depth test 的 additive draw进入 HDR，且该笔绘制不写深度。两条链可以分别验证。 [雨中与雨后](weather.md#live-rain-and-post-rain-comparison) · [雪花绘制](eft-shaders.md#live-snowfall-in-frame-123839)
 
@@ -103,6 +107,6 @@ Terrain pixel shader 从 material map 解出两个 material ID，再读取各自
 
 ## 动手读一帧
 
-从帧 3830 的一块交叠地形开始。用 **Pixel History** 找到谁先写 albedo 和 depth。切到 E5680、E5681 读取 RT0、RT1、RT3 的原始字节，再切到 Pre-Shading 及 HDR composition，检查这些字节怎样被消费。想看阴影或 AO 时，把检查对象换成 Expand 的 R 或 B。这样能确定差异首先出在场景几何、输入数据、Shader 运算还是显示。
+从帧 3830 的一块交叠地形开始。用 **Pixel History** 找到谁先写 albedo 和 depth。切到 E5680、E5681 读取 RT0、RT1、RT3 的原始字节，再切到 Pre-Shading 及 HDR composition，检查这些字节怎样被消费。同一帧要看阴影或 AO，就切到 Field Expand 的 E9949，打开 `Expand`（RenderDoc 资源 12397），分别检查 R（日照可见度）和 B（AO）。这样能确定差异首先出在场景几何、输入数据、Shader 运算还是显示。 [帧 3830 的 Expand 读回](wiiu-deferred-shading.md#clear-day-terrain-expand-at-eid-9949)
 
 原始抓帧可以在本机打开。晴天昼夜、晴雨、雪地昼夜和雨中雨后都有登记的固定机位。各章也链接了记录数值和复验方法的技术笔记。 [固定机位基线](wiiu-fixed-camera-baselines.md) · [七项研究清单](wiiu-deferred-shading.md#original-wii-u-capture-checklist) · [研究索引](README.md)
