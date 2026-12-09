@@ -20,12 +20,14 @@ flowchart LR
 
 | 帧 3830 的附件 | 观察到的格式 | 读图时先看什么 |
 | --- | --- | --- |
-| G-buffer RT0 | `R8G8_UNORM` | R 中的 material class，例如 terrain 是 4 |
+| G-buffer RT0 | `R8G8_UNORM` | R 存 material class，例如 terrain 的原始字节是 4。G 是同一像素的第二个 8-bit 数据字段。 |
 | G-buffer RT1 | `R8G8B8A8_SRGB` | RGB 存 albedo，A 存额外材质数据 |
 | G-buffer RT3 | `R8G8B8A8_UNORM` | RGB 存 encoded view-space normal，A 打包 gloss 和 flags |
 | Camera depth | `D32` | 重建 view-space position，检查 occluder |
 | Material classification attachments | Half-resolution 和 full-resolution 各一份 `D16` | 用 depth comparison 筛选 material class |
 | 场景 HDR | R11G11B10F | 判断光照和特效，再往后看显示映射 |
+
+这里的 R 和 G 是两个数据通道。每个通道各存一个 0～255 的无符号字节，Shader 按 UNORM 读取时会除以 255，所以 terrain 的类别码 4 读出来是 `4/255`。G 要沿具体绘制看。例如另一帧泰瑞镇白天 `4188` 的石子绘制 E5132，把像素 Shader 常量缓冲中编号 1 的向量的 `.z` 写入 G，抓帧读值为 `96/255`。 [石子绘制的附件与读回](wiiu-fixed-camera-baselines.md#tarrey-drawstone-asset-and-vertex-height-validation)
 
 在这帧，半分辨率是 **640×360 对 1280×720**，覆盖四分之一的像素位置。整帧帧时还取决于重建、访存、顶点与状态切换。 [原版事件、附件与格式](wiiu-deferred-shading.md#hateno-terrain-buffer-diagnostic)
 
