@@ -2,6 +2,13 @@
 
 这篇正文从一帧的输入讲到最终图像。目标是把每项技术写到可以独立实现的程度。读者应能看清用什么数据、在哪个空间计算、输出给哪一步，以及怎样用合成场景验收。研究基准是 Wii U 日版 v208。Cemu Vulkan 里的事件号、color attachment slot 和 Bevy 的实现检查点集中在[抓帧与实现附录](outdoor-frame-evidence.zh-CN.md)。
 
+## 阅读前先记住的四个约定
+
+1. **分辨率分级**：主渲染与最终输出为 `1280×720`；阴影/AO（`Expand`）与低频光照/雾（`Pre-Shading`）跑在半分辨率 `640×360`（像素数降为 1/4）；体积雾遮罩（`VolumeMask`）跑在 `160×90`。
+2. **色彩空间严格分层**：所有光照、反射与雾计算都在 **linear HDR（`R11G11B10F`）** 中完成，直到帧尾 display mapping 才映射到 10-bit / 8-bit sRGB 屏幕色；采样贴图时严格区分 color texture（sRGB 解码）与 data texture（如 `MaterialCmb` 保持 `UNORM` 线性解码）。
+3. **坐标系与深度**：世界空间为右手 Y-up，文中 `viewDepth = -P_view.z` 单位均为米。Wii U 原版深度缓冲为 forward depth（近 `0` 远 `1`），Bevy 独立渲染器为 reverse-Z（近 `1` 远 `0`），跨实现对比时需做等价换算。
+4. **多帧历史**：environment cubemap（`0.2/0.8` 时间混合）、天气浓度过渡与粒子系统都带历史状态，因此“同机位 + 同时刻 + 同天气名”只能固定一部分输入。
+
 ## 一帧的全景
 
 先把画面想成三个问题。相机看见了什么表面？这些表面收到多少 direct and indirect lighting？表面的光经过空气和 display mapping 后，还剩下什么？
@@ -76,7 +83,16 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 
 ## 5. Atmosphere and Day–Night Cycle | 天空和地表共享散射输入
 
-时刻、气候与天气共同驱动主光、atmospheric scattering LUT、cloud dome 与多层雾参数。地形主路径在 linear HDR 空间中满足 `sceneHDR = fogInscattering + transmittance × surfaceLighting`，并区分 scattering fog、ad hoc fog、height fog 以及后续合入的 projected volumetric fog（`VolumeMaskFog01`，其颜色按 `VolumeMaskColorNoUse` 回退 `BgDifColor` 并乘以气候/天气特征色 `F`）。实测还表明原版主相机 cloud dome 在 XZ 上跟随相机（中心 `(camera.x, 0, camera.z)`），而 cubemap cloud dome 位于世界原点 `(0, 0, 0)`，两者分别决定可见云层位置与天顶环境光亮度。[大气与云穹实测证据](outdoor-frame-evidence.zh-CN.md#4-atmosphere-and-daynight-cycle--先看-hdr再看屏幕颜色) · [算法要点](outdoor-frame-evidence.zh-CN.md#atmosphere-and-daynight-algorithm)
+时刻、气候与天气共同驱动主光、atmospheric scattering LUT、cloud dome 与多层雾参数。地形主路径在 linear HDR 空间中满足 `sceneHDR = fogInscattering + transmittance × surfaceLighting`。原版把“雾”拆成四层各司其职，避免单层指数雾把远山糊死或让近景发灰：
+
+| 雾层 | 计算阶段 | 作用与关键机制 |
+| --- | --- | --- |
+| **Scattering fog** | Pre-Shading | 基于 atmospheric scattering LUT 与太阳方向，负责远景天光散射与日出日落色温 |
+| **Ad hoc fog** | Pre-Shading / 物体 | 按距离与视线仰角调节近中景空气透视，受空气湿度（moisture）影响 |
+| **Height fog (`YFog`)** | Pre-Shading / 物体 | 按世界高度压低谷底与低洼处雾气，拉开山谷纵深 |
+| **Projected volumetric fog (`VolumeMaskFog01`)** | Post-opaque 合成 | 由实时粒子先写 `160×90` mask 再以 depth-guided upsampling 叠入 HDR，颜色按 `VolumeMaskColorNoUse` 回退 `BgDifColor` 并乘以气候/天气特征色 `F` |
+
+此外，原版主相机与 cubemap 渲染 cloud dome 使用不同中心：主相机在 XZ 上跟随相机（`(camera.x, 0, camera.z)`），决定屏幕可见云层；cubemap 固定在世界原点 `(0, 0, 0)`，决定天顶反射与雪坡间接光亮度。[大气、四层雾与云穹实测证据](outdoor-frame-evidence.zh-CN.md#4-atmosphere-and-daynight-cycle--先看-hdr再看屏幕颜色) · [算法要点](outdoor-frame-evidence.zh-CN.md#atmosphere-and-daynight-algorithm)
 
 ![大气小场景，远近不同的小屋受到不同程度的雾化](../demos/previews/atmosphere.png)
 
@@ -84,7 +100,7 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 
 ## 6. Weather and Seasons | 天气状态、地表材质、粒子各有输入
 
-天气并非单一滤镜，而是分路作用于多条管线：降雨一方面把 `Expand` / `LightAnalyzer` 的 `depthShadowScale` 压至 `0.2` 并提高雾湿度与特征色衰减，另一方面在 Pre-Shading 的 `RT0.G` 写入 **surface wetness**，在 full-resolution shading 中提高地表与树叶的 gloss 并施加 normal perturbation；雨丝与飘雪则作为独立 particle emitter，以 depth test + additive/alpha blending 叠加到 scene HDR。[雨雪与 wetness 实测证据](outdoor-frame-evidence.zh-CN.md#5-weather-rendering--分别追踪-surface-wetness-和-particles) · [算法要点](outdoor-frame-evidence.zh-CN.md#weather-and-seasons-algorithm)
+天气并非单一后期滤镜，而是分路作用于光照、材质与粒子三条链：降雨一方面把 `Expand` / `LightAnalyzer` 的 `depthShadowScale` 压至 `0.2` 并提高雾湿度与特征色衰减，另一方面在 Pre-Shading 的 `RT0.G` 写入 **surface wetness**，在 full-resolution shading 中提高地表与树叶的 gloss 并施加 normal perturbation；雨丝与飘雪则作为独立 particle emitter，以 depth test + additive/alpha blending 叠加到 scene HDR。至于“季节”，目前证据表明《旷野之息》**没有全局动态换季参数**，不同地区的季节感来自区域气候（`Climate`）、常驻地形材质（如雪原积雪）与局部植被（如阿卡莱红枫）的组合。[雨雪与 wetness 实测证据](outdoor-frame-evidence.zh-CN.md#5-weather-rendering--分别追踪-surface-wetness-和-particles) · [算法要点](outdoor-frame-evidence.zh-CN.md#weather-and-seasons-algorithm)
 
 ![天气小场景，同一块路面上有露天和遮雨区域](../demos/previews/weather.png)
 
@@ -92,7 +108,7 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 
 ## 7. PBR, Full-Resolution Shading, and Display Mapping | 材质全局分流与像素最终合成
 
-《旷野之息》的户外材质体系并不是单一着色器，而是以 **G-buffer `RT0.R` 的 material class** 为总开关，把整幅画面分流到四条并行管线，再在 `R11G11B10F` linear scene HDR 中汇合：
+《旷野之息》的户外材质体系并不是单一着色器，而是以 **G-buffer `RT0.R` 的 material class** 为总开关，把不透明像素分流到四类主着色路径，再在后期叠加半透明与特效，最终汇入 `R11G11B10F` linear scene HDR：
 
 | 材质族 | `RT0.R` 类别 / 原版着色链 | 核心视觉特征与 BRDF 分工 |
 | --- | --- | --- |
@@ -100,9 +116,11 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 | **树冠与远景树叶** | **Class 7** (`field_leaf`: `PS 108` + `PS 28`) | 无 metal、无 SSAO/rim；ambient 采样向天顶抬高的 cubemap 方向，叠加径向树冠法线、背面透射（translucency）与 CSM 自阴影 |
 | **水体** | **Class 22 → Class 6** (`TeraWater` / `field_water`) | 消费 Pre-Shading 的双层缓冲（Layer 1 存水下已着色颜色）做折射、水深吸收与镜面反射 |
 | **角色与 NPC** | `chara_*` 独立分支 | 风格化两阶阴影（cel-shading）与专属边缘光，与半写实 PBR 场景刻意拉开层次 |
-| **半透明 / 自发光 / 特效** | Post-opaque HDR pass | 发光窗（如 `em_Glass`）、雨雪粒子、projected `VolumeMaskFog01` 在主合成之后以 `src + dst·src.a` 等混合规则叠入 HDR，最后经 display mapping 输出 10-bit 屏幕色 |
+| **半透明 / 自发光 / 特效** | Post-opaque HDR pass | 发光窗（如 `em_Glass`）、雨雪粒子、projected `VolumeMaskFog01` 在主合成之后以 `src + dst·src.a` 等混合规则叠入 HDR |
 
-为了兼顾 Wii U 的带宽与 ALU 预算，地形与实体主链把计算拆成**两级延迟管线**：**Half-Resolution Pre-Shading** 算低频项（cubemap diffuse + `LightAnalyzer` 饱和度增强 `c_sat`、多层雾与 transmittance、surface wetness），**Full-Resolution Composition** 通过 depth- and normal-guided 4-tap upsampling 取回低频结果，再与全分辨率 `albedo`、`normal`、`gloss` 和高光项合成最终像素。[材质全局架构、G-buffer 位打包与逐像素证据](outdoor-frame-evidence.zh-CN.md#6-pbr-and-materials--全局材质分流与像素级复验) · [算法要点](outdoor-frame-evidence.zh-CN.md#pbr-and-display-algorithm)
+为了兼顾 Wii U 的带宽与 ALU 预算，地形与实体主链把计算拆成**两级延迟管线**：**Half-Resolution Pre-Shading** 算低频项（cubemap diffuse + `LightAnalyzer` 饱和度增强 `c_sat`、多层雾与 transmittance、surface wetness），**Full-Resolution Composition** 通过 depth- and normal-guided 4-tap upsampling 取回低频结果，再与全分辨率 `albedo`、`normal`、`gloss` 和高光项合成最终像素。
+
+帧尾的 **Display Mapping** 读取 `1280×720` linear scene HDR 与 `320×180` bloom 输入，经多级 bloom 汇合、饱和度/亮度校正与解析式 tone curve（在已核对的户外帧中未启用 3D LUT）压缩到 `R10G10B10A2` 屏幕输出。排查画面色差时务必先对比 display mapping 之前的 linear HDR，再看最终 sRGB 屏幕图。[材质全局架构、G-buffer 位打包与逐像素证据](outdoor-frame-evidence.zh-CN.md#6-pbr-and-materials--全局材质分流与像素级复验) · [算法要点](outdoor-frame-evidence.zh-CN.md#pbr-and-display-algorithm)
 
 ![材质小场景，三颗球显示各自的高光和漫反射](../demos/previews/pbr.png)
 
