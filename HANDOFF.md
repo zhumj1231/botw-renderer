@@ -29,7 +29,7 @@ For shader-only questions, start with the
 [verified offline SPIR-V cache lookup](docs/research/wiiu-cemu-sessions.md#windows-vulkan-cache-cross-check).
 Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
-night/day. **End-to-end acceptance is `1/3` (Snow passed visual review 2026-12-09)**.
+night/day. **End-to-end acceptance is `2/3` (Snow passed 2026-12-09; Tarrey passed visual review 2026-12-09)**.
 
 ## RTX 4080 Laptop Vulkan continuation, 2026-12-07 / 2026-12-08
 
@@ -240,7 +240,11 @@ i9-13900HX, 31.7 GiB RAM) runs the release renderer at ~13–20 s per
        - **Fix 2 — `local_light_fixture.rs` `RenderLayers` occlusion bug (`BOTW_LOCAL_LIGHT_OBJECT_OCCLUSION=1`)**: `build_blocker_meshes` queried `Without<RenderLayers>`, which accidentally excluded 100% of `in_cube_map()` Tarrey houses, lamp posts, and stone planter walls (`RenderLayers::from_layers(&[0, 1])`). Replacing `Without<RenderLayers>` with `Option<&RenderLayers>` (keeping layer-0 entities, preserving `front_only = true` so bulbs inside lantern cages still light upward canopies) improved **both** Tarrey frames on RTX 4080 (`BOTW_DETERMINISTIC_CAPTURE=1`):
          - **Tarrey Night `12902`**: **`5.1259` env MAE** (`5.1751 → 5.1259`, new all-time best!), **`<=4`: `51.18%`**, `p90 = 18.0`, `signed = [-0.265, +0.261, +1.797]`; pedestal `road [864:960,384:480]` dropped **`14.476 → 12.288` (`-2.19`)** with `signed R: +8.653 → -1.053` (orange pedestal glow eliminated while preserving lamp canopy).
          - **Tarrey Day `4188`**: **`7.1288` env MAE** (`7.7307 → 7.1288`, `-0.6019`, new all-time best!), **`<=4`: `29.03%`** (`+8.90%`), `p90 = 25.0`, `signed = [-0.344, +1.448, +2.673]`; `road [864:960,384:480]` dropped **`11.097 → 10.674`** (`signed R = -0.020`).
-       - **Next**: Present final `T5-4` quads (`tarrey_12902_t5_4_12902_occfront_quad.png`, `tarrey_4188_t5_4_4188_final_quad.png`) for **`2/3` visual acceptance**, then run **Hillside (`78333`/`85916`)** (`scratch/run_hillside_rtx.ps1`) on RTX 4080 to harvest `edge()` 3× cubemap fix.
+       - **Tarrey `2/3` ACCEPTED (2026-12-09 23:48) + `terrain_material.wgsl` `NORMAL_NEAR = 1.0 / NORMAL_FAR = 0.5`**:
+         - User visual review caught flatter foreground road relief in `4188` `[740..950, 550..710]`. Native `frame4188.rdc` G-buffer export (`audit-4188-fg-gb`) proved albedo std matched (`7.31` vs `7.53`, `corr=0.69` at `dy=+2`), while bare-terrain `RT3 Normal` was `1.54×` weaker in std and `2.27×` weaker in gradient (`1.79` vs `4.06`) because `terrain_material.wgsl` hardcoded `NORMAL_NEAR = 0.5 / NORMAL_FAR = 0.25` (`SI-LGT-20`).
+         - Restoring `NORMAL_NEAR = 1.0 / NORMAL_FAR = 0.5` lifted bare-terrain `RT3 Normal` grad `1.79 → 3.62` (vs Native `4.06`) and foreground road grad `2.23 → 2.44` (vs Native `2.55`), visually confirmed on `tarrey_4188_fg_road_nrm_compare.png` (`12902: 5.2063 / 50.90%`, `4188: 7.1570 / 28.81%`).
+         - **Tarrey polish backlog (logged, non-blocking for `2/3`)**: (1) runtime `DrawStone` scatter (5 embedded foreground stones missing from `tarrey-drawstone-cells.json`); (2) native `tera_material` + `tera_normal` splat blend sharpness (`RT1 Albedo std G: 9.82` vs `10.68`); (3) `4188` `wiiu-cloud-state-4188.json` sky clouds + unshadowed ground in `face 3 (-Y)`.
+       - **Active phase — Hillside `H1` (`78333` clear / `85916` rain, sprint to `3/3`)**: Running fresh RTX 4080 baseline on `HEAD` (`edge()` 3× cubemap fix + world-origin `clouds.wgsl` + `sky_lut.rs` + `NORMAL_NEAR = 1.0`).
 
 ## Intel Windows continuation, 2026-12-05
 

@@ -52,8 +52,8 @@ struct MaterialTable {
 // (from and to the distances in NORMAL_FADE, metres): the game's ground
 // reads as soft, broad shapes, not crisp relief.
 // SI-LGT-20: terrain normal fade, side projection and .mate blend are ours.
-const NORMAL_NEAR: f32 = 0.5;
-const NORMAL_FAR: f32 = 0.25;
+const NORMAL_NEAR: f32 = 1.0;
+const NORMAL_FAR: f32 = 0.5;
 const NORMAL_FADE: vec2<f32> = vec2<f32>(30.0, 300.0);
 
 // Albedo (rgb), tangent-space normal slope (xy) and gloss of a surface
