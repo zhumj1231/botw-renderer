@@ -53,19 +53,19 @@ flowchart LR
 
 #### 对照帧 | 逐帧定位正文使用的附件
 
-下表按帧给出已在研究记录或配套回放脚本中定位的关键附件。空白表示该帧对应的检查点待查。Field Expand 与 terrain Pre-Shading 的下列检查点使用 640×360 的有效绘制区域。显示映射一列列的是 **HDR 作为输入**时的检查事件。
+下表按帧给出已在研究记录或配套回放脚本中定位的关键附件。表中的「—」表示该帧对应的检查点待查。Field Expand 与 terrain Pre-Shading 的下列检查点使用 640×360 的有效绘制区域。显示映射一列列的是 **HDR 作为输入**时的检查事件。
 
 | 原版帧 | Field Expand，RT5 的 R / B | Terrain Pre-Shading，RT0 Shadow / RT1 Fog / RT2 Diffuse | 显示映射的 HDR 输入 | 其他已定位的附件 |
 | --- | --- | --- | --- | --- |
 | 4188 泰瑞镇晴昼 | E10327 | E11389 | E13867 | E4621 写相机 `D32` 深度。E11296 写 LightAnalyzer `R11G11B10F`，槽号待核 |
 | 12902 泰瑞镇晴夜 | E8677 | E9763 | E12258 | E9670 写 LightAnalyzer `R11G11B10F`，槽号待核 |
-| 78333 山坡晴天 | E11585 | E12655 | E16458 | |
-| 85916 同机位雨天 | E9273 | E10343 | E14200 | |
-| 133790 雪坡夜间 | E11007 | E11964 | E14172 | |
+| 78333 山坡晴天 | E11585 | E12655 | E16458 | — |
+| 85916 同机位雨天 | E9273 | E10343 | E14200 | — |
+| 133790 雪坡夜间 | E11007 | E11964 | E14172 | — |
 | 142924 同机位雪坡白天 | E10404 | E11337 | E13537 | E13225 的 `VolumeMaskFog01` 写半分辨率 `RGBA16F` 特效目标，E13238 才合入全分辨率场景 HDR。两处槽号待核 |
-| 46236 雨中 | | E10972 的 RT0 Shadow.G | | 有效区域内的地表 wetness |
-| 53396 雨后 | | E11905 的 RT0 Shadow.G | | 同机位的地表 wetness |
-| 123839 另一机位的雪夜 | | | | E10370 的飘雪写 1280×720 的 `R11G11B10F` 场景色（资源 32641，槽号待核），以相机 `D32` 做深度测试，关闭深度写入 |
+| 46236 雨中 | — | E10972 的 RT0 Shadow.G | — | 有效区域内的地表 wetness |
+| 53396 雨后 | — | E11905 的 RT0 Shadow.G | — | 同机位的地表 wetness |
+| 123839 另一机位的雪夜 | — | — | — | E10370 的飘雪写 1280×720 的 `R11G11B10F` 场景色（资源 32641，槽号待核），以相机 `D32` 做深度测试，关闭深度写入 |
 
 [固定机位与抓帧编号](wiiu-fixed-camera-baselines.md) · [Expand 和 Pre-Shading 的输出槽读取](../../tools/research/validate_day_night_stages.py) · [雨中与雨后](weather.md#live-rain-and-post-rain-comparison) · [雪坡体积雾](wiiu-fixed-camera-baselines.md) · [飘雪附件与深度状态](eft-shaders.md#live-snowfall-in-frame-123839)
 
