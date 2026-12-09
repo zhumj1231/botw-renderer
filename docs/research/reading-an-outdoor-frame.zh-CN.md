@@ -36,7 +36,7 @@ flowchart LR
 
 ## 1. Geometry and Materials | 先确定谁占据像素
 
-这一阶段先通过 G-buffer 与 `D32` camera depth 确定每个像素的最近可见表面，写入 `material class`、sRGB `albedo`、编码后的 view-space `normal` 以及 `gloss` / flags。地形额外需要处理 LOD tile 接缝（height slice geomorphing）与双材质 `.mate` 混合，同时严格区分 color texture（sRGB decode）与 data texture（`MaterialCmb` 保持 `BC1_UNORM` 线性解码）；alpha-tested 植被（如 `DrawCross` grass card）则先裁剪透明空隙再写深度，成为后续 SSAO 的真实遮挡体。[抓帧证据与地形混合复验](outdoor-frame-evidence.zh-CN.md#6-pbr-and-materials--从一个像素倒查地形混合) · [算法要点](outdoor-frame-evidence.zh-CN.md#geometry-and-materials-algorithm)
+这一阶段先通过 G-buffer 与 `D32` camera depth 确定每个像素的最近可见表面，写入 `material class`、sRGB `albedo`、编码后的 view-space `normal` 以及 `gloss` / flags。地形额外需要处理 LOD tile 接缝（height slice geomorphing）与双材质 `.mate` 混合，同时严格区分 color texture（sRGB decode）与 data texture（`MaterialCmb` 保持 `BC1_UNORM` 线性解码）；alpha-tested 植被（如 `DrawCross` grass card）则先裁剪透明空隙再写深度，成为后续 SSAO 的真实遮挡体。[抓帧证据与地形混合复验](outdoor-frame-evidence.zh-CN.md#6-pbr-and-materials--全局材质分流与像素级复验) · [算法要点](outdoor-frame-evidence.zh-CN.md#geometry-and-materials-algorithm)
 
 ![地形小场景，两个不同精度的瓦片在接缝处过渡](../demos/previews/geometry-materials.png)
 
@@ -82,9 +82,19 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 
 [打开 Weather & Surfaces 交互实验](https://zhumj1231.github.io/botw-renderer/weather/)
 
-## 7. PBR, Full-Resolution Shading, and Display Mapping | 把各条输入合到同一个像素
+## 7. PBR, Full-Resolution Shading, and Display Mapping | 材质全局分流与像素最终合成
 
-Full-resolution material composition 读取 G-buffer 的全分辨率 `albedo`、`normal`、`gloss`，并利用 depth- and normal-guided upsampling 从 half-resolution Pre-Shading 采样 diffuse、shadow 与雾，再结合 GGX specular、Schlick Fresnel 与 cubemap 反射写入 `R11G11B10F` linear scene HDR。对于局部灯光（如村庄路灯），游戏通过 `3×3×6` `ray_cube` 遮挡图阻挡穿墙/底座漏光；对于树叶（`field_leaf`），则叠加透射光与 CSM 自阴影。最后经过 transparent、particles、`VolumeMaskFog01` 合成与 display mapping 输出到屏幕。[PBR、局部光与合成证据](outdoor-frame-evidence.zh-CN.md#6-pbr-and-materials--从一个像素倒查地形混合) · [算法要点](outdoor-frame-evidence.zh-CN.md#pbr-and-display-algorithm)
+《旷野之息》的户外材质体系并不是单一着色器，而是以 **G-buffer `RT0.R` 的 material class** 为总开关，把整幅画面分流到四条并行管线，再在 `R11G11B10F` linear scene HDR 中汇合：
+
+| 材质族 | `RT0.R` 类别 / 原版着色链 | 核心视觉特征与 BRDF 分工 |
+| --- | --- | --- |
+| **地形与静态实体** | **Class 4** (`field_hybrid`: `PS 112` + `PS 32`) | 地形（`uking_terrain`）、岩石、建筑与树干共用。`N·L` direct diffuse + GGX specular + Schlick Fresnel（`F₀ = lerp(0.04, albedo, metal)`）+ cubemap 反射（`mip = 3 − 3·gloss`）+ 轮廓提亮 `edge()` + 局部灯 `ray_cube` 遮挡；草叶/草卡同属 Class 4 但关掉 `normal.w` bit 0（关闭 SSAO 与 rim） |
+| **树冠与远景树叶** | **Class 7** (`field_leaf`: `PS 108` + `PS 28`) | 无 metal、无 SSAO/rim；ambient 采样向天顶抬高的 cubemap 方向，叠加径向树冠法线、背面透射（translucency）与 CSM 自阴影 |
+| **水体** | **Class 22 → Class 6** (`TeraWater` / `field_water`) | 消费 Pre-Shading 的双层缓冲（Layer 1 存水下已着色颜色）做折射、水深吸收与镜面反射 |
+| **角色与 NPC** | `chara_*` 独立分支 | 风格化两阶阴影（cel-shading）与专属边缘光，与半写实 PBR 场景刻意拉开层次 |
+| **半透明 / 自发光 / 特效** | Post-opaque HDR pass | 发光窗（如 `em_Glass`）、雨雪粒子、projected `VolumeMaskFog01` 在主合成之后以 `src + dst·src.a` 等混合规则叠入 HDR，最后经 display mapping 输出 10-bit 屏幕色 |
+
+为了兼顾 Wii U 的带宽与 ALU 预算，地形与实体主链把计算拆成**两级延迟管线**：**Half-Resolution Pre-Shading** 算低频项（cubemap diffuse + `LightAnalyzer` 饱和度增强 `c_sat`、多层雾与 transmittance、surface wetness），**Full-Resolution Composition** 通过 depth- and normal-guided 4-tap upsampling 取回低频结果，再与全分辨率 `albedo`、`normal`、`gloss` 和高光项合成最终像素。[材质全局架构、G-buffer 位打包与逐像素证据](outdoor-frame-evidence.zh-CN.md#6-pbr-and-materials--全局材质分流与像素级复验) · [算法要点](outdoor-frame-evidence.zh-CN.md#pbr-and-display-algorithm)
 
 ![材质小场景，三颗球显示各自的高光和漫反射](../demos/previews/pbr.png)
 

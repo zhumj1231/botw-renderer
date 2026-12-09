@@ -248,13 +248,52 @@ volumetric fog 的颜色取决于调色板。如果 `VolumeMaskColorNoUse` 打�
 
 白天雪坡还能看到 cloud shadows 和雾各自在哪里改变画面。同一个坡面像素在两边的 Expand 都是满日照，进入 Pre-Shading 后却只有独立渲染器把它压暗。用原版投影矩阵读出的 cloud shadow offset 对齐后，81,916 个深度和 material class 相匹配的 half-resolution 样本里，日照平均误差从 **156.32 降到 2.03 个 8-bit 码值**。蓝雾则走另一条输入链。原版雪地气候的 **10 m/s** 世界风速对应 **60%** 雾湿度目标，接入这条分支后线性 fog color 平均误差从 **0.0849 降到 0.0058**。 [cloud shadows 和雾的独立对照](wiiu-fixed-camera-baselines.md#snow-day-cloud-projector-and-wind-driven-fog)
 
-## 6. PBR and Materials | 从一个像素倒查地形混合
+## 6. PBR and Materials | 全局材质分流与像素级复验
 
-`MaterialCmb` 在原版抓帧中绑定为 `BC1_UNORM`。旧版独立渲染器用了 `BC1_SRGB`，对 normal slopes 和 gloss 误做了 sRGB decode。修正后，村庄白天帧的 RT3 normal 误差中位数从 **45 降到 11 个 8-bit 码值**，gloss 从 **6 降到 0 个 6-bit 码值**。白天雪景也观察到同方向的改善。 [格式与逐像素对照](wiiu-fixed-camera-baselines.md#terrain-normalgloss-input-color-space)
+### 6.1 户外材质全局分流与 G-Buffer 位打包协议
 
-Terrain pixel shader 从 material map 解出两个 material ID，再读取各自的 albedo 和 `MaterialCmb`。后者的 RG 存 normal slopes，B 存 gloss。在帧 3830，E5681 写入的 **12,062 个变化像素**都属于类别 4。其中 12,059 个的 RT1.A 为 0，另三处保留了此前绘制的部分 material data。Pixel History 把三处的前一笔写入都追到了 E3529。
+理解《旷野之息》的材质系统，关键是先抓住 **material classification（`RT0.R`）如何把整帧分流到不同着色分支**，以及 **G-buffer 每个通道/比特位承载什么语义**：
 
-这三个例外给了我们一个可独立复验的检查点。按 shader 的混合权重和量化重算，三个输出字节为 **240、248、252**，与原版回放一致。同一套混合权重也参与 albedo 和 encoded normal 的混合。待验证的是原版 shader variant selection、Wii U 如何访问前序缓冲，以及同一批像素在独立渲染器中的 HDR 输出。 [带公式的地形实验](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830) · [material variant](wiiu-material-variants.md)
+~~~mermaid
+flowchart LR
+    GB["Opaque G-buffer<br/>RT0: class+field | RT1: albedo+metal/flags | RT3: normal+gloss/flag"] --> C4["Class 4: field_hybrid<br/>地形 / 岩石 / 建筑 / 草卡<br/>PS 112 → PS 32"]
+    GB --> C7["Class 7: field_leaf<br/>树冠 / 远景树叶<br/>PS 108 → PS 28"]
+    GB --> C22["Class 22→6: field_water<br/>水体折射与反射<br/>读取 Pre-Shading Layer 1"]
+    GB --> CH["Character: chara_*<br/>Link / NPC 风格化两阶着色"]
+    C4 --> HDR["1280×720 R11G11B10F<br/>Linear Scene HDR"]
+    C7 --> HDR
+    C22 --> HDR
+    CH --> HDR
+    POST["Post-Opaque Pass<br/>发光窗 / 半透明 / 粒子 / VolumeMaskFog01"] --> HDR
+~~~
+
+| 附件 / 通道 | 格式 | 位打包与语义（Wii U JP v208 已核对） | 消费者 |
+| --- | --- | --- | --- |
+| `RT0.R` | `R8G8_UNORM` | Material class（`0`=背景/天空，`4`=`field_hybrid`，`7`=`field_leaf`，`22`=`TeraWater`）；经 `D16` classification depth 筛出各 pass 像素 | `Expand`、Pre-Shading、Main Composition |
+| `RT0.G` | `R8G8_UNORM` | 第二 8-bit 材质字段（随绘制而异，如帧 4188 `E5132` 石子写入 `96/255`） | 特定材质变体 |
+| `RT1.RGB` | `R8G8B8A8_SRGB` | Base color / albedo（采样自动做 sRGB→linear 转换） | Main Composition（`PS 32` / `PS 28`） |
+| `RT1.A` | `R8G8B8A8_SRGB` | 高 6 位存 `metal`（`floor(63.75·m)·4/255`）；低 2 位存特殊标记（bit 0 控制 emissive 叠底混合，树叶 bit 1 标记 translucency 透射） | `PS 32` / `PS 28` 混合与透射分支 |
+| `RT3.RGB` | `R8G8B8A8_UNORM` | 编码后的 view-space surface normal（`MaterialCmb` R/G 斜率解码以 `128/255` 为平面零点） | `Expand`、Pre-Shading、Main Composition |
+| `RT3.A` | `R8G8B8A8_UNORM` | 高 6 位存 `gloss`（`floor(63.75·gl)·4/255`，来自 `MaterialCmb.B` 或对象 `_s0`/`_n0` 蓝通道）；**bit 0 (`+1/255`) 为 flag**（`1`=开启 SSAO 与轮廓 rim，`0`=关闭，如草叶与树叶） | `PS 112`（SSAO 强度）、`PS 32`（GGX/cubemap mip/rim） |
+
+### 6.2 两级延迟 PBR 分工（Half-Res Pre-Shading vs Full-Res Composition）
+
+以占画面主体的 **Class 4（`field_hybrid`）** 为例，渲染管线按频率把 PBR 光照拆成两步，避免在 1280×720 全分辨率重复做昂贵的环境光与大气积分：
+
+1. **Half-Resolution Pre-Shading（`640×360`，`PS 112` / 树叶 `PS 108`）**：
+   - 计算 **cubemap diffuse ambient**：沿法线（树叶则沿向天顶抬高的 `normalize(N + (0,1,0))`）采样 `64×64×6` filtered cubemap，再用 `LightAnalyzer`（`12×1` 表）与 SSAO 计算饱和度增强 `c_sat` 和远景半球过渡。
+   - 计算 **多层大气雾与 transmittance**：输出 `RT0.B`（transmittance）、`RT0.G`（surface wetness）与 `RT1.RGB`（linear fog inscattering）。
+   - 输出 **Upscale guide**（`R8` 编码法线均值），供全分辨率重采样防跨边漏光。
+2. **Full-Resolution Material Composition（`1280×720`，`PS 32` / 树叶 `PS 28`）**：
+   - 用全分辨率 depth 与 normal 在 half-resolution 4-tap footprint 内做 **depth- and normal-guided upsampling**，取回 ambient、shadow 与雾。
+   - 叠加全分辨率高频项：**direct diffuse (`N·L`)**、**GGX specular + Schlick Fresnel**（`F₀ = lerp(0.04, albedo, metal)`）、**cubemap 镜面反射**（按 `mip = 3 − 3·gloss` 采样）、**轮廓提亮 `edge()`**（仅在有 `DEPTH_PREPASS` 的主视角生效，cubemap 渲染面跳过）、**雨天 wetness**（提高 gloss 并施加 normal perturbation）以及 **局部点/聚光源**（通过 `3×3×6` `ray_cube` 遮挡图消除穿墙/灯座漏光）。
+   - 最终按 `fogInscattering + transmittance × surfaceLighting` 混合输出到 `R11G11B10F` scene HDR（blend 模式 `src·1 + dst·src.a`）。
+
+### 6.3 像素级抓帧复验（Color Space、材质混合、法线强度与树冠光照）
+
+- **`MaterialCmb` color space 校验**：`MaterialCmb` 在原版抓帧中绑定为 `BC1_UNORM`。旧版独立渲染器误用 `BC1_SRGB` 对 normal slopes 和 gloss 做了 sRGB decode；修正后，村庄白天帧的 RT3 normal 误差中位数从 **45 降到 11 个 8-bit 码值**，gloss 从 **6 降到 0 个 6-bit 码值**，白天雪景同步改善。 [格式与逐像素对照](wiiu-fixed-camera-baselines.md#terrain-normalgloss-input-color-space)
+- **地形双材质混合与前序缓冲复验（帧 3830 `E5681`）**：Terrain pixel shader 从 `tera_material` 解出两个 material ID，分别读取 albedo 与 `MaterialCmb` 并按权重混合。在帧 3830，`E5681` 写入的 **12,062 个变化像素**均属 Class 4，其中 12,059 个 `RT1.A = 0`，另三处保留了前序绘制 `E3529` 的 material data；按 shader 混合权重与量化重算得到 **240、248、252**，与原版回放逐字节一致。 [带公式的地形实验](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830) · [material variant](wiiu-material-variants.md)
+- **法线强度、采样器与树冠着色校准**：在 `4188` 前景路面与 `78333` 山坡树冠的跨场景对照中，先后核实：① 地形法线近景强度应为 `NORMAL_NEAR = 1.0`（而非 `0.5`，裸地形 `RT3` 梯度 `1.79 → 3.62` vs 原生 `4.06`），原生采样器为 `MaterialAlb` `1×` / `MaterialCmb` `2×` anisotropy（`BOTW_TERRAIN_NATIVE_SAMPLERS=1`）；② `field_leaf` 树冠并无内部 `0.4×` 压暗（移除非原生 `CROWN_CORE_LIGHT = 0.4` 并启用树叶 `authored_height_fog_look`、CSM 自阴影与径向法线后，`78333` 树冠亮度与明暗层次显著贴近原生）。待继续补齐的架构项主要是运行时 `tera_material`/`tera_normal` clipmap 混合与完整 shader variant selection。 [地形与树叶路径](wiiu-deferred-shading.md#outdoor-material-paths) · [交接记录](../../HANDOFF.md)
 
 ## 7. Effects Rendering | 用事件前后差分找到雾与粒子
 
