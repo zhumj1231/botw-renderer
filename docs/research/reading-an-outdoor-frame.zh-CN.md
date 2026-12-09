@@ -61,6 +61,20 @@ LightAnalyzer 是另一条多级归约的数据流，负责为后续着色提供
 
 两帧的显示 Shader 和已核对的显示常量一致。进入显示 pass 的 HDR 已变化，所以要先查前面的光照与雾。独立渲染器已跑通实时粒子驱动的雾遮罩与 HDR 合成；在雪地白天帧 `142924` 中，进一步确认原生 `VolumeMaskFog01`（E13225）的雾色遵循 `VolumeMaskColorNoUse` 回退 `BgDifColor` 并乘以 row-0 气候特征色 `F`，修正该色度并配对开启 `YFog=rgba-range` 与前向 `mip 1` 后，雪地白天 4-code 一致率升至 **57.17%**（右崖误差降至 **0.915** 个 8-bit 码值）。原版浓度与启停条件仍待完整验证。 [日夜原版读回](wiiu-deferred-shading.md#fixed-camera-clear-day-and-night-in-tarrey-town) · [实时雾对照](wiiu-deferred-shading.md#live-haze-intensity-and-mask-after-the-daynight-comparison) · [体积雾调色板](light-shafts.md#the-palette-colour-volumemaskcolor-volumemaskintencity)
 
+### 雪地天空 | 云穹的位置会改变雪坡的间接光
+
+在雪夜帧 `133790` 和另一机位的雪景帧 `123839`，原版云穹的绘制矩阵显示它以世界原点为中心。独立渲染器原先把云穹放在相机周围。站在离原点约 4.6 km 的海布拉向上看，原版会采到云穹侧面，旧实现却采到穹顶。这个差异压暗了独立版 environment cubemap 的 `+Y` 面，进一步影响了雪坡的间接光。改回世界原点后，在保留 cubemap 云层的 RTX 4080 Vulkan 固定机位 A/B 中，雪夜 `133790` 的环境画面 RGB8 MAE 从 **3.955 降到 3.152**，误差在 4 个码值以内的比例从 **56.33% 升到 72.57%**。雪地白天 `142924` 的 MAE 从 **4.610 降到 4.599**。 [云穹矩阵与天空实验](wiiu-sky-resources.md) · [12 月 9 日交接记录](../../HANDOFF.md)
+
+另一处修正在 sky LUT。雪夜原版 E145 的 `cEffectiveBelowHorizon` 为 0。地平线以下的行保留 alpha 为 0，散射查表钳在地平线。单独开启这项修正时，雪地白天的独立版输出与修正前逐字节一致，雪夜整体偏蓝也基本没变，因而可排除这项查表差异是该偏色的主因。交接记录将这组固定机位的雪地昼夜标为**通过目视评审**。雪夜仍有小幅偏蓝和右侧山脊的 `FieldHaze_Plus` 局部差异。 [原版天空 LUT 读回](wiiu-sky-resources.md) · [雪地验收与剩余差异](../../HANDOFF.md)
+
+### 泰瑞镇雾与光照 | 分开检查物体着色与后续雾合成
+
+体积雾的颜色取决于调色板。如果 `VolumeMaskColorNoUse` 打开，读取原版调色板时以 `BgDifColor` 的 RGB 作为雾色来源。独立版接上了这条回退，并在 postfx 里把所选颜色乘以气候特征色 `F`。雾色选取和雾强度需要分别对照。 [原版调色板与抓帧常量](light-shafts.md#the-palette-colour-volumemaskcolor-volumemaskintencity)
+
+泰瑞镇白天 `4188` 的对照发现，一批在原版走 class 4 延迟着色的表面，在独立版走的是 forward `object_material`。把 `4188` 的 ad hoc fog 参数和黑色远景环境光作为对照输入接到这条路径后，这批表面在 **120～250 m** 的不透明阶段线性 HDR MAE 从 **0.0804 降到 0.0418**，在 **250～1,000 m** 从 **0.0746 降到 0.0363**。这些是用 `4188` 的输入做的局部 A/B，通用场景里的雾和远景环境光仍需验证。 [泰瑞镇分阶段对照](../../HANDOFF.md)
+
+进入后续合成才看到白天还有一层差异。原版悬崖采样点的 `VolumeMaskFog01` 有可测贡献，独立版在对照中为零。启用实时雾、按记录预热遮罩，并配合物体雾和环境光对齐后，白天 `4188` 和夜间 `12902` 的环境画面 RGB8 MAE 分别达到 **8.016** 和 **5.592**。这两个数字来自组合对照。白天仍需核对雾强度和不透明 HDR 亮度，夜间要继续拆分窗户自发光、灯和道路附近的局部光照。 [组合对照和待查区域](../../HANDOFF.md)
+
 ## 5. 天气 | 地面湿润和空气里的粒子各有输入
 
 雨中和雨后抓帧显示，terrain Pre-Shading 把 wetness写到 **Shadow.G**。约 **80 m** 处的一点从 **184 降到 0**。Full-resolution shading 随后调整 terrain 和 foliage 的 gloss，并在湿度升高时加入 normal perturbation。想解释雨天路面为什么更亮，可以继续追这个通道如何影响高光。两张实帧的光照和雾也有变化，湿润对 HDR 的单独贡献要固定其余输入再测。
