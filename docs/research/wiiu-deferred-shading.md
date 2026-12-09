@@ -1067,7 +1067,7 @@ filtering and bias remain independent comparisons.
 
 #### Portable terrain shadow receiver fixture
 
-The [real-time shadows chapter](reading-an-outdoor-frame.zh-CN.md#2-real-time-shadows--计算-direct-lighting-的可见度)
+The [real-time shadows chapter](outdoor-frame-evidence.zh-CN.md#real-time-shadows-algorithm)
 specifies the splits, receiver projections, depth comparison and baked
 blend for Wii U JP v208 terrain. Run
 `python tools/research/check_synthetic_field_shadows.py` from the repository
