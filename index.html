@@ -4,14 +4,50 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rendering Lab</title>
-  <link rel="stylesheet" href="field-shadows/styles.css">
+  <link rel="stylesheet" href="lib/lab.css">
 </head>
-<body>
+<body class="catalog">
   <main>
-    <header class="heading"><h1>Rendering Lab</h1></header>
-    <section class="panel ground">
-      <h2><a href="field-shadows/">Field Shadows</a></h2>
-      <p>Inspect cascaded shadow maps, percentage-closer filtering, and baked shadow blending on synthetic geometry.</p>
+    <header class="heading">
+      <h1>Rendering Lab</h1>
+      <p>Interactive miniature scenes for the outdoor rendering pipeline.</p>
+    </header>
+    <section class="gallery" aria-label="Experiments">
+      <a class="panel" href="geometry-materials/">
+        <img src="previews/geometry-materials.png" alt="" loading="lazy">
+        <strong>Geometry &amp; Materials</strong>
+        <span>Tile geomorph and depth-based G-buffer blending</span>
+      </a>
+      <a class="panel" href="field-shadows/">
+        <img src="previews/field-shadows.png" alt="" loading="lazy">
+        <strong>Field Shadows</strong>
+        <span>Cascades, PCF, and baked shadow blending</span>
+      </a>
+      <a class="panel" href="terrain-ssao/">
+        <img src="previews/terrain-ssao.png" alt="" loading="lazy">
+        <strong>Terrain SSAO</strong>
+        <span>Four depth taps near a wall</span>
+      </a>
+      <a class="panel" href="indirect-lighting/">
+        <img src="previews/indirect-lighting.png" alt="" loading="lazy">
+        <strong>Indirect Lighting</strong>
+        <span>Cubemap history and LightAnalyzer reduction</span>
+      </a>
+      <a class="panel" href="atmosphere/">
+        <img src="previews/atmosphere.png" alt="" loading="lazy">
+        <strong>Atmosphere &amp; Day–Night</strong>
+        <span>Atmosphere, transmittance, and scene HDR</span>
+      </a>
+      <a class="panel" href="weather/">
+        <img src="previews/weather.png" alt="" loading="lazy">
+        <strong>Weather &amp; Surfaces</strong>
+        <span>Rain wetness and depth-tested additive snow</span>
+      </a>
+      <a class="panel" href="pbr/">
+        <img src="previews/pbr.png" alt="" loading="lazy">
+        <strong>PBR &amp; Display</strong>
+        <span>Direct BRDF, guided resolve, and no-LUT display mapping</span>
+      </a>
     </section>
   </main>
 </body>

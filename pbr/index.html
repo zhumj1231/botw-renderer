@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PBR &amp; Display · Rendering Lab</title>
+  <link rel="stylesheet" href="../lib/lab.css">
+  <script src="../lib/math.js" defer></script>
+  <script src="../lib/toy.js" defer></script>
+  <script src="../lib/lab.js" defer></script>
+  <script src="experiment.js" defer></script>
+</head>
+<body class="lookbook">
+  <main>
+    <header class="heading">
+      <a class="lab" href="../">Rendering Lab</a>
+      <h1>PBR &amp; Display</h1>
+      <p>Sweep a light across three material spheres, or inspect display mapping and half-resolution reconstruction.</p>
+    </header>
+    <section id="controls" class="controls panel" aria-label="Experiment controls"></section>
+    <section class="panel scene">
+      <div class="panel-heading">
+        <h2>Material specimens</h2>
+        <div class="scene-actions"><button type="button" id="play" aria-pressed="false">Play</button></div>
+      </div>
+      <canvas id="stage" class="pickable" aria-label="Material specimens synthetic scene"></canvas>
+      <p id="scene-caption" class="caption"></p>
+    </section>
+    <section class="readout" id="readout" aria-label="Selected sample" aria-live="polite"></section>
+    <details class="diagnostics">
+      <summary>Inspect the calculation</summary>
+      <div class="panel"><pre id="debug"></pre></div>
+    </details>
+    <footer>
+      <a href="https://github.com/zhumj1231/botw-renderer/blob/rendering_deep_dive/docs/research/outdoor-frame-evidence.zh-CN.md#pbr-and-display-algorithm">Algorithm and evidence ↗</a>
+    </footer>
+    <noscript>This interactive scene needs JavaScript.</noscript>
+  </main>
+</body>
+</html>
