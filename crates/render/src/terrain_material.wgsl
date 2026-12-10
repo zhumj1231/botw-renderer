@@ -86,6 +86,15 @@ fn mix_surface(a: Surface, b: Surface, t: f32) -> Surface {
     return Surface(mix(a.albedo, b.albedo, t), mix(a.slope, b.slope, t), mix(a.gloss, b.gloss, t));
 }
 
+// Native uking_terrain PS (program 9, groups 31–35): height-modulated
+// 2-material blend weight using MaterialCmb.b (0.05 + 0.95 * cmb.b,
+// literals 0x3D4CCCCD / 0x3F733333).
+fn material_blend_weight(w0: f32, gloss0: f32, gloss1: f32) -> f32 {
+    let h0 = 0.05 + 0.95 * gloss0;
+    let h1 = 0.05 + 0.95 * gloss1;
+    return (w0 * h1) / ((1.0 - w0) * h0 + w0 * h1);
+}
+
 fn sample_blend(texel: vec2<i32>, p: Projection) -> Surface {
     let size = vec2<i32>(textureDimensions(mate)) - vec2<i32>(1);
     let m = textureLoad(mate, clamp(texel, vec2<i32>(0), size), 0);
@@ -93,7 +102,9 @@ fn sample_blend(texel: vec2<i32>, p: Projection) -> Surface {
     if m.z == 0u {
         return a;
     }
-    return mix_surface(a, sample_material(m.y, p), f32(m.z) / 255.0);
+    let b = sample_material(m.y, p);
+    let w = material_blend_weight(f32(m.z) / 255.0, a.gloss, b.gloss);
+    return mix_surface(a, b, w);
 }
 
 // A tangent-space slope turned into a world normal around `n`, with the
