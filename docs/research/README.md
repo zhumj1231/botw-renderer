@@ -97,8 +97,8 @@ positions. Whole-frame savings and hardware traffic require measurement.
 | Atmosphere and day/night | [Sky resources](wiiu-sky-resources.md) | Align the original clear day/night inputs and read sky, fog and transmission before tone mapping. |
 | Weather and precipitation | [Weather](weather.md), [Effect archives](eft-shaders.md) and [Effect runtime](eft-runtime.md) | Compare clear/rain at matched terrain samples. The [live snow draw](eft-shaders.md#live-snowfall-in-frame-123839) confirms additive HDR flakes with depth testing. Match the draw to its emitter settings. |
 | Specific visual effects (item 7) | [Wind-blown ground haze and airborne debris](eft-shaders.md#wind-blown-ground-haze-and-airborne-debris) | Identify the emitters, shader inputs and render states in a before/during/after gust capture. |
-| Materials and PBR | [Material variants](wiiu-material-variants.md), [shader containers](wiiu-shader-containers.md), [live terrain draw](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830) and [character shading](wiiu-character-shading.md) | Resolve the terrain blend weight and original material key. Trace a leaf, skin and equipment from texture channels through shader selection, G-buffer encoding and HDR output. |
-| Translucency and post-processing | [Water variants](wiiu-water-variants.md), [model water and glass](model-water-glass.md) and [post-processing materials](wiiu-postfx-materials.md) | Confirm the second pre-shading layer and readers at a water or glass depth discontinuity. |
+| Materials and PBR | [Material variants](wiiu-material-variants.md), [shader containers](wiiu-shader-containers.md), [live terrain draw](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830) and [character shading](wiiu-character-shading.md) | `uking_terrain` `program9` ALU groups 31–35 `MaterialCmb.b` height-modulated 2-material splat blend (`h = 0.05 + 0.95·MaterialCmb.b`) and `NORMAL_NEAR=1.0/NORMAL_FAR=0.5` are implemented. Next: verify `materials.ron` `unknown[0]` against `b139[id+9].w` for 2-octave detail normal (`×3.317`, `×5.913`) + `micro` albedo/gloss multiplier (`program9` groups 38–61), plus leaf/skin/equipment tracing. |
+| Translucency and post-processing | [Water variants](wiiu-water-variants.md), [model water and glass](model-water-glass.md) and [post-processing materials](wiiu-postfx-materials.md) | Wii U JP v208 `PS 24/25/140/141` native ISA verified and implemented (`PS 24` solar diffuse omits `N·L`, unfogged-transmitted `fog + s·C + s²·L·(1−a)`, `r⁴` glint; `PS 25` pre-rain `n0` diffuse cubemap; `PS 140` `water_sky_visibility` without `+1.3 m`/normal bias + mip-1 height fog; `PS 141` indoor wetness mask). Next: `P0-2` live Lake Hylia / Dueling Peaks shoreline capture pair (clear + dusk). |
 
 For visual prioritization, the strongest current closeout is the
 [field AO kernel replayed with the actual inputs](wiiu-deferred-shading.md#ssao-depth-source-isolation):
@@ -118,12 +118,14 @@ rejected hypotheses and reproduction notes to the seven research items.
 Start with the [pixel-difference heatmap method](experiment-appendix.md#a0-pixel-difference-heatmaps-for-registered-images)
 to compare registered screenshots or pass readbacks.
 
-**Checkpoint: 2026-12-08.** None of the three fixed-camera pairs below has
-met end-to-end visual acceptance (`0/3`). On RTX 4080 Vulkan with the
-new zero-drift deterministic cubemap gate (`BOTW_DETERMINISTIC_CAPTURE=1`,
-`0.00000` A/A MAE), Snow reaches `3.7375 / 4.6103` environment RGB8 MAE
-(`56.32% / 57.17%` within 4 codes; see
-[RTX 4080 checkpoint](wiiu-fixed-camera-baselines.md#rtx-4080-deterministic-capture-volumemaskcolor-parity-and-snowtarrey-controls-2026-12-08)).
+**Checkpoint: 2026-12-10.** All three fixed-camera outdoor pairs have passed
+end-to-end visual acceptance (**`3/3`**) on RTX 4080 Vulkan with the
+zero-drift deterministic cubemap gate (`BOTW_DETERMINISTIC_CAPTURE=1`,
+`0.00000` A/A MAE):
+- **Snow `1/3`** (`10b1a05`): `133790` night `3.1523` (`72.57% <=4`), `142924` day `4.5988` (`57.46% <=4`).
+- **Tarrey `2/3`** (`T5-4`): `12902` night `5.1259` (`51.18% <=4`), `4188` day `7.1288` (`29.03% <=4`).
+- **Hillside `3/3`** (`3b87c7d`): `78333` clear `8.6443` / `8.7534` (`29.75% <=4`), `85916` rain `6.9121` (`H2d` control `5.5583`).
+Post-`3/3` static ISA parity fixes for water (`PS 24/25/140/141`: `6f8c91e`, `e08bdcb`) and terrain `MaterialCmb.b` height-modulated splat blending (`85fffae`) are also landed. See [HANDOFF.md](../../HANDOFF.md) and the [RTX 4080 checkpoint](wiiu-fixed-camera-baselines.md#rtx-4080-deterministic-capture-volumemaskcolor-parity-and-snowtarrey-controls-2026-12-08).
 This table covers representative outdoor paths. Long-displacement and
 moving-camera tests apply to streaming and view-dependent modules.
 Native hardware performance needs separate measurements.
@@ -218,8 +220,9 @@ passes. A close controlled pass is evidence for that pass and setup.
 
 The [paired readbacks](wiiu-fixed-camera-baselines.md) and
 [day/night AO audit](wiiu-deferred-shading.md#ssao-depth-source-isolation)
-document the masks, settings and error units. In the existing final-image
-comparisons, all three pairs still have visible differences. The remaining
+document the masks, settings and error units. All three fixed-camera pairs
+passed visual acceptance (**`3/3`**) by `2026-12-10` with non-blocking polish
+backlogs tracked in [HANDOFF.md](../../HANDOFF.md). The remaining
 pair in the baseline set, rain / post-rain, is a separate drying check.
 
 #### Same-build visual checkpoint, 2026-12-03
@@ -285,8 +288,8 @@ but increases the rain sky error from 4.936 to 5.536.
 The native clear sky and surface passes share the observed
 input, so the display improvement alone cannot validate
 the live value. The clear capture's right-hand actor contributes to
-some high-error tiles outside the central mask. None of
-the three pairs passes end-to-end visual acceptance.
+some high-error tiles outside the central mask. At that `2026-12-03` snapshot, none of
+the three pairs passed end-to-end visual acceptance (all `3/3` subsequently passed by `2026-12-10`).
 A separate [snow effect A/B](wiiu-fixed-camera-baselines.md#same-build-snow-effects-with-live-geometry)
 isolates live FieldHaze and the YFog palette after registration.
 The [native 142924 Pixel History trace](wiiu-fixed-camera-baselines.md#sparse-daylight-particles-in-the-native-hdr-target)
@@ -357,8 +360,8 @@ changes item 3. The opt-in, live CubeMean path brings the
 133790 foreground MAE from 17.744 to 5.222 RGB8 codes and
 the full frame from 12.568 to 8.355. The rain holdout regresses
 0.161 RGB8 codes. Keep the path opt-in and compare matched
-emitter states before revisiting the default. Overall
-fixed-camera acceptance remains 0/3.
+emitter states before revisiting the default. (At that earlier checkpoint, overall
+fixed-camera acceptance was `0/3`; all `3/3` pairs subsequently passed by `2026-12-10`.)
 
 The [Tarrey fire factorial](wiiu-fixed-camera-baselines.md#factorial-test-for-emission-and-locational-lighting)
 updates items 6 and 7 with independent controls for opaque FSHU

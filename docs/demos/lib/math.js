@@ -155,6 +155,23 @@ const LabMath = (() => {
     return clamp(clamp((oldDepth - terrainDepth) * coefficient) + (oldFlags & 2));
   }
 
+  // Native uking_terrain PS (program 9, groups 31-35): MaterialCmb.b height-modulated
+  // 2-material splat blend (0.05 + 0.95 * cmb.b).
+  function materialSplatWeight(w0, gloss0, gloss1) {
+    const h0 = 0.05 + 0.95 * gloss0;
+    const h1 = 0.05 + 0.95 * gloss1;
+    return (w0 * h1) / ((1 - w0) * h0 + w0 * h1);
+  }
+
+  // Native field_water PS 24 (groups 66-67): fog + s*surface + s^2*L*(1-a),
+  // subtracting one opaque haze layer when transmitted already carries `fog`.
+  function waterCompose(fog, s, surface, transmitted, transmittedWeight) {
+    return fog.map((f, i) => {
+      const unfogged = Math.max(transmitted[i] - f * transmittedWeight, 0);
+      return f + s * (surface[i] + unfogged);
+    });
+  }
+
   function guideWeights(fx, fy, z, normal, adjacent, guided, fovTan) {
     if (guided) {
       const depthScale = 2 / (z * fovTan);
@@ -181,6 +198,7 @@ const LabMath = (() => {
   }
 
   return { clamp, lerp, mix, dot, sub, add, scale, cross, norm, srgb, fromSrgb, rgb, css, displayMap, guideWeights, overlapWeight,
+    materialSplatWeight, waterCompose,
     morphWeight, terrainHeight, terrainAo, aoTapPixels, bilinear, reduceVisibility, updateCube,
     fogLayers, composeFog, wetness, wetSurface, fieldDirect };
 })();

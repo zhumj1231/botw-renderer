@@ -3,7 +3,7 @@
 Work in the **botw-renderer** repository on `rendering_deep_dive`. The
 goal is to reproduce the Wii U rendering pipeline and image as closely as the
 evidence allows, measure the cost of the resulting passes, and keep the
-research reproducible. Use the [visual priority queue](docs/research/README.md#current-visual-priorities)
+research reproducible. Use the [visual priority queue](docs/research/README.md#visual-parity-priorities)
 to select the next high-impact difference. The 3D map
 project and the Unity port are downstream work. Read [CLAUDE.md](CLAUDE.md)
 for repository rules and [README.md](README.md) for general setup. Begin
@@ -29,7 +29,7 @@ For shader-only questions, start with the
 [verified offline SPIR-V cache lookup](docs/research/wiiu-cemu-sessions.md#windows-vulkan-cache-cross-check).
 Frame 85916 E13504 has both shader stages verified byte-for-byte.
 The three target pairs are Tarrey day/night, hillside clear/rain and snow
-night/day. **End-to-end acceptance is `2/3` (Snow passed 2026-12-09; Tarrey passed visual review 2026-12-09)**.
+night/day. **End-to-end acceptance is `3/3` (Snow passed 2026-12-09; Tarrey passed 2026-12-09; Hillside passed 2026-12-10)**.
 
 ## RTX 4080 Laptop Vulkan continuation, 2026-12-07 / 2026-12-08
 

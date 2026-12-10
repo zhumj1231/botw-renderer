@@ -50,8 +50,9 @@
       for (let i = 0; i < 6; i++) {
         const x = 35 + 75 * i;
         ctx.fillStyle = M.css(cube[i]); ctx.fillRect(x, y, 60, 19);
-        ctx.strokeStyle = i === pair || i === pair + 1 && pair >= 0 ? "#ecffee" : "#4e6771";
-        ctx.lineWidth = i === pair || i === pair + 1 && pair >= 0 ? 1.6 : .7;
+        const active = pair >= 0 && (i === pair || i === pair + 1);
+        ctx.strokeStyle = active ? "#ecffee" : "#4e6771";
+        ctx.lineWidth = active ? 1.6 : .7;
         ctx.strokeRect(x, y, 60, 19);
         T.label(ctx, x + 13, y + 23, faceNames[i]);
       }

@@ -62,7 +62,7 @@
         ["Fog RGB", rgbText(sensed?.inscattering), "linear inscattering"],
         ["Transmittance", sensed ? f(sensed.transmission) : "—", "remaining surface signal"],
         ["Scene HDR", rgbText(sensed?.rgb), "fog RGB + transmittance × surface light"],
-      ], details: "Layer combination follows the recovered PS140 equations. The miniature uses synthetic day/night colors and layer strengths. Indoor fog is disabled. The day/night slider blends authored toy inputs; it does not run the original weather or sky LUT generator." };
+      ], details: "Layer combination follows the recovered PS108/112/140 fog equations. The miniature uses synthetic day/night colors and layer strengths. Indoor fog is disabled. The day/night slider blends authored toy inputs; it does not run the original weather or sky LUT generator." };
     },
   });
 }
