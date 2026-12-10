@@ -254,7 +254,8 @@ def layer_state(vertex, pixel, frame, layer):
         "base_tex_scale": vertex[17][3],
         "distortion": pixel[8][1],
         "scroll": vertex[0][:2],
-        "noise_offset": (*pixel[7][:3], pixel[8][3]),
+        # PS 449: pixel[8][3] = mNoiseSpeed1X, pixel[7][:3] = (1Y, 2X, 2Y).
+        "noise_offset": (pixel[8][3], *pixel[7][:3]),
         "texture_blend": blend,
         "density_spot": vertex[1],
     }

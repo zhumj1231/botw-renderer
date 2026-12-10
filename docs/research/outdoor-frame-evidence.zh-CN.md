@@ -267,7 +267,7 @@ volumetric fog 的颜色取决于调色板。如果 `VolumeMaskColorNoUse` 打�
 
 1. **`VolumeMaskFog01` `haze_palette` 6 位实测校验**：原生雨天 `frame85916.rdc` `E13565` 绑定 `ufBlock_var[0] = (0.420515, 0.614000, 0.576527, 0.870193)`，与 `BgDifColor (0.800, 1.000, 0.791) × F (0.525, 0.614, 0.729)` 精确对齐至 6 位小数；原生晴天 `frame78333.rdc` `E15817` 为 `(1.000000, 0.832989, 0.562583, 2.005503)`。由于预导出的 `env_params.ron` 早于 `VolumeMaskColorNoUse` 解析改动，雨天需配合 `BOTW_VOLUME_MASK_LIGHT_COLOR=1` 才能避免对旧 `volume_mask_color` 叠乘 `F` 造成的双倍压暗。
 2. **主相机 vs cubemap 的 cloud dome 双中心（`e906852`）**：原生 `frame85916.rdc` `E13005`（主相机 cloud layer）的 `ModelView` translation 为 `(0.0, -293.846558, +69.028809) = R · (0, -301.85, 0)`，证明**主相机 cloud dome 中心在 `(camera.x, 0, camera.z)`**（XZ 跟随相机、Y 固定世界 0），与 **cubemap 相机**（`frame123839.rdc EID 960`，中心在世界原点 `(0, 0, 0)`）不同。在 `clouds.wgsl` 拆分 `REDUCED_BUFFER`（主相机）与 `fragment`（cubemap）后，`85916` 雨天天空 `-17` code 偏暗与 `78333` 左上云团偏移同时消除，且完整保留了雪夜 `133790` `+Y` 天顶亮度。
-3. **树冠内部光照与自阴影（`43b6941`）**：在 `object_material.wgsl` 中移除非原生的 `CROWN_CORE_LIGHT = 0.4`（`SI-LGT-18`）树冠内部压暗并让树叶接入 `authored_height_fog_look`，叠加 `BOTW_TERRAIN_NATIVE_SAMPLERS=1` 与内置树叶自阴影/径向法线开关（`BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`、`BOTW_FOLIAGE_RADIAL_NORMAL=1`）后，`78333` 右侧黄绿树与枫树恢复原生金黄明暗层次（`BLUE_TREE` `grad: 6.64 → 7.78` vs 原生 `7.69`），晴天 `78333` 达 **`8.644` / `8.753` MAE**（`<=4: 29.75%`，含未遮罩 Beedle NPC；`SKY` 误差 `< 1.3` code），雨天 `85916` 达 **`6.912` MAE**（cubemap 同用 `(0, y, 0)` 对照组为 **`5.558`** / `<=4: 23.66%`）。保留精磨项：`78333` `23 m` 树叶 `apply_haze` 蓝通道偏高（`0.0517` vs 原生 `0.0323` linear HDR；原生 `PS 108` R700 ISA 已证实树叶三层雾与 `VolumeMask` 公式与 `PS 112` 一致，差异收窄至雾/环境光输入）、`DrawCross` 路面短草、`118 m` 崖面地形 LOD/`tera_material` 混合，以及 `85916` 雨天 raw cubemap `+Y` 亮度增益偏高。 [山坡 3/3 验收记录](../../HANDOFF.md)
+3. **树冠内部光照与自阴影（`43b6941`）**：在 `object_material.wgsl` 中移除非原生的 `CROWN_CORE_LIGHT = 0.4`（`SI-LGT-18`）树冠内部压暗并让树叶接入 `authored_height_fog_look`，叠加 `BOTW_TERRAIN_NATIVE_SAMPLERS=1` 与内置树叶自阴影/径向法线开关（`BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`、`BOTW_FOLIAGE_RADIAL_NORMAL=1`）后，`78333` 右侧黄绿树与枫树恢复原生金黄明暗层次（`BLUE_TREE` `grad: 6.64 → 7.78` vs 原生 `7.69`），晴天 `78333` 达 **`8.644` / `8.753` MAE**（`<=4: 29.75%`，含未遮罩 Beedle NPC；`SKY` 误差 `< 1.3` code），雨天 `85916` 达 **`6.912` MAE**（cubemap 同用 `(0, y, 0)` 对照组为 **`5.558`** / `<=4: 23.66%`）。保留精磨项：`78333` 拂晓全场景 `-R / +B` 色温残差（原生 `PS 108` R700 ISA 证实树叶雾与 `PS 112` 一致，`BOTW_FOLIAGE_AIR_PROBE=zero` 实测 `23 m` 树叶纯 `apply_haze` 为 `[0.0151, 0.0212, 0.0310]`，与原生 `PS 108` `Fog [0.0167, 0.0223, 0.0323]` 仅差 `0.001`，同时已证伪 `YFog` 与 `04:48:07.925` 时钟偏移）、`DrawCross` 路面短草、`118 m` 崖面地形 LOD/`tera_material` 混合，以及 `85916` 雨天 raw cubemap `+Y`/`−Y` 过亮（已查明 `H2d` `5.558` 优于 `H4c` `6.912` 源于天顶黑洞的偶然抵消，故保留 `e906852`；主相机 `SKY_TOP` 偏亮由缺省未传 `--cloud-capture-state` 所致，已顺手修正两处云状态导出脚本的 `noise_offset` 通道错位）。 [山坡 3/3 验收记录](../../HANDOFF.md)
 
 ## 5. Weather Rendering | 分别追踪 surface wetness 和 particles
 
@@ -321,7 +321,7 @@ flowchart LR
    - 最终按 `fogInscattering + transmittance × surfaceLighting` 混合输出到 `R11G11B10F` scene HDR（blend 模式 `src·1 + dst·src.a`）。
 3. **树叶与水体分支的原生 R700 ISA 复验（Wii U JP v208，2026-12-10）**：
    - **`PS 108`（`preshading_field_leaf`）**：原生 ISA 证实树叶的三层雾与 `VolumeMask` 混合公式与 `PS 112` 完全一致，仅在 ambient（向天顶抬高法线、无 SSAO）和透射分支上区分。
-   - **`PS 140` + `PS 24`（`preshading_field_water` / `field_water`）**：原生 ISA 证实 `PS 140` 同样采 mip-1 高度雾噪声（`SAMPLE_LZ`, `min_lod = 1`）并写 `Shadow.w` 天顶遮挡；`PS 24` 太阳漫反射不含 `N·L`（`saturate(shadow.x·shadow.w + 0.25)·(1 − (1 − L·H)⁵)`，无 `LightAnalyzer` 缩放），日夜切换系数 `r`（`scene_material[2].w`）按 `r` / `r²` / `r⁴` 缩放 `L/H` 与 GGX 高光，并输出 `out.rgb = fog + s·C`、`out.a = flag·s²` 叠在未雾化水下底色 `L·(1−a)` 上形成单层雾 `fog + s·C + s²·L·(1−a)`（独立渲染器已在 `6f8c91e` 消除浅水双重雾化并补齐 `r` 与 mip-1 噪声）。 [水体原生 ISA 核对](wiiu-deferred-shading.md#outdoor-material-paths)
+   - **`PS 140` / `PS 141` + `PS 24` / `PS 25`（`preshading_field_water` / `field_water` 晴雨变体）**：原生 ISA 证实 `PS 140` 同样采 mip-1 高度雾噪声（`SAMPLE_LZ`, `min_lod = 1`）并写 `Shadow.w` 天顶遮挡（省略地形 `PS 112` 的 `+1.3 m` 与法线/flag 偏置）；`PS 24` 太阳漫反射不含 `N·L`（`saturate(shadow.x·shadow.w + 0.25)·(1 − (1 − L·H)⁵)`，无 `LightAnalyzer` 缩放），日夜切换系数 `r`（`scene_material[2].w`）按 `r` / `r²` / `r⁴` 缩放 `L/H` 与 GGX 高光，并输出 `out.rgb = fog + s·C`、`out.a = flag·s²` 叠在未雾化水下底色 `L·(1−a)` 上形成单层雾 `fog + s·C + s²·L·(1−a)`；雨天 `PS 25` 仅在镜面反射与 Fresnel/太阳处使用雨滴扰动法线 `n_rain` 而漫反射 cubemap LOD 3 保留未扰动 `n0`，`PS 141` 湿滑度另乘 `(1 − gsys_user2.y)` 室内遮罩（独立渲染器已在 `6f8c91e` 与 `e08bdcb` 全部对齐）。 [水体原生 ISA 核对](wiiu-deferred-shading.md#outdoor-material-paths)
 
 ### 6.3 像素级抓帧复验（Color Space、材质混合、法线强度与树冠光照）
 
@@ -347,7 +347,7 @@ flowchart LR
 
 | 优先级 | 建议场景与配对 | 目标覆盖的渲染子系统 / Open Questions |
 | --- | --- | --- |
-| **P0** | **水体岸边**（海利亚湖 / 双子山河岸，晴天 + 黄昏） | Class 22→6（`TeraWater`/`field_water`）：`PS 24`/`PS 140` 原生 ISA 与单层雾/光切换/mip-1 噪声已静态对齐（`6f8c91e`），待实帧复验折射、水深吸收、`Shadow.w`（`sky_visibility`）、cubemap 镜面反射与岸边泡沫 |
+| **P0** | **水体岸边**（海利亚湖 / 双子山河岸，晴天 + 黄昏） | Class 22→6（`TeraWater`/`field_water`）：`PS 24/25`/`PS 140/141` 全部原生 ISA 已静态对齐（`6f8c91e`、`e08bdcb`），待实帧复验折射、水深吸收、cubemap 镜面反射与岸边泡沫 |
 | **P1** | **雷暴与闪电**（同机位：雷雨常态 vs 闪电瞬间） | `lightning ratio` 对 `LightAnalyzer` 与主光的瞬时切换、重雨饱和 `wetness` 路面高光、强风 `FieldHaze_Plus` |
 | **P1** | **格鲁德沙漠**（晴天 vs 沙尘暴）或 **奥尔汀火山**（岩浆 + 火山灰） | 极端干燥/沙尘 `FeatureFogColor` 与远景 `baked irradiance shadow`；高亮岩浆触发的 4-layer Bloom 与极暖气候调色板 |
 | **P2** | **密林 / 迷雾森林**（Korok Forest 或菲罗尼雨林，晨光带光柱） | 非 `row 0`（森林行）气候门控、大面积 Class 7（`field_leaf`）叠层透射、`VolumeMask` 强体积光柱（light shafts） |
