@@ -215,12 +215,20 @@ fn load(
     for material in &baked.materials {
         means[material.layer as usize] = material.mean_albedo;
     }
+    let detail_enabled =
+        std::env::var_os("BOTW_TERRAIN_DETAIL").as_deref() != Some("0".as_ref());
     let entries = std::array::from_fn(|m| match baked.materials.get(m) {
         Some(material) => Vec4::new(
             material.uv_scale[0],
             material.uv_scale[1],
             material.layer as f32,
-            0.0,
+            if detail_enabled {
+                // Native b139[id+9].w packs floor(unknown[1]*4096) + min(unknown[0], 0.999)
+                // and program9 reads fract(b139[id+9].w) as detail strength.
+                material.unknown[0].clamp(0.0, 0.999)
+            } else {
+                0.0
+            },
         ),
         // The TSCB's default UV scale is 0.1 (10 m).
         None => Vec4::new(0.1, 0.1, 0.0, 0.0),
@@ -364,7 +372,17 @@ mod tests {
     #[test]
     fn sample_blend_keeps_linear_per_tap_weight_until_native_clipmap() {
         let wgsl = include_str!("terrain_material.wgsl");
-        assert!(wgsl.contains("return mix_surface(a, sample_material(m.y, p), f32(m.z) / 255.0);"));
+        assert!(wgsl.contains("let w = f32(m.z) / 255.0;"));
+        assert!(wgsl.contains("s = mix_surface(a, sample_material(m.y, p), w);"));
         assert!(!wgsl.contains("fn material_blend_weight("));
+    }
+
+    #[test]
+    fn program9_detail_normal_and_micro_contrast_constants_match_native() {
+        let wgsl = include_str!("terrain_material.wgsl");
+        assert!(wgsl.contains("3.317"));
+        assert!(wgsl.contains("5.913"));
+        assert!(wgsl.contains("0.5 * s.slope + 0.75 * s1 + s2"));
+        assert!(wgsl.contains("2.0 * saturate(0.25 * detail_strength * (det.x + det.y) + 0.5)"));
     }
 }

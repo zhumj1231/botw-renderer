@@ -25,7 +25,8 @@
 #import botw::clouds::{CloudParams, cloud_shadow}
 
 struct MaterialTable {
-    // Per material index: u scale, v scale, texture layer, unused.
+    // Per material index: u scale, v scale, texture layer, detail strength
+    // (`fract(b139[id+9].w)` = `min(unknown[0], 0.999)` in Wii U program9).
     entries: array<vec4<f32>, 88>,
 }
 
@@ -70,6 +71,19 @@ struct Projection {
     ddy: vec2<f32>,
 }
 
+// Native MaterialCmb decoding centres a flat slope at 128/255.
+fn decode_slope(rg: vec2<f32>) -> vec2<f32> {
+    return rg * bitcast<f32>(0x40008102u) + bitcast<f32>(0xbf810204u);
+}
+
+// Native program9 finest clipmap ring 7 (62.5 m width, PS12[8].zw = 8.53333, -3.16667):
+// fade = 0 inside 23.2 m Chebyshev distance from camera, ramping to 1 at 30.5 m.
+fn detail_fade(world: vec3<f32>) -> f32 {
+    let d = abs(world.xz - view.world_position.xz);
+    let g = max(d.x, d.y) / 62.5;
+    return saturate(g * 8.533333 - 3.166667);
+}
+
 fn sample_material(index: u32, p: Projection) -> Surface {
     let entry = table.entries[min(index, 87u)];
     let scale = entry.xy;
@@ -77,8 +91,7 @@ fn sample_material(index: u32, p: Projection) -> Surface {
     let layer = i32(entry.z);
     let albedo = textureSampleGrad(albedo_array, albedo_sampler, uv, layer, p.ddx * scale, p.ddy * scale).rgb;
     let n = textureSampleGrad(normal_array, normal_sampler, uv, layer, p.ddx * scale, p.ddy * scale).rgb;
-    // Native MaterialCmb decoding centres a flat slope at 128/255.
-    let slope = n.rg * bitcast<f32>(0x40008102u) + bitcast<f32>(0xbf810204u);
+    let slope = decode_slope(n.rg);
     return Surface(albedo, slope, n.b);
 }
 
@@ -86,18 +99,41 @@ fn mix_surface(a: Surface, b: Surface, t: f32) -> Surface {
     return Surface(mix(a.albedo, b.albedo, t), mix(a.slope, b.slope, t), mix(a.gloss, b.gloss, t));
 }
 
-fn sample_blend(texel: vec2<i32>, p: Projection) -> Surface {
+fn sample_blend(texel: vec2<i32>, p: Projection, fade: f32) -> Surface {
     let size = vec2<i32>(textureDimensions(mate)) - vec2<i32>(1);
     let m = textureLoad(mate, clamp(texel, vec2<i32>(0), size), 0);
     let a = sample_material(m.x, p);
-    if m.z == 0u {
-        return a;
+    let w = f32(m.z) / 255.0;
+    var s = a;
+    var d = table.entries[min(m.x, 87u)].w;
+    if m.z != 0u {
+        // Keep linear per-tap weight until native single-pair tera_material/tera_normal
+        // clipmap is wired: applying program9's MaterialCmb.b remap inside the 4-tap
+        // .mate filter regresses Tarrey holdout and Snow rock/snow transitions
+        // (docs/research/wiiu-fixed-camera-baselines.md#materialcmb-weight-remap-before-object-overlap).
+        s = mix_surface(a, sample_material(m.y, p), w);
+        d = mix(d, table.entries[min(m.y, 87u)].w, w);
     }
-    // Keep linear per-tap weight until native single-pair tera_material/tera_normal
-    // clipmap is wired: applying program9's MaterialCmb.b remap inside the 4-tap
-    // .mate filter regresses Tarrey holdout and Snow rock/snow transitions
-    // (docs/research/wiiu-fixed-camera-baselines.md#materialcmb-weight-remap-before-object-overlap).
-    return mix_surface(a, sample_material(m.y, p), f32(m.z) / 255.0);
+    // Wii U JP v208 uking_terrain program9 (groups 38-61): 2-octave MaterialCmb
+    // detail normal (x3.317, x5.913) on the dominant material plus micro albedo/gloss
+    // contrast multiplier.
+    let detail_strength = saturate(d - fade);
+    if detail_strength > 0.001 {
+        let dom_id = select(m.x, m.y, w > 0.5);
+        let dom = table.entries[min(dom_id, 87u)];
+        let dom_uv = p.uv * dom.xy;
+        let dom_ddx = p.ddx * dom.xy;
+        let dom_ddy = p.ddy * dom.xy;
+        let dom_layer = i32(dom.z);
+        let s1 = decode_slope(textureSampleGrad(normal_array, normal_sampler, dom_uv * 3.317, dom_layer, dom_ddx * 3.317, dom_ddy * 3.317).rg);
+        let s2 = decode_slope(textureSampleGrad(normal_array, normal_sampler, dom_uv * 5.913, dom_layer, dom_ddx * 5.913, dom_ddy * 5.913).rg);
+        let det = 0.5 * s.slope + 0.75 * s1 + s2;
+        s.slope = s.slope + detail_strength * det;
+        let micro = 2.0 * saturate(0.25 * detail_strength * (det.x + det.y) + 0.5);
+        s.albedo *= micro;
+        s.gloss = saturate(s.gloss * micro);
+    }
+    return s;
 }
 
 // A tangent-space slope turned into a world normal around `n`, with the
@@ -116,10 +152,11 @@ fn terrain_surface(world: vec3<f32>, p: Projection) -> Surface {
     let base = floor(local);
     let f = local - base;
     let t = vec2<i32>(base);
-    let c00 = sample_blend(t, p);
-    let c10 = sample_blend(t + vec2<i32>(1, 0), p);
-    let c01 = sample_blend(t + vec2<i32>(0, 1), p);
-    let c11 = sample_blend(t + vec2<i32>(1, 1), p);
+    let fade = detail_fade(world);
+    let c00 = sample_blend(t, p, fade);
+    let c10 = sample_blend(t + vec2<i32>(1, 0), p, fade);
+    let c01 = sample_blend(t + vec2<i32>(0, 1), p, fade);
+    let c11 = sample_blend(t + vec2<i32>(1, 1), p, fade);
     return mix_surface(mix_surface(c00, c10, f.x), mix_surface(c01, c11, f.x), f.y);
 }
 
