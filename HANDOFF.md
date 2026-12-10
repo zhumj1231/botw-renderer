@@ -279,6 +279,9 @@ i9-13900HX, 31.7 GiB RAM) runs the release renderer at ~13–20 s per
            2. Preserved unperturbed pre-rain normal `n0` for diffuse cubemap `cube_at(n0, 3.0)` in `field_water.wgsl` (matching `PS 25` lines 222–237, 299).
            3. Multiplied `look.wgsl::water_wetness_at` by `(1.0 - look.at_pixel.y)` indoor mask (matching native `PS 141`).
            4. Expanded `water_material::tests::field_water_avoids_double_fog_and_uses_native_ps24_ps140_terms` and verified `cargo test --release --locked --offline -p render` (205 passed, 0 failed).
+         - **Hillside `78333` clock & `85916` Rain cubemap `+Y` audit (GTX 1660 SUPER, 2026-12-10)**:
+           - **Parallel delegation**: Dispatched `Rain Cubemap +Y Auditor` (`research`) to audit `HANDOFF.md:3316-3393`, `cubemap.rs`, `clouds.wgsl`, `sky_haze.wgsl`, and `deferred_light.wgsl`.
+           - **Findings**: (1) `78333` `--time 04:48:07.925` vs `04:45` brightens all 3 channels (`FULL 11.644 → 12.830`, `BLUE_TREE` `signed B: +10.70 → +15.38`), falsifying clock offset as the `+B` cause; (2) `H2d` (`5.5583`) vs `H4c` (`6.9121`) on `85916` is accidental error cancellation (`H2d`'s `5.5×` zenith dark hole `0.049` vs `0.278` masked `1.10×–1.36×` outer `+Y` / `−Y` raw-cube brightness excess), confirming `e906852` should be kept; (3) `--cube-no-feedback` improves foliage/terrain on both frames (`78333` `MAPLE_LEFT 8.275 → 7.139`; `85916` `MAPLE_LEFT 9.574 → 9.373`, `HILLSIDE_MID 10.441 → 10.144`), while `85916` `SKY_TOP` (`[+12.77, +8.94, +5.62]`) isolates rain cloud brightness / uncaptured cloud state as the dominant remaining `85916` residual.
 
 ## Intel Windows continuation, 2026-12-05
 
