@@ -1,0 +1,83 @@
+# BotW Wii U 渲染等价研究路线图（**`3/3` 全部验收通过！**）
+
+- **当前验收进度**：**`3/3` 全部通过！**（**Snow + Tarrey + Hillside 三组 6 帧全部目检通过**）
+  - **Snow（✓ 1/3 通过）**：夜 `133790` **`3.1523`** / `<=4` **`72.57%`**｜日 `142924` **`4.5988`** / `<=4` **`57.46%`**（commit `10b1a05`）
+  - **Tarrey（✓ 2/3 通过）**：夜 `12902` **`5.1259`**（`NORMAL_NEAR=1.0`: `5.2063`） / `<=4` **`51.18%`**｜日 `4188` **`7.1288`**（`NORMAL_NEAR=1.0`: `7.1570`） / `<=4` **`29.03%`**（commit `438b6f0`）
+  - **Hillside（✓ 3/3 通过）**：晴 `78333` **`8.6443`**（`H4c`: `8.7534` / `<=4: 29.75%`）｜雨 `85916` **`6.9121`**（`H2d`: `5.5583` / `<=4: 23.66%`）（commit `43b6941`）
+- **当前所在节点**：**`✓ 3/3 里程碑达成（后续转入可选精磨清单）`**
+- **阶段进度估算**：Snow **100%（1/3）** ｜ Tarrey **100%（2/3）** ｜ Hillside **100%（3/3）** ｜ 整体 **100%**
+
+## 节点进展与新任务规划
+
+### ★ 主线 A：Snow（`133790` 夜 / `142924` 日）
+- [x] **S0 · RTX 4080 基线复现与源码审计**
+- [x] **S1 · 零漂移确定性门控 + 相位对齐 Turf + 原生黑远距**（A/A `0.85 → 0.00000`，夜 `3.7375`）
+- [x] **S2 · 修复 `VolumeMaskColorNoUse` + `F` 引擎级色度 Bug**（日 `<=4: 47.02% → 53.45%`，消除左上 `+16.4 R` 红偏）
+- [x] **S3 · `BOTW_EXPERIMENT_HEIGHT_FOG_YFOG=rgba-range` + `BOTW_OBJECT_HEIGHT_FOG_MIP1=1` 联合实测**（日 MAE `4.826 → 4.610`，`<=4: 57.17%`）
+- [x] **S4 · 雪夜 `133790` 全局冷/蓝偏全链路拆解**（刚刚完成）
+  - 从原生 `EID 978` 反解出精确时刻 **`04:01:31.871`**，雪夜推进至 **`3.5593` MAE / `63.98% <=4`**。
+  - 逐级排除 **Bloom 链**（聚光权重 `[[0,0,0,0],[1,1,1,1],[0.5,0.5,0.5,1]]` 与原生完全一致）及 **`LightAnalyzer`**（原生 `[3.6875, 0.5, 0.7969]` 与 Viewer `[3.652, 0.5, 0.8]` 误差 `<1%`）。
+  - 精准定位剩余误差的 **3 个具体根因**：
+    1. **`sky_lut.rs` 地平线以下（`sy < 128`）散射塌陷**：原生 `EID 145`（`cEffectiveBelowHorizon = 0.0`）将查询钳制到 `mu_horizon` 上空分支（暖橙散射），Viewer 走了碰地分支塌陷成近黑（低 200–398 倍），拉蓝远处 `apply_haze` 与 cubemap 下半球。
+    2. **Cubemap `face2 (+Y)` 天顶云洞**：`res101` 天顶被不透明云盖暗，导致 `mip5_8x8` 偏暗 33–42%，直接引起 `PreShading` 漫反射（雪坡/前景雪地，占 43% 画面）R 通道偏低 21%–24%。
+    3. **右侧山脊 `[896,192,960,320]`（#1/#3 最差块，`-13.9 R`）**：原生 `EID 13805`（`VolumeMaskAdd01test` 20 粒子）经 `EID 13868` 叠加暖色散射，Viewer `EID 16788` 输出为 0。
+- [x] **S5 · 阶段 1：修复 `sky_lut.rs` 地平线以下散射 + RTX 4080 双帧 A/B**（刚刚完成）
+  - 已在 [sky_lut.rs](../../crates/render/src/sky_lut.rs) 对齐原生 `cEffectiveBelowHorizon = 0.0`（保留 `alpha = 0` 与未钳制 `g`），新增单元测试并通过 `cargo test --release -p render sky_lut`（6/6 通过）。
+  - RTX 4080 4 组对照实测（`yfog=rgba-range` + `object_mip1=1`）：
+    - `133790`（`noclouds`）：MAE **`3.5602`** / `<=4` **`63.95%`** / `p90 9.0`（修复前 `3.5593 / 63.98%`，`sky_top` 仍为 `B-R = +2.801`）。
+    - `133790`（含 cubemap 云）：MAE **`3.9549`** / `<=4` **`56.33%`**（证实天顶云洞单独拉坏 `+0.395` MAE / `-7.62% <=4`）。
+    - `142924`（`09:06:03.814`）：含云 **`4.6103 / 57.17%`**（比特级零回归），无云 **`4.6332 / 56.28%`**。
+  - **关键结论**：`sky_lut.rs` 修复忠实于 Wii U 且零回归，同时**明确证伪**“地平线以下 LUT 过暗导致雪夜全局 `B-R = +2.8` 偏蓝”的假说（连地平线以上的 `sky_top` 都存在 `B-R = +2.801`）。
+- [x] **S6 · 阶段 2：Cubemap `face2 (+Y)` 世界原点云穹顶修复**（刚刚完成，重大突破！）
+  - [x] **S6-A**：最新 `04:01:31.871` Viewer RenderDoc 与原生逐 pass 对照，排除 `PS13` 雾、`look_row0`、`sky_R/M`、`display` 与 `face0/1/3/4/5`，并确认 `r_ridge` `EID 13805` 为风吹 `FieldHaze_Plus` 粒子雾团。
+  - [x] **S6-B**：通过 `frame123839.rdc`（实时绘制 `face2 +Y`）与 `EID 984` vertex/index buffer 证实原生 cloud dome 固定在**世界原点 `(0, 0, 0)`**（不跟随相机）。修改 [clouds.wgsl](../../crates/render/src/clouds.wgsl) 的 `dome_hit` 与 `dome_vertex` 后，RTX 4080 实测：
+    - **雪夜 `133790`（默认含 cubemap 云）**：MAE **`3.9549 → 3.1523`**（`-0.803`，反超 `noclouds` `3.559` 达 `-0.407`！），`<=4` **`56.33% → 72.57%`**（**`+16.24%`**），`left_slope` `5.285 → 3.316`（`<=4: 27.4% → 69.1%`），`lower_snow` `5.936 → 4.645`（`R` 误差几乎归零 `-0.22`）。
+    - **雪日 `142924`（默认含 cubemap 云）**：MAE **`4.6103 → 4.5988`**，`<=4` **`57.17% → 57.46%`**（双帧同升、零回归）。
+- [x] **★ 1/3 视觉验收通过（Snow 里程碑 `10b1a05`）**：目检确认“肉眼难辨”，正式突破 `1/3`。
+  - **保留精磨项（不阻塞 1/3，后续有时间再磨）**：① `133790` 夜全局 `+1.82 B` 微弱偏冷及 `r_ridge` 随机 `FieldHaze_Plus` 雾团（`EID 13805`）；② `142924` 日 `p90 = 12.0` 局部植被/阴影残差。
+
+### ★ 主线 B：Tarrey（`4188` 日 / `12902` 夜）— 当前主线
+- [x] **T1–T4**：`ObjectMaterial` 写入者归因、灯柱光源拆分、遮挡阴性对照、前景色块排名。
+- [ ] **▶ T5 · Tarrey 新基线实测与根因修复**（**当前节点**）
+  - [x] **T5-0 · 最新 `10b1a05` 构建 RTX 4080 基线重测**：
+    - **Tarrey Night `12902`**（关掉 Snow 专用 `BOTW_VOLUME_MASK_LIGHT_COLOR=1`）：MAE **`6.5614`**（原 `6.5829`，`-0.021`），`<=4` **`40.28%`**（原 `38.86%`，**`+1.42%`**），`p90 22.0`；`tarrey_right_road = 20.78`，`tarrey_left_ground = 8.57`。
+    - **交叉发现**：强开 `BOTW_VOLUME_MASK_LIGHT_COLOR=1` 会让 `12902` 整体偏品红（`+1.213 MAE`），证实必须按 palette 解析 `VolumeMaskColorNoUse`。
+    - **Tarrey Day `4188`**：MAE **`9.0976`**，`<=4` **`17.58%`**，`p90 30.0`，`signed = [-0.27, +3.43, +4.05]`；最差块集中在右侧树冠/天空过蓝（`+14.8~+19.6 B`）与左侧地面过亮（`+7.9 R/+6.8 B`）。
+  - [x] **T5-1**：按 palette 解析 `VolumeMaskColorNoUse`（`botw-formats/src/env.rs` + `postfx.rs` 统一乘 `sky.light_feature`，`postfx` 单测 4/4 通过）。
+  - [x] **T5-2**：恢复完整官方 Tarrey RTX 4080 配方（含 `DrawCross` 草、`--cube-origin`、`--cube-terrain-analyzer-diffuse`、`--native-cubemap-filter`、`BOTW_OBJECT_WIND=1`），并将 `FIELD_ADHOC_CAPTURE_4188` + `FIELD_BLACK_FAR_AMBIENT` 接入 `object_material`（`4188` `v_cls=0` opaque linear HDR 误差腰斩 `-48%`），同时补回 `4188` 缺失的 `VolumeMaskFog01`（日 `8.0157` 创历史新低，夜 `5.5920` / `<=4: 47.25%`）。
+  - [x] **T5-3**：合并另一台机器 `a700325`（修复 cubemap `edge()` 3× rim bug）并在 RTX 4080 上叠加 linear window（`vkFormat 37→43`）+ 完整官方配方（`DrawCross` 草 + `BOTW_OBJECT_WIND=1` + `VolumeMaskFog01`），**双帧刷新历史纪录**：夜 `12902` **`5.1751`（`<=4: 50.92%`，R 偏置归零 `+0.048`）**、日 `4188` **`7.7307`（首次破 8.0！）**；并完成原生 `frame12902.rdc` `E10950` RenderDoc `ray_cube` 审计。
+  - [x] **T5-4**：① 经 Native `frame4188.rdc` cubemap RenderDoc 审计，开启 `4188` `ObservedMoisture=true`（`--air-moisture 16.20297`）消除天空与 6 面 cubemap 过量雾气，`4188` Day 暴降 **`7.7307 → 7.1395`**（`<=4: 20.13% → 28.93%`）；② 修复 `local_light_fixture.rs` 的 `Without<RenderLayers>` 漏遮 bug（保留 `front_only=true`），彻底消除 `12902` 花坛底座橘光（`road` `14.48 → 12.29`，`signed R: +8.65 → -1.05`）并保住灯罩，双帧刷新纪录：**夜 `5.1259`（`51.18% <=4`）/ 日 `7.1288`（`29.03% <=4`）**！
+  - [x] **★ 2/3 视觉验收通过（Tarrey 里程碑 + `NORMAL_NEAR = 1.0 / NORMAL_FAR = 0.5`）**：用户目检确认恢复地形法线强度后前景立体感显著提升，Tarrey 正式突破 `2/3`！
+    - **Tarrey 保留精磨项（不阻塞 2/3）**：① 运行时 `DrawStone` 完整撒点（红圈内缺 5 块嵌入扁石）；② 原生 `tera_material` + `tera_normal` 混合锐度；③ `4188` 天空云状态 `wiiu-cloud-state-4188.json`。
+
+### ★ 主线 C：Hillside（`78333` 晴 / `85916` 雨）— 3/3 候选待目检
+- [x] **H1–H2 · 原生 `frame85916.rdc` / `frame78333.rdc` RenderDoc 审计与根因定位**：
+  - 原生 `85916` `E13565` `VolumeMaskFog01` `ufBlock_var[0] = (0.420515, 0.614000, 0.576527, 0.870193)` 精确 6 位匹配 `BgDifColor × F`（`VolumeMaskColorNoUse = true`），`78333` `E15817` 为 `(1.0, 0.833, 0.563, 2.006)`；开启 `BOTW_VOLUME_MASK_LIGHT_COLOR=1` 消除预导出 `env_params.ron` 的双倍压暗。
+  - 原生 `85916` `E13005` 主相机 `ModelView` translation 为 `R · (0, -camera.y, 0)`（XZ 跟随相机、Y 固定世界 0），而 cubemap `frame123839 EID 960` 为 `-camera_pos`（世界原点）。在 `clouds.wgsl` 拆分主相机 (`REDUCED_BUFFER`) 与 cubemap (`fragment`) 的 cloud dome 中心，彻底消除 `85916` 天空 `-17` code 偏暗与 `78333` 左上云团偏移，同时保住 Snow `133790` `+Y` 天顶亮度。
+- [x] **H4 · `78333` 蓝圈树冠与红圈崖面逐 pass 归因修复**：
+  - 去掉 `object_material.wgsl` 非原生 `CROWN_CORE_LIGHT = 0.4` 压暗并让树叶接入 `authored_height_fog_look`，叠加 `BOTW_TERRAIN_NATIVE_SAMPLERS=1` 后，蓝圈黄绿树恢复原生金黄通透感（`grad 6.64 → 7.78` vs 原生 `7.69`），`78333` 整图降至 **`8.6443`（`<=4: 29.74%`）**；红圈 `118 m` 崖面确认来自地形高 LOD 几何法线与侧向投影（`SI-LGT-20`），记入精磨清单。
+- [x] **★ 3/3 视觉验收通过（Hillside 里程碑 `43b6941`）**：`78333` 晴与 `85916` 雨双帧目检通过，三组 6 帧全部达成视觉验收！
+  - **Hillside 保留精磨项（不阻塞 3/3）**：① `78333` `23 m` 树叶 `apply_haze` 蓝通道偏高（`0.0517` vs 原生 `0.0323` linear HDR，后续已实测 `apply_haze` 误差 `<0.001`）；② `78333` `DrawCross` 路面短草；③ `118 m` 崖面地形 LOD / `tera_material` clipmap 混合（`SI-LGT-20`）；④ `85916` 雨天 raw cubemap `+Y` 亮度/增益偏高。
+
+### ★ Phase 2：后 3/3 精磨与新场景扩展
+- [x] **P2-Water · 水体 `PS 24/140/25/141` R700 ISA 对齐**（`6f8c91e`, `e08bdcb`）：修复 `field_water` 双重雾化、接入 `Shadow.w` sky occlusion 与 `PS 25` 预雨法线。
+- [x] **P2-Terrain · `program9` 2-octave `MaterialCmb` detail normal (`×3.317`, `×5.913`) + `micro` 对比度**（2026-12-10）：
+  - 核对 `native-writer-5934.ps-uniform-2.bin` 全部 **88/88** 材质，确认 `b139[id+9].w = floor(unknown[1]*4096) + min(unknown[0], 0.999)`（0 mismatches）及 `PS12` ring 7 `detail_fade`（`23.2–30.5 m`）。
+  - RTX 4080 6 帧 A/B：Tarrey `4188` 前景土路 `std 7.27 → 7.97`、`grad 2.74 → 3.25`（+18.6%，逼近 Native `3.79`），Hillside `78333` 前景地面 `grad 2.41 → 2.93`（+21.6%），6 帧全线零回归（默认开启，`BOTW_TERRAIN_DETAIL=0` 可回退对照）。
+- [ ] **P2-Capture · 新三组野外对拍（Phase 2：0/3）**：
+  - **Water 1（`8699` 雷雨 / `9648` 晴 / `10525` 黄昏，海利亚湖东岸 `tower09`）— 当前主线（50%）**：
+    - [x] **W1-0 / W1-1**：提取三帧精确相机位姿 `(376.55, 94.73, 2830.98, 76.218°, -27.359°)` 与原生 `wiiu-cloud-state`，完成 `tower09`（半径 `1500 m`，同时覆盖 `water1` + `water2`）烘焙与首版 RTX 4080 基线：
+      - `8699`（雷雨 `16:00`）：**`12.0893` MAE**（`fg_grass 7.18`、`open_water 14.24`，整体偏亮 `+9/+12/+9`）；
+      - `9648`（晴 `16:30`）：**`20.3187` MAE**（`open_water 26.43`、`shallow_shore 12.04`）；
+      - `10525`（黄昏 `17:00`）：**`17.1003` MAE**（`open_water 22.19`、`shallow_shore 11.42`）。
+    - [x] **W1-2 · 精确时刻 + `8699` 雷雨/湿润度基线**：
+      - 反解原生 `sun_dir`（slope `-1.1000`）：`9648 = 16:32:01.546`、`10525 = 17:01:15.077`，实测对整图 MAE 影响 `< 0.2`（`20.1373` / `17.0348`），排除时钟误差作为主因。
+      - `8699` 受控对照：确认原生天气为 `thunderrain`（`12.09` vs `thunderstorm` `27.49`）；开启 `--cube-no-feedback` 降至 **`10.1386`**；`--air-moisture` 扫参显示湿度是高杠杆主因（`8699` `30→8.33`，`9648` `30→18.21`），需从原生 Pre-Shading 导出 `100 × Look 16.w` 实测值。
+    - [ ] **W1-3 · 水体逐 pass 审计**：① 从原生 `E6583`/`E6057`/`E6103` 导出真实 `Look 16.w`（ad hoc fog 强度）；② 抓 `9648` Viewer RenderDoc 对比 `field_water` 输入，拆分太阳 glint 面积/亮度（原生 `35864` vs `14318` 像素 `>200`）、近岸水面 rows 380–500 偏亮（`+15..+23` code）与 `shallow_shore` 暖偏（`+11 R`）。
+  - **Water 2（`13531` 晚霞 / `18691` 夜 / `31913` 黎明暴雨）**：待启动（资产已由 `lake_hylia` 覆盖）。
+  - **Faron Sunset（`64593` 雨中日落 / `67728` 雨中暮色）**：待启动。
+
+### ★ 下一阶段：野外扩展抓帧计划（Post-3/3，按未覆盖子系统排序）
+- [ ] **P0 · 水体岸边配对**（晴天 + 黄昏）：打通 Class 22→6 `TeraWater`/`field_water`、Pre-Shading Layer 1 水下底色、折射与反射。
+- [ ] **P1 · 雷暴/闪电瞬间 & 沙漠沙尘暴/火山岩浆**：覆盖 `lightning ratio`、饱和 `wetness`、极端气候 `FeatureFogColor` 与 4-layer Bloom。
+- [ ] **P2 · 密林光柱 & 半室内/洞口交界**：覆盖非 `row 0` 森林气候门控、强 `VolumeMask` 光柱、`hemi_inner` 与进出室内 cubemap 探针边界。
