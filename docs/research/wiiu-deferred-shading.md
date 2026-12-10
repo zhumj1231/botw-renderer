@@ -1847,7 +1847,13 @@ f = (1 − saturate(−V·N′)) 5 · saturate(0.8 + shadow.x·shadow.w)
 F    = f + 0.02·(1 − f)
 ```
 
-`N′` is a normal slightly deflected to the sun (share of `(1−w)`, w = 0.5...1 in distance); S is a cube map in the direction of reflection corrected to the sphere of radius |P|+200, LOD `3−3·gloss`; E is a cube map according to normal, LOD 3. The exact formulas of solar members (diffuse and glare) are partially read.
+`N′` is a normal slightly deflected to the sun (share of `(1−w)`, w = 0.5...1 in distance); S is a cube map in the direction of reflection corrected to the sphere of radius |P|+200, LOD `3−3·gloss`; E is a cube map according to normal, LOD 3.
+
+**Native R700 ISA verification of PS 24 (`field_water`) and PS 140 (`preshading_field_water`) (Wii U JP v208, 2026-12-10).** Disassembling `uking_sys_v208/model001-program00024-ps.code` and `model001-program00140-ps.code` via `disassemble_gx2` settles the remaining ALU details:
+- **Solar diffuse omits `N·L`:** groups 49.w, 57.y, 60.x, 61–62 compute `sun_diffuse = environment[5] · saturate(shadow.x·shadow.w + 0.25) · (1 − (1 − L·H)⁵)`, added directly to `E·(1 − f)` without `N·L` or `LightAnalyzer` scaling.
+- **Main-light handoff ratio (`r = scene_material[2].w`):** groups 44–61 scale `L_scaled = −environment[4]·r` and `H_scaled = −normalize(V + L)·r`, so `L·H` scales by `r²`, `N·H` and `N·L` scale by `r`, and the GGX glint (`0.25 · F_LH / (k + N·V·(1−k)) · N·L · α² / ((N·H)²·(α²−1)+1)² / (k + N·L·(1−k))`, `α = saturate((1−gloss)² + 0.01)`) is multiplied by `scene_material[1].x · shadow.x·shadow.w · r⁴`.
+- **`prepass1` and final fog blend:** group 42 samples `gsys_light_prepass` layer 1 (`t10, s10`), group 63 adds it to `S·F`, and groups 66–67 export `out.rgb = fog.rgb + s·C`, `out.a = flag·s²` (blend `src·1 + dst·src.a` over unfogged `L·(1−a)`).
+- **Height-fog noise in PS 140:** group 91 (`SAMPLE_LZ R0.x, world.xz * 0.001, t0, s0`) matches PS 112/108 (`min_lod = 1`, `authored_height_fog_look`), and group 99.t writes `Shadow.w` (top-down sky occlusion).
 
 **E and S on GLSL program 24 (reread 2026-09-29).** PS textures - slots 1, 2, 4, 6, 7, 8 (cube), 10 (slots)`gsys_light_prepass`, layer 1), 11, 13; `LightAnalyzer` (`gsys_user4`) the programme does not read. `E = textureLod(cup, turn N, 3.0)` comes in only `albedo·(… + E·(1−f))` - without scale and saturation of the analyzer (at the relief - `field_ambient`). S: `V = P/|P|`, `r = V − 2(N·V)N`, `D = P − c` (`c` = u3), `b = r·D`, `t = −b + sqrt(b² − (|D|² − (|P|+200)²))`direction. `P + t·r − c`, normalized and rotated in rows `inverse(A)`module `r.y` Nope.
 

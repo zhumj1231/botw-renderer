@@ -18,7 +18,7 @@
     mesh_view_bindings::{view, lights, light_probes},
     view_transformations::{depth_ndc_to_view_z, position_world_to_view},
 }
-#import botw::look::{Look, diffuse_gain, apply_haze}
+#import botw::look::{Look, diffuse_gain, haze_terms}
 #import botw::clouds::{CloudParams, cloud_shadow}
 #import botw::deferred_light::cube_at
 
@@ -115,21 +115,29 @@ fn sun_share(
     shadow_map: texture_2d<f32>,
     shadow_sampler: sampler,
     clouds: CloudParams,
+    light_change: f32,
 ) -> SunShare {
     var share: SunShare;
     share.diffuse = vec3(0.0);
     share.glint = vec3(0.0);
     share.visibility = 0.0;
+    let r = light_change;
+    let r2 = r * r;
+    let r4 = r2 * r2;
     for (var i = 0u; i < lights.n_directional_lights; i++) {
         // The main light (`daynight.rs`: the game's `dir_main`, the sun by
         // day, the night light at night) is the only one.
         let light = lights.directional_lights[i];
         let l = light.direction_to_light;
         let h = normalize(l + v);
-        let n_dot_l = saturate(dot(n, l));
+        // Native PS 24 (groups 44–61) scales L and H by
+        // `uking_dynamic_base_light_change_ratio` (r) before the dot products
+        // and multiplies the glint by r^4 so it fades smoothly during the
+        // day/night main-light handoff.
+        let n_dot_l = saturate(dot(n, l) * r);
         let n_dot_v = saturate(dot(n, v));
-        let n_dot_h = saturate(dot(n, h));
-        let l_dot_h = saturate(dot(l, h));
+        let n_dot_h = saturate(dot(n, h) * r);
+        let l_dot_h = saturate(dot(l, h) * r2);
         let rough = 1.0 - gloss;
         // α = (1 − gloss)² + 0.01 (0x3c23d70a), squared for D.
         let alpha = saturate(rough * rough + bitcast<f32>(0x3c23d70au));
@@ -145,9 +153,10 @@ fn sun_share(
         }
         let radiance = light.color.rgb * view.exposure / 3.14159265;
         // saturate(shadow + 0.25): the sun still lights the water's body
-        // a little in shadow.
+        // a little in shadow (verified in native PS 24 groups 49.w, 57.y, 60.x:
+        // no N·L factor on water diffuse).
         share.diffuse = radiance * saturate(visibility + 0.25) * (1.0 - f_lh);
-        share.glint = radiance * visibility * fresnel * 0.25 / (k + n_dot_v * (1.0 - k)) * n_dot_l * d / (k + n_dot_l * (1.0 - k));
+        share.glint = radiance * visibility * r4 * fresnel * 0.25 / (k + n_dot_v * (1.0 - k)) * n_dot_l * d / (k + n_dot_l * (1.0 - k));
         share.visibility = visibility;
         return share;
     }
@@ -156,11 +165,13 @@ fn sun_share(
 
 // What a water program leaves in the G-buffer for its pixel: albedo
 // (before the G-buffer's encoding), the colour buffer (what shows through),
+// the transmission weight `(1 - opacity)` multiplying the scene behind,
 // the gloss (6 bits, steps of 4/255) and the world-space normal (the
 // deferred pass normalizes what it reads).
 struct WaterPixel {
     albedo: vec3<f32>,
     transmitted: vec3<f32>,
+    transmitted_weight: f32,
     gloss: f32,
     normal: vec3<f32>,
 }
@@ -202,7 +213,7 @@ fn field_water(
     // 1) keeps w = 0.5 + 0.5·saturate(25 / (z·tan(fovy/2))) of itself.
     let lean = 0.5 + 0.5 * saturate(25.0 / (-view_position.z * tan_half_fov));
     let leaned = normalize(vec3(n.x, n.y * lean, n.z));
-    let sun = sun_share(leaned, v, pixel.gloss, world, view_position.z, frag, shadow_map, shadow_sampler, clouds);
+    let sun = sun_share(leaned, v, pixel.gloss, world, view_position.z, frag, shadow_map, shadow_sampler, clouds, look.light[0].y);
     let facing = saturate(dot(leaned, v));
     // The game's Fresnel dims in shadow: saturate(0.8 + shadow).
     let f = pow(1.0 - facing, 5.0) * saturate(0.8 + sun.visibility);
@@ -224,12 +235,20 @@ fn field_water(
     let b = dot(r, to_pixel);
     let t = -b + sqrt(b * b - (dot(to_pixel, to_pixel) - reach * reach));
     let mirrored = cube_at(normalize(to_pixel + r * t), 3.0 - 3.0 * pixel.gloss);
-    var color = encoded + mirrored * fresnel + sun.glint * glint + pixel.transmitted;
+    var surface = encoded + mirrored * fresnel + sun.glint * glint;
 
     // The air between the camera and the water: Bevy's atmosphere lays its
     // aerial perspective over the opaque scene before the transmissive
-    // phase, so the water adds a matching one itself, then the look's haze
-    // like every surface.
-    color = aerial_perspective(color, distance(world, view.world_position), view_dir, air);
-    return apply_haze(look, color, world, view_dir);
+    // phase, so only the water's own surface contribution needs a matching
+    // one (SI-WAT-03). For the look's haze, native PS 24 (groups 66–67)
+    // outputs `fog + s * surface` with alpha `s^2` blended over unfogged
+    // `L * (1 - a)`, yielding `fog + s * surface + s^2 * L * (1 - a)`.
+    // Because `view_transmission_texture` already contains one layer of
+    // opaque haze (`behind ≈ fog + s * L`), subtract `fog * (1 - a)` from
+    // `pixel.transmitted` before multiplying by `s` so shallow water is not
+    // double-fogged.
+    surface = aerial_perspective(surface, distance(world, view.world_position), view_dir, air);
+    let haze = haze_terms(look, world, view_dir);
+    let unfogged_transmitted = max(pixel.transmitted - haze.scattering * pixel.transmitted_weight, vec3(0.0));
+    return haze.scattering + haze.transmission * (surface + unfogged_transmitted);
 }

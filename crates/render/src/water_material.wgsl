@@ -35,7 +35,7 @@
     forward_io::{Vertex, VertexOutput, FragmentOutput},
     pbr_functions::main_pass_post_lighting_processing,
 }
-#import botw::look::{read_look_at, sky_cover, water_wetness_at}
+#import botw::look::{read_look_at, authored_height_fog_look, sky_cover, water_wetness_at}
 #import botw::clouds::CloudParams
 #import botw::field_water::{WaterPixel, field_water, scene_behind, scene_distance, unpack_normal}
 
@@ -293,10 +293,13 @@ fn fragment(
     let n = normalize(vec3(tangent_n.x, tangent_n.z, 0.0) + tangent_n.y * camera_up);
 
     // The game's deferred shading of the water pixel (field_water.wgsl).
-    let look = read_look_at(look_texture, in.world_position.xyz);
+    // Native PS 140 (`preshading_field_water`) samples height-fog noise with
+    // min_lod = 1 just like PS 112/108.
+    let look = authored_height_fog_look(look_texture, read_look_at(look_texture, in.world_position.xyz), world);
     var pixel: WaterPixel;
     pixel.albedo = albedo;
     pixel.transmitted = transmitted;
+    pixel.transmitted_weight = 1.0 - opacity;
     pixel.gloss = gloss;
     pixel.normal = n;
     let rain = vec2<f32>(water_wetness_at(look_texture, look, world, sky_cover(look_texture, look, world)), look.weather[0].y);

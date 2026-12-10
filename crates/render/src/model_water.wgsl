@@ -33,7 +33,7 @@
     forward_io::{Vertex, VertexOutput, FragmentOutput},
     pbr_functions::main_pass_post_lighting_processing,
 }
-#import botw::look::{read_look_at, sky_cover, water_wetness_at}
+#import botw::look::{read_look_at, authored_height_fog_look, sky_cover, water_wetness_at}
 #import botw::clouds::CloudParams
 #import botw::field_water::{WaterPixel, field_water, scene_behind, scene_distance, unpack_normal}
 
@@ -282,6 +282,7 @@ fn fragment(
         let color = c1.rgb * a + (c0.rgb - c1.rgb * a) * c4.z * c;
         pixel.albedo = g * color;
         pixel.transmitted = behind * (1.0 - a);
+        pixel.transmitted_weight = 1.0 - a;
         pixel.gloss = stored_gloss(value(1u) * (1.0 - c.r));
         let v = normalize(vec3(s + n, sqrt(1.0 - saturate(dot(n, n)))));
         pixel.normal = to_world(v, normal, tangent);
@@ -296,6 +297,7 @@ fn fragment(
         let behind_uv = select(straight, straight + indirect(1u) * s * q, kind == REFRACTING_GLASS);
         pixel.albedo = sample_a0.rgb * vertex_color.r * saturate(value(1u) * f);
         pixel.transmitted = scene_behind(behind_uv);
+        pixel.transmitted_weight = 1.0;
         pixel.gloss = stored_gloss(value(0u));
         pixel.normal = n;
     } else {
@@ -320,6 +322,7 @@ fn fragment(
             let e2 = clamped_pow(saturate(value(7u) * depth), value(3u));
             pixel.albedo = saturate(layers.rgb * k + saturate(c0.rgb * e2));
             pixel.transmitted = behind * (1.0 - e2);
+            pixel.transmitted_weight = 1.0 - e2;
             v = vec3(mix(n, e, m), mix(flat_n, flat_e, m));
             blend = vertex_color.w;
         } else {
@@ -336,6 +339,7 @@ fn fragment(
             let e2 = clamped_pow(saturate(value(7u) * depth), value(6u));
             pixel.albedo = saturate(c0.rgb * e2 + saturate(t * layers.rgb * k));
             pixel.transmitted = behind * (1.0 - e2);
+            pixel.transmitted_weight = 1.0 - e2;
             v = vec3((n + e) / 2.0, (flat_n + flat_e) / 2.0);
         }
         // The programs blend their gloss towards 1.
@@ -351,7 +355,7 @@ fn fragment(
         pixel.normal = world_n;
     }
 
-    let look = read_look_at(look_texture, world);
+    let look = authored_height_fog_look(look_texture, read_look_at(look_texture, world), world);
     let rain = vec2<f32>(water_wetness_at(look_texture, look, world, sky_cover(look_texture, look, world)), look.weather[0].y);
     var color = field_water(pixel, world, pbr_input.V, in.position.xy, look, params.surface.z, params.surface.w, cloud_shadow_map, cloud_shadow_sampler, clouds, rain);
     // SI-MWT-02: blended programs blend their lit result over the frame.

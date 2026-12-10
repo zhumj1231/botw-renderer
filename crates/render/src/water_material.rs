@@ -850,4 +850,37 @@ mod tests {
         assert!((area - expected).abs() / expected < 1e-4);
         assert!(positions.iter().all(|p| p[1] == SEA_LEVEL));
     }
+
+    #[test]
+    fn field_water_avoids_double_fog_and_uses_native_ps24_ps140_terms() {
+        let field_water = include_str!("field_water.wgsl");
+        let water_material = include_str!("water_material.wgsl");
+        let model_water = include_str!("model_water.wgsl");
+
+        // Native PS 24 (groups 66-67) blends `fog + s * surface + s^2 * (1 - a) * L_unfogged`.
+        // Since `view_transmission_texture` already contains one opaque haze layer
+        // (`behind = fog + s * L_unfogged`), subtracting `fog * (1 - a)` recovers exact s^2 scaling.
+        let fog = Vec3::new(0.18, 0.24, 0.36);
+        let s = 0.72f32;
+        let surface = Vec3::new(0.12, 0.20, 0.25);
+        let l_unfogged = Vec3::new(0.45, 0.38, 0.22);
+        let behind = fog + s * l_unfogged;
+        for opacity in [0.0f32, 0.4, 1.0] {
+            let w = 1.0 - opacity;
+            let transmitted = behind * w;
+            let unfogged_transmitted = (transmitted - fog * w).max(Vec3::ZERO);
+            let actual = fog + s * (surface + unfogged_transmitted);
+            let native = fog + s * surface + s * s * w * l_unfogged;
+            assert!(
+                (actual - native).length() < 1e-6,
+                "opacity={opacity}: actual={actual:?} native={native:?}"
+            );
+        }
+
+        assert!(field_water.contains("haze_terms(look, world, view_dir)"));
+        assert!(field_water.contains("haze.scattering * pixel.transmitted_weight"));
+        assert!(field_water.contains("look.light[0].y"));
+        assert!(water_material.contains("authored_height_fog_look("));
+        assert!(model_water.contains("authored_height_fog_look("));
+    }
 }
