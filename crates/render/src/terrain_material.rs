@@ -362,23 +362,9 @@ pub fn blank_mate() -> Image {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn material_blend_weight_matches_native_program9_height_modulation() {
-        let weight = |w0: f32, g0: f32, g1: f32| {
-            let h0 = 0.05 + 0.95 * g0;
-            let h1 = 0.05 + 0.95 * g1;
-            (w0 * h1) / ((1.0 - w0) * h0 + w0 * h1)
-        };
-        assert_eq!(weight(0.0, 0.2, 0.8), 0.0);
-        assert_eq!(weight(1.0, 0.2, 0.8), 1.0);
-        // Equal MaterialCmb.b reduces to linear blend.
-        assert!((weight(0.37, 0.4, 0.4) - 0.37).abs() < 1e-6);
-        // Higher MaterialCmb.b on material 1 sharpens its contribution past linear 0.5.
-        let sharpened = weight(0.5, 0.0, 1.0);
-        assert!((sharpened - (1.0 / 1.05)).abs() < 1e-6);
-        assert!(sharpened > 0.95);
-
+    fn sample_blend_keeps_linear_per_tap_weight_until_native_clipmap() {
         let wgsl = include_str!("terrain_material.wgsl");
-        assert!(wgsl.contains("fn material_blend_weight("));
-        assert!(wgsl.contains("material_blend_weight(f32(m.z) / 255.0, a.gloss, b.gloss)"));
+        assert!(wgsl.contains("return mix_surface(a, sample_material(m.y, p), f32(m.z) / 255.0);"));
+        assert!(!wgsl.contains("fn material_blend_weight("));
     }
 }
