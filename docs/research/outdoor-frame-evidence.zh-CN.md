@@ -69,7 +69,7 @@ flowchart LR
 | 53396 雨后 | — | E11905 的 RT0 Shadow.G | — | 同机位的地表 wetness |
 | 123839 另一机位的雪夜 | — | — | — | E10370 的飘雪写 1280×720 的 `R11G11B10F` scene color（资源 32641，槽号待核），以 `D32` camera depth 做 depth test，关闭 depth writes |
 
-[固定机位与抓帧编号](wiiu-fixed-camera-baselines.md) · [Expand 和 Pre-Shading 的输出槽读取](../../tools/research/validate_day_night_stages.py) · [雨中与雨后](weather.md#live-rain-and-post-rain-comparison) · [雪坡 volumetric fog](wiiu-fixed-camera-baselines.md) · [飘雪附件与深度状态](eft-shaders.md#live-snowfall-in-frame-123839)
+[固定机位与抓帧编号](wiiu-fixed-camera-baselines.md) · [Expand 和 Pre-Shading 的输出槽读取](../../tools/research/validate_day_night_stages.py) · [雨中与雨后](weather.md#live-rain-and-post-rain-comparison) · [雪坡 volumetric fog](wiiu-deferred-shading.md#live-haze-intensity-and-mask-after-the-daynight-comparison) · [飘雪附件与深度状态](eft-shaders.md#live-snowfall-in-frame-123839)
 
 补完整表时，在 RenderDoc 选中对应事件，打开 **Pipeline State → Framebuffer**，记录每个 color attachment slot 的绑定、格式、mip 和 array slice，再记录 depth attachment 及写入状态。要区分「绑定到这个槽」和「这笔绘制实际改了像素」，可以用 **Pixel History** 或对比事件前后的附件。
 
@@ -81,7 +81,7 @@ Shadow map 记录从光源看到的最近 occluder depth。着色时把 shadow r
 
 ### Bevy 对照入口
 
-`--native-shadow-projection` 从当前 camera 和 directional light 构建三个 projections，`--shadow-fixture` 则使用已有抓帧导出的 matrices 和 splits。做原版 A/B 时先确认 caster 和 receiver 使用同一个 projection，再比较选定接收点的 shadow-map depth 与 `Expand.R`。这里的 fixture 指原版 matrices 对照。正文的 [Synthetic fixture](#synthetic-fixture--一块地面一块遮挡板) 只需要本地 Python。 [独立版 native projection 开关](wiiu-deferred-shading.md#live-perspective-middle-and-far-cascades) · [RenderDoc 矩阵注入核查](wiiu-deferred-shading.md#fixed-camera-projection-and-caster-check)
+`--native-shadow-projection` 从当前 camera 和 directional light 构建三个 projections，`--shadow-fixture` 则使用已有抓帧导出的 matrices 和 splits。做原版 A/B 时先确认 caster 和 receiver 使用同一个 projection，再比较选定接收点的 shadow-map depth 与 `Expand.R`。这里的 fixture 指原版 matrices 对照。下文的 [Synthetic fixture](#synthetic-fixture--一块地面一块遮挡板) 只需要本地 Python。 [独立版 native projection 开关](wiiu-deferred-shading.md#live-perspective-middle-and-far-cascades) · [RenderDoc 矩阵注入核查](wiiu-deferred-shading.md#fixed-camera-projection-and-caster-check)
 
 ### Real-Time Shadows Algorithm
 
@@ -246,7 +246,7 @@ flowchart LR
 
 ### 雪地 Sky Rendering | Cloud dome 如何影响 indirect lighting（1/3 通过）
 
-在雪夜帧 `133790` 和另一机位的雪景帧 `123839`（EID 960）中，原版 **cubemap 相机**绘制 cloud dome 的 `ModelView` translation 为 `-camera_pos`，即以 **world origin `(0, 0, 0)`** 为中心。独立渲染器原先把 cloud dome 放在相机周围。站在离原点约 4.6 km 的海布拉向上看，原版 cubemap 会采到 cloud dome 侧面（叠加 `adhoc` fog），旧实现却采到穹顶，压暗了 environment cubemap 的 `+Y` 面并连带拉暗雪坡 indirect lighting。将 cubemap 路径改回 world origin 后，在保留 cubemap 云层的 RTX 4080 Vulkan 固定机位 A/B 中，雪夜 `133790` 的环境画面 RGB8 MAE 从 **3.955 降到 3.152**，误差在 4 个码值以内的比例从 **56.33% 升到 72.57%**；雪地白天 `142924` 从 **4.610 降到 4.599**（`<=4: 57.46%`）。 [cloud dome 矩阵与天空实验](wiiu-sky-resources.md) · [交接记录](../../HANDOFF.md)
+在雪夜帧 `133790` 和另一机位的雪景帧 `123839`（EID 960）中，原版 **cubemap 相机**绘制 cloud dome 的 `ModelView` translation 为 `-camera_pos`，即以 **world origin `(0, 0, 0)`** 为中心。独立渲染器原先把 cloud dome 放在相机周围。站在离原点约 4.6 km 的海布拉向上看，原版 cubemap 会采到 cloud dome 侧面（叠加 `adhoc` fog），旧实现却采到穹顶，压暗了 environment cubemap 的 `+Y` 面并连带拉暗雪坡 indirect lighting。将 cubemap 路径改回 world origin 后，在保留 cubemap 云层的 RTX 4080 Vulkan 固定机位 A/B 中，雪夜 `133790` 的环境遮罩（environment mask）RGB8 MAE 从 **3.955 降到 3.152**，误差在 4 个码值以内的比例从 **56.33% 升到 72.57%**；雪地白天 `142924` 从 **4.610 降到 4.599**（4-code 一致率由上步 `57.17%` 进一步升至 **`57.46%`**）。 [cloud dome 矩阵与天空实验](wiiu-sky-resources.md) · [交接记录](../../HANDOFF.md)
 
 另一处修正在 sky LUT。雪夜原版 E145 的 `cEffectiveBelowHorizon` 为 0：地平线以下的行保留 alpha 为 0，scattering LUT 的采样坐标 clamp 在 horizon。单独开启这项修正时，雪地白天的独立版输出与修正前逐字节一致，雪夜整体偏蓝也基本没变，因而可排除这项查表差异是该偏色的主因。雪地昼夜已**通过 1/3 目视验收**，保留精磨项为雪夜 `+1.82 B` 微弱偏冷与右侧山脊随机 `FieldHaze_Plus` 雾团（E13805）。 [原版 Sky LUT 读回](wiiu-sky-resources.md) · [雪地验收与剩余差异](../../HANDOFF.md)
 
@@ -254,7 +254,7 @@ flowchart LR
 
 volumetric fog 的颜色取决于调色板。如果 `VolumeMaskColorNoUse` 打开，读取原版调色板时以 `BgDifColor` 的 RGB 作为 fog color 来源。独立版在 `crates/botw-formats/src/env.rs` 接上了按 palette 解析的回退，并在 `postfx.rs` 中将所选颜色统一乘以 `sky.light_feature`（`F`）。 [原版调色板与抓帧常量](light-shafts.md#the-palette-colour-volumemaskcolor-volumemaskintencity)
 
-泰瑞镇白天 `4188` 的对照发现，一批在原版走 class 4 deferred shading 的表面，在独立版走的是 forward `object_material`。把 `4188` 的 ad hoc fog 参数和黑色远景 ambient light 接到这条路径后，这批表面在 **120～250 m** 的 opaque pass linear HDR MAE 从 **0.0804 降到 0.0418**，在 **250～1,000 m** 从 **0.0746 降到 0.0363**。随后进入 compositing 阶段，补齐缺失的 `VolumeMaskFog01`、linear 窗户自发光贴图（`em_Glass_IchikaraHouse_A_Emm{2,3}` `vkFormat 37→43`）以及三项引擎级修复：
+泰瑞镇白天 `4188` 的对照发现，一批在原版走 class 4 deferred shading 的表面，在独立版走的是 forward `object_material`。把 `4188` 的 ad hoc fog 参数和黑色远景 ambient light 接到这条路径后，这批表面在 **120～250 m** 的 opaque pass linear HDR MAE 从 **0.0804 降到 0.0418**，在 **250～1,000 m** 从 **0.0746 降到 0.0363**。随后进入 compositing 阶段，补齐缺失的 `VolumeMaskFog01`、linear 窗户自发光贴图（`em_Glass_IchikaraHouse_A_Emm{2,3}` `vkFormat 37→43`）以及四项引擎级修复：
 
 1. **Cubemap `edge()` rim-light 守卫（`a700325`）**：在 `deferred_light.wgsl` 中将屏幕空间深度边缘提亮 `edge()` 限制在 `#ifdef DEPTH_PREPASS` 下，消除 cubemap 渲染面无 depth prepass 时触发的 `3×` rim-light 误放大。
 2. **白天观测湿度对齐（`--air-moisture 16.20297`）**：对比原生 `frame4188.rdc` cubemap（`ResourceId::12343`，`all_mean = [0.3175, 0.2794, 0.1662]`）确认关闭观测湿度会使天空与 6 面 cubemap 雾气过重（`face 2 +Y` 达 `1.30×`）；开启后 `4188` Day MAE 从 **7.731 降至 7.140**（`<=4: 20.13% → 28.93%`）。
@@ -263,11 +263,11 @@ volumetric fog 的颜色取决于调色板。如果 `VolumeMaskColorNoUse` 打�
 
 ### 山坡晴雨 (`78333` / `85916`) | Cloud dome 双中心、`VolumeMask×F` 与树冠光照（3/3 通过）
 
-在山坡晴雨机位（相机 `(3190.15, 301.85, -1652.33)`，距世界原点约 `3.59 km`）上，原生 RenderDoc 回放进一步修正了两处跨场景关键机制，使全部三组固定机位（6 帧）达成 **3/3 目视验收**：
+在山坡晴雨机位（相机 `(3190.15, 301.85, -1652.33)`，距世界原点约 `3.59 km`）上，原生 RenderDoc 回放进一步修正了三处跨场景关键机制，使全部三组固定机位（6 帧）达成 **3/3 目视验收**：
 
 1. **`VolumeMaskFog01` `haze_palette` 6 位实测校验**：原生雨天 `frame85916.rdc` `E13565` 绑定 `ufBlock_var[0] = (0.420515, 0.614000, 0.576527, 0.870193)`，与 `BgDifColor (0.800, 1.000, 0.791) × F (0.525, 0.614, 0.729)` 精确对齐至 6 位小数；原生晴天 `frame78333.rdc` `E15817` 为 `(1.000000, 0.832989, 0.562583, 2.005503)`。由于预导出的 `env_params.ron` 早于 `VolumeMaskColorNoUse` 解析改动，雨天需配合 `BOTW_VOLUME_MASK_LIGHT_COLOR=1` 才能避免对旧 `volume_mask_color` 叠乘 `F` 造成的双倍压暗。
 2. **主相机 vs cubemap 的 cloud dome 双中心（`e906852`）**：原生 `frame85916.rdc` `E13005`（主相机 cloud layer）的 `ModelView` translation 为 `(0.0, -293.846558, +69.028809) = R · (0, -301.85, 0)`，证明**主相机 cloud dome 中心在 `(camera.x, 0, camera.z)`**（XZ 跟随相机、Y 固定世界 0），与 **cubemap 相机**（`frame123839.rdc EID 960`，中心在世界原点 `(0, 0, 0)`）不同。在 `clouds.wgsl` 拆分 `REDUCED_BUFFER`（主相机）与 `fragment`（cubemap）后，`85916` 雨天天空 `-17` code 偏暗与 `78333` 左上云团偏移同时消除，且完整保留了雪夜 `133790` `+Y` 天顶亮度。
-3. **树冠内部光照与自阴影（`43b6941`）**：在 `object_material.wgsl` 中移除非原生的 `CROWN_CORE_LIGHT = 0.4`（`SI-LGT-18`）树冠内部压暗并让树叶接入 `authored_height_fog_look`，叠加 `BOTW_TERRAIN_NATIVE_SAMPLERS=1` 与内置树叶自阴影/径向法线开关（`BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`、`BOTW_FOLIAGE_RADIAL_NORMAL=1`）后，`78333` 右侧黄绿树与枫树恢复原生金黄明暗层次（`BLUE_TREE` `grad: 6.64 → 7.78` vs 原生 `7.69`），晴天 `78333` 达 **`8.644` / `8.753` MAE**（`<=4: 29.75%`，含未遮罩 Beedle NPC；`SKY` 误差 `< 1.3` code），雨天 `85916` 达 **`6.912` MAE**（cubemap 同用 `(0, y, 0)` 对照组为 **`5.558`** / `<=4: 23.66%`）。保留精磨项：`78333` `23 m` 树叶 `apply_haze` 蓝通道偏高（`0.0517` vs 原生 `0.0323` linear HDR）、`DrawCross` 路面短草、`118 m` 崖面地形 LOD/`tera_material` 混合，以及 `85916` 雨天 raw cubemap `+Y` 亮度增益偏高。 [山坡 3/3 验收记录](../../HANDOFF.md)
+3. **树冠内部光照与自阴影（`43b6941`）**：在 `object_material.wgsl` 中移除非原生的 `CROWN_CORE_LIGHT = 0.4`（`SI-LGT-18`）树冠内部压暗并让树叶接入 `authored_height_fog_look`，叠加 `BOTW_TERRAIN_NATIVE_SAMPLERS=1` 与内置树叶自阴影/径向法线开关（`BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`、`BOTW_FOLIAGE_RADIAL_NORMAL=1`）后，`78333` 右侧黄绿树与枫树恢复原生金黄明暗层次（`BLUE_TREE` `grad: 6.64 → 7.78` vs 原生 `7.69`），晴天 `78333` 达 **`8.644` / `8.753` MAE**（`<=4: 29.75%`，含未遮罩 Beedle NPC；`SKY` 误差 `< 1.3` code），雨天 `85916` 达 **`6.912` MAE**（cubemap 同用 `(0, y, 0)` 对照组为 **`5.558`** / `<=4: 23.66%`）。保留精磨项：`78333` `23 m` 树叶 `apply_haze` 蓝通道偏高（`0.0517` vs 原生 `0.0323` linear HDR；原生 `PS 108` R700 ISA 已证实树叶三层雾与 `VolumeMask` 公式与 `PS 112` 一致，差异收窄至雾/环境光输入）、`DrawCross` 路面短草、`118 m` 崖面地形 LOD/`tera_material` 混合，以及 `85916` 雨天 raw cubemap `+Y` 亮度增益偏高。 [山坡 3/3 验收记录](../../HANDOFF.md)
 
 ## 5. Weather Rendering | 分别追踪 surface wetness 和 particles
 
@@ -289,7 +289,7 @@ volumetric fog 的颜色取决于调色板。如果 `VolumeMaskColorNoUse` 打�
 flowchart LR
     GB["Opaque G-buffer<br/>RT0: class+field | RT1: albedo+metal/flags | RT3: normal+gloss/flag"] --> C4["Class 4: field_hybrid<br/>地形 / 岩石 / 建筑 / 草卡<br/>PS 112 → PS 32"]
     GB --> C7["Class 7: field_leaf<br/>树冠 / 远景树叶<br/>PS 108 → PS 28"]
-    GB --> C22["Class 22→6: field_water<br/>水体折射与反射<br/>读取 Pre-Shading Layer 1"]
+    GB --> C22["Class 22→6: field_water<br/>水体折射与反射 · PS 140 → PS 24<br/>读取 Pre-Shading Layer 1"]
     GB --> CH["Character: chara_*<br/>Link / NPC 风格化两阶着色"]
     C4 --> HDR["1280×720 R11G11B10F<br/>Linear Scene HDR"]
     C7 --> HDR
@@ -319,6 +319,9 @@ flowchart LR
    - 用全分辨率 depth 与 normal 在 half-resolution 4-tap footprint 内做 **depth- and normal-guided upsampling**，取回 ambient、shadow 与雾。
    - 叠加全分辨率高频项：**direct diffuse (`N·L`)**、**GGX specular + Schlick Fresnel**（`F₀ = lerp(0.04, albedo, metal)`）、**cubemap 镜面反射**（按 `mip = 3 − 3·gloss` 采样）、**轮廓提亮 `edge()`**（仅在有 `DEPTH_PREPASS` 的主视角生效，cubemap 渲染面跳过）、**雨天 wetness**（提高 gloss 并施加 normal perturbation）以及 **局部点/聚光源**（通过 `3×3×6` `ray_cube` 遮挡图消除穿墙/灯座漏光）。
    - 最终按 `fogInscattering + transmittance × surfaceLighting` 混合输出到 `R11G11B10F` scene HDR（blend 模式 `src·1 + dst·src.a`）。
+3. **树叶与水体分支的原生 R700 ISA 复验（Wii U JP v208，2026-12-10）**：
+   - **`PS 108`（`preshading_field_leaf`）**：原生 ISA 证实树叶的三层雾与 `VolumeMask` 混合公式与 `PS 112` 完全一致，仅在 ambient（向天顶抬高法线、无 SSAO）和透射分支上区分。
+   - **`PS 140` + `PS 24`（`preshading_field_water` / `field_water`）**：原生 ISA 证实 `PS 140` 同样采 mip-1 高度雾噪声（`SAMPLE_LZ`, `min_lod = 1`）并写 `Shadow.w` 天顶遮挡；`PS 24` 太阳漫反射不含 `N·L`（`saturate(shadow.x·shadow.w + 0.25)·(1 − (1 − L·H)⁵)`，无 `LightAnalyzer` 缩放），日夜切换系数 `r`（`scene_material[2].w`）按 `r` / `r²` / `r⁴` 缩放 `L/H` 与 GGX 高光，并输出 `out.rgb = fog + s·C`、`out.a = flag·s²` 叠在未雾化水下底色 `L·(1−a)` 上形成单层雾 `fog + s·C + s²·L·(1−a)`（独立渲染器已在 `6f8c91e` 消除浅水双重雾化并补齐 `r` 与 mip-1 噪声）。 [水体原生 ISA 核对](wiiu-deferred-shading.md#outdoor-material-paths)
 
 ### 6.3 像素级抓帧复验（Color Space、材质混合、法线强度与树冠光照）
 
@@ -344,7 +347,7 @@ flowchart LR
 
 | 优先级 | 建议场景与配对 | 目标覆盖的渲染子系统 / Open Questions |
 | --- | --- | --- |
-| **P0** | **水体岸边**（海利亚湖 / 双子山河岸，晴天 + 黄昏） | Class 22→6（`TeraWater`/`field_water`）、Pre-Shading Layer 1 水下着色底色、折射、水深吸收、cubemap 镜面反射与岸边泡沫 |
+| **P0** | **水体岸边**（海利亚湖 / 双子山河岸，晴天 + 黄昏） | Class 22→6（`TeraWater`/`field_water`）：`PS 24`/`PS 140` 原生 ISA 与单层雾/光切换/mip-1 噪声已静态对齐（`6f8c91e`），待实帧复验折射、水深吸收、`Shadow.w`（`sky_visibility`）、cubemap 镜面反射与岸边泡沫 |
 | **P1** | **雷暴与闪电**（同机位：雷雨常态 vs 闪电瞬间） | `lightning ratio` 对 `LightAnalyzer` 与主光的瞬时切换、重雨饱和 `wetness` 路面高光、强风 `FieldHaze_Plus` |
 | **P1** | **格鲁德沙漠**（晴天 vs 沙尘暴）或 **奥尔汀火山**（岩浆 + 火山灰） | 极端干燥/沙尘 `FeatureFogColor` 与远景 `baked irradiance shadow`；高亮岩浆触发的 4-layer Bloom 与极暖气候调色板 |
 | **P2** | **密林 / 迷雾森林**（Korok Forest 或菲罗尼雨林，晨光带光柱） | 非 `row 0`（森林行）气候门控、大面积 Class 7（`field_leaf`）叠层透射、`VolumeMask` 强体积光柱（light shafts） |
@@ -352,11 +355,11 @@ flowchart LR
 
 ## Web Demo Algorithm Notes
 
-这些小场景用合成输入来复现已有证据支持的计算。各页都可以切换 preset、拖动参数和查看中间值。时间、材质、地形和粒子源属于实验输入。原版参数和适用范围见下面的出处。运行 `node tools/research/check_web_experiments.cjs` 可检查 terrain morph、SSAO、cubemap history、LightAnalyzer、雾合成、wetness 以及 PBR/display 的数值用例。
+这些小场景用合成输入来复现已有证据支持的计算。各页都可以切换 preset、拖动参数和查看中间值。时间、材质、地形和粒子源属于实验输入。原版参数和适用范围见下面的出处。运行 `node tools/research/check_web_experiments.cjs` 可检查 terrain morph、SSAO、cubemap history、LightAnalyzer、雾合成、wetness 以及 PBR/display 的数值用例。阴影算法见上文 [Real-Time Shadows Algorithm](#real-time-shadows-algorithm)。
 
 ### Geometry and Materials Algorithm
 
-G-buffer 可以理解成一张给后续着色用的表。每个像素先确定相机能看到的最近表面，再记录 base color、normal、material class 及材质参数。用 camera projection 和 camera depth 重建 view-space position。material class 用于选择后续的 shading path，surface normal 给出表面朝向。用 alpha test 的几何先丢弃透明区域，再写深度和材质。grass card 因此也能成为 SSAO 的 occluder。 [地形、树叶和角色的材质路径](wiiu-deferred-shading.md#outdoor-material-paths) · [草丛深度复验](outdoor-frame-evidence.zh-CN.md#2-screen-space-ambient-occlusion-ssao--先问深度是谁写的)
+G-buffer 可以理解成一张给后续着色用的表。每个像素先确定相机能看到的最近表面，再记录 base color、normal、material class 及材质参数。用 camera projection 和 camera depth 重建 view-space position。material class 用于选择后续的 shading path，surface normal 给出表面朝向。用 alpha test 的几何先丢弃透明区域，再写深度和材质。grass card 因此也能成为 SSAO 的 occluder。 [地形、树叶和角色的材质路径](wiiu-deferred-shading.md#outdoor-material-paths) · [草丛深度复验](#2-screen-space-ambient-occlusion-ssao--先问深度是谁写的)
 
 地形还要解决 tile seams 和连续的 material blending。原版追到两层高度在 tile 边缘插值，以及一个地表像素从 material map 选出两个材质，再从 texture array 读取和混合 base color、normal 和 gloss。前者决定轮廓和深度，后者决定着色。实现时要区分 color textures 和 data textures。base color 转换到 linear color space 参与着色，normal slopes 和 gloss 的采样保持线性。两个材质在哪些像素需要沿用之前绘制的数据，已有局部复验，完整的 shader variant selection 和地形资产生成还需要单独补齐。 [地形高度与材质输入](wiiu-field-shading.md#terrain-mesh-transitions-and-material-inputs) · [地形材质混合复验](wiiu-field-shading.md#live-terrain-material-sample-in-frame-3830) · [纹理色彩空间错误的对照](wiiu-fixed-camera-baselines.md#terrain-normalgloss-input-color-space)
 
@@ -409,7 +412,7 @@ pair(q, zPlus, zMinus, gain):
 
 **LightAnalyzer** 另做一次 image reduction，给材质提供 ambient lighting controls。原版第一级 image reduction 只读 sun visibility，以 bilinear filtering 采样 sun visibility buffer 水平方向居中的 80%，从 640×360 的 half-resolution 输入得到 64×45 的第一级，再逐级减至 2×2。每一维按向上取整的一半递减，最低为 2。背景分类写入满可见度 1，因此会进入统计。最后一级应用天气相关的 forced-shadow multiplier，再从 2×2 中心读出结果，结合 main-light blend factor 和 environment cubemap 的颜色摘要，生成材质使用的分析表。 [原版归约、背景规则与分析表](wiiu-character-shading.md#the-light-of-the-environment-lightanalyzer--gsys_user4--sem2) · [2×2 输入和最终表读回](wiiu-character-shading.md#clear-day-lightanalyzer-readback-in-frame-3830)
 
-可以分别用固定颜色的 cubemap 和已知分布的 sun visibility buffer 测试这两条输入链，然后再开启增量更新。完整复现仍要继续追踪 probe 在 world space 中的布置、filtering 使用的临时 render targets 如何初始化，以及环境状态切换时历史如何接续。
+可以分别用固定颜色的 cubemap 和已知分布的 sun visibility buffer 测试这两条输入链，然后再开启增量更新。户外单探针（相机中心 `0.1–300 m`）布局已由上文第 3 节确认，完整复现仍需继续核对长距离瞬移时的 cubemap 重置阈值、filtering 临时 render targets 的初始化方式，以及进入神庙/室内时是否存在静态探针切换。
 
 ### Atmosphere and Day–Night Algorithm
 
@@ -419,7 +422,7 @@ pair(q, zPlus, zMinus, gain):
 sceneHDR = fogInscattering + transmittance * surfaceLighting
 ~~~
 
-`fogInscattering` 是空气沿视线贡献的线性 RGB，`transmittance` 是表面光保留的比例。雾更亮或更厚可以分别改变这两项。原版区分 scattering fog、ad hoc fog 和 height fog，projected fog effects 则能在后续阶段再合入 scene HDR。抓帧还确认主相机与 cubemap 渲染 cloud dome 使用了不同的中心：主相机中心在 `(camera.x, 0, camera.z)`（XZ 跟随相机），而 cubemap 中心在 world origin `(0, 0, 0)`，后者直接决定了 reflection probe 天顶方向看到的天空与雪坡 indirect lighting。 [sky LUT](wiiu-sky-resources.md#wii-u-v208-shipped-table-and-the-precompute-passes) · [地形雾的原版读回](wiiu-deferred-shading.md#clear-day-atmosphere-in-frame-3830) · [雾公式与参数来源](wiiu-deferred-shading.md#pre-shading-fog-ps-140-read-in-cemu-glsl) · [雪地天空的证据](outdoor-frame-evidence.zh-CN.md#雪地-sky-rendering--cloud-dome-如何影响-indirect-lighting13-通过)
+`fogInscattering` 是空气沿视线贡献的线性 RGB，`transmittance` 是表面光保留的比例。雾更亮或更厚可以分别改变这两项。原版区分 scattering fog、ad hoc fog 和 height fog，projected fog effects 则能在后续阶段再合入 scene HDR。抓帧还确认主相机与 cubemap 渲染 cloud dome 使用了不同的中心：主相机中心在 `(camera.x, 0, camera.z)`（XZ 跟随相机），而 cubemap 中心在 world origin `(0, 0, 0)`，后者直接决定了 reflection probe 天顶方向看到的天空与雪坡 indirect lighting。 [sky LUT](wiiu-sky-resources.md#wii-u-v208-shipped-table-and-the-precompute-passes) · [地形雾的原版读回](wiiu-deferred-shading.md#clear-day-atmosphere-in-frame-3830) · [雾公式与参数来源](wiiu-deferred-shading.md#pre-shading-fog-ps-140-read-in-cemu-glsl) · [雪地天空的证据](#雪地-sky-rendering--cloud-dome-如何影响-indirect-lighting13-通过)
 
 做移植验证时，分别输出天空颜色、fog color、transmittance、雾合成前后的 linear HDR。固定几何与相机，只改时刻，就能看到颜色差异首先进入哪张图。full-resolution sky 与 projected fog 的完整启停条件仍需补齐。
 
@@ -431,7 +434,7 @@ sceneHDR = fogInscattering + transmittance * surfaceLighting
 
 ### PBR and Display Algorithm
 
-本节的 physically based rendering (PBR) 以已核对的地形分支为例。地形以 `N·L` 计算 direct diffuse lighting，specular term 使用 GGX normal distribution 和 Schlick Fresnel，并接受 sun visibility、cloud shadows、environment cubemap 和材质参数。这里取 `L` 为从表面指向主光的单位向量，normal-incidence reflectance F₀ 为 `lerp(0.04, baseColor, metallic)`。地形使用自己的 gloss remapping、ambient light 饱和度和 contour brightening。叶片、角色和水需要逐族补充 transmission、reflection、material selection 和 blending。 [地形着色公式](wiiu-field-shading.md#ps-32-field_hybrid-main-pass) · [材质分支的研究清单](wiiu-deferred-shading.md#outdoor-material-paths)
+本节的 physically based rendering (PBR) 以已核对的地形分支为例。地形以 `N·L` 计算 direct diffuse lighting，specular term 使用 GGX normal distribution 和 Schlick Fresnel，并接受 sun visibility、cloud shadows、environment cubemap 和材质参数。这里取 `L` 为从表面指向主光的单位向量，normal-incidence reflectance F₀ 为 `lerp(0.04, baseColor, metallic)`。地形使用自己的 gloss remapping、ambient light 饱和度和 contour brightening。叶片（`PS 108`/`PS 28`）与水体（`PS 140`/`PS 24`）的公式已由原生 ISA 核对，后续待补齐水体岸线实帧复验以及角色（`chara_*`）和剩余变体的完整对照。 [地形着色公式](wiiu-field-shading.md#ps-32-field_hybrid-main-pass) · [材质分支的研究清单](wiiu-deferred-shading.md#outdoor-material-paths)
 
 在 half resolution 计算的光照数据需要用到 full-resolution shading。已核对的地形路径使用 full-resolution depth 和 normal，根据 half-resolution grid 的 four-tap footprint 调整采样位置，再取 diffuse ambient light、shadow visibility 和 fog。最后和 full-resolution 的 base color、normal、gloss 一起算出 linear HDR。实现时可先用两块深度差很大的表面验证边界。当前证据支持用深度和 encoded normal 的均值参与引导，material class 用于选择绘制分支。 [原版 depth- and normal-guided upsampling 输入和实现对照](wiiu-deferred-shading.md#ssao-depth-and-material-boundaries)
 

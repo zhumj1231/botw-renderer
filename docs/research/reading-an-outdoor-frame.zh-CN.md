@@ -39,7 +39,7 @@ flowchart LR
     Q --> F
 ~~~
 
-箭头表示数据依赖。图中的材质主链以户外地形为例，树叶、角色和水有各自的着色分支。天空既能被相机直接看见，又能通过 environment cubemap 影响不朝向天空的表面。雨则同时改变空气里的粒子、地表材质和光照环境。environment cubemap、天气过渡和粒子都有历史，相同的相机、时钟和天气标签只能固定一部分输入。 [地形与其他材质的路径](wiiu-deferred-shading.md#outdoor-material-paths) · [environment cubemap 的连续帧记录](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) · [天气状态的变化规则](weather.md#22-how-the-concentrations-are-chased-fact-weather_calc-0x03667d20)
+箭头表示数据依赖。图中的材质主链以户外地形为例，树叶、角色和水有各自的着色分支。天空既能被相机直接看见，又能通过 environment cubemap 影响不朝向天空的表面。雨则同时改变空气里的粒子、地表材质和光照环境；受上文第 4 条多帧历史影响，跨帧对比时需同步记录这些历史状态。 [地形与其他材质的路径](wiiu-deferred-shading.md#outdoor-material-paths) · [environment cubemap 的连续帧记录](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) · [天气状态的变化规则](weather.md#22-how-the-concentrations-are-chased-fact-weather_calc-0x03667d20)
 
 ## 1. Geometry and Materials | 先确定谁占据像素
 
@@ -113,8 +113,8 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 | 材质族 | `RT0.R` 类别 / 原版着色链 | 核心视觉特征与 BRDF 分工 |
 | --- | --- | --- |
 | **地形与静态实体** | **Class 4** (`field_hybrid`: `PS 112` + `PS 32`) | 地形（`uking_terrain`）、岩石、建筑与树干共用。`N·L` direct diffuse + GGX specular + Schlick Fresnel（`F₀ = lerp(0.04, albedo, metal)`）+ cubemap 反射（`mip = 3 − 3·gloss`）+ 轮廓提亮 `edge()` + 局部灯 `ray_cube` 遮挡；草叶/草卡同属 Class 4 但关掉 `normal.w` bit 0（关闭 SSAO 与 rim） |
-| **树冠与远景树叶** | **Class 7** (`field_leaf`: `PS 108` + `PS 28`) | 无 metal、无 SSAO/rim；ambient 采样向天顶抬高的 cubemap 方向，叠加径向树冠法线、背面透射（translucency）与 CSM 自阴影 |
-| **水体** | **Class 22 → Class 6** (`TeraWater` / `field_water`) | 消费 Pre-Shading 的双层缓冲（Layer 1 存水下已着色颜色）做折射、水深吸收与镜面反射 |
+| **树冠与远景树叶** | **Class 7** (`field_leaf`: `PS 108` + `PS 28`) | 无 metal、无 SSAO/rim；ambient 采样向天顶抬高的 cubemap 方向，叠加径向树冠法线、背面透射（translucency）与 CSM 自阴影；原生 `PS 108` ISA 证实其三层雾与 `VolumeMask` 公式与 `PS 112` 一致 |
+| **水体** | **Class 22 → Class 6** (`TeraWater` / `field_water`: `PS 140` + `PS 24`) | 消费 Pre-Shading 的双层缓冲（Layer 1 存未雾化水下底色）做折射、水深吸收与镜面反射；原生 ISA 证实单层雾混合 `fog + s·C + s²·L·(1−a)`、太阳漫反射不含 `N·L`、日夜切换 `r / r² / r⁴` 衰减及高度雾 mip-1 噪声 |
 | **角色与 NPC** | `chara_*` 独立分支 | 风格化两阶阴影（cel-shading）与专属边缘光，与半写实 PBR 场景刻意拉开层次 |
 | **半透明 / 自发光 / 特效** | Post-opaque HDR pass | 发光窗（如 `em_Glass`）、雨雪粒子、projected `VolumeMaskFog01` 在主合成之后以 `src + dst·src.a` 等混合规则叠入 HDR |
 
