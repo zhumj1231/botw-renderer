@@ -102,7 +102,18 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 
 天气并非单一后期滤镜，而是分路作用于光照、材质与粒子三条链：降雨一方面把 `Expand` / `LightAnalyzer` 的 `depthShadowScale` 压至 `0.2` 并提高雾湿度与特征色衰减，另一方面在 Pre-Shading 的 `RT0.G` 写入 **surface wetness**，在 full-resolution shading 中提高地表与树叶的 gloss 并施加 normal perturbation；雨丝与飘雪则作为独立 particle emitter，以 depth test + additive/alpha blending 叠加到 scene HDR。至于“季节”，目前证据表明《旷野之息》**没有全局动态换季参数**，不同地区的季节感来自区域气候（`Climate`）、常驻地形材质（如雪原积雪）与局部植被（如阿卡莱红枫）的组合。[雨雪与 wetness 实测证据](outdoor-frame-evidence.zh-CN.md#5-weather-rendering--分别追踪-surface-wetness-和-particles) · [算法要点](outdoor-frame-evidence.zh-CN.md#weather-and-seasons-algorithm)
 
-![天气小场景，同一块路面上有露天和遮雨区域](../demos/previews/weather.png)
+### 雨打物体表面（Rain-on-Surface Wetness）的四层解耦设计
+
+《旷野之息》在 Wii U 上**并不对每滴雨做 CPU 碰撞检测或全屏贴水花 decal**，而是把“雨水砸在地形、岩石、墙面、树干与水面上的视觉效果”拆成 4 层极轻量的 GPU 管线：
+
+| 层级 | 执行阶段 / 原版着色器 | 核心机制与视觉分工 |
+| --- | --- | --- |
+| **1. 屋檐/树冠防淋湿** | Top-down `sky_occlusion` 高度图 | 以相机为中心的俯视正交高度图记录头顶最高遮挡高度 `cover`；逐像素测试 `w = saturate(cover − world.y + 1.3 − flag·(2·N.y − 1))`，屋檐、洞口与岩壁下 `(1 − w³) → 0` 自动保持干燥 |
+| **2. 程序化雨打脉冲 wetness** | Pre-Shading `RT0.G`（`PS 113 / 109 / 145`，水体 `PS 141`） | 用 3 层世界空间滚动 noise 计算动态湿润度：`n = noise(world.xz·0.5)` 打破平铺，`q = noise(k·(world.xz + n))` 随视距自适应频率，`p = noise(rain_clock + 4·(world.y + 0.5·q))` 驱动时间脉动。**`4·world.y` 项**让**竖直墙面/树干**呈现向下流淌的动态水痕，而**水平地面/石顶**呈现闪烁的雨打水膜；`80–200 m` 线性淡出 |
+| **3. 两段式材质响应 `wet_field`** | Main Pass（`PS 33 / 29`） | 前半段湿润（`wet_g = saturate(2·wetness)`）把 `gloss` 拉向 **`0.75`**，表面立刻泛出湿滑的 cubemap 与太阳高光；后半段湿润（`wet_n = saturate(2·wetness − 1)`）把法线朝视线方向 `V` 微幅偏折（`N = normalize(N + V·rainfall·wet_n·(0.1 + 0.4·flag))`），叠加脉冲 `p` 形成细微的湿面高光抖动 |
+| **4. 近景局部水花粒子** | Post-opaque particle emitter | 仅在相机周围数米内发射少量轻量 billboard / 环形涟漪粒子点缀地面与水面水花，中远景完全由上面三层 procedural wetness 撑住质感 |
+
+![天气小场景，同一块路面与石墙上展示露天雨打、竖直雨痕与屋檐遮雨区域](../demos/previews/weather.png)
 
 [打开 Weather & Surfaces 交互实验](https://zhumj1231.github.io/botw-renderer/weather/)
 

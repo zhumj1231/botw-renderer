@@ -19,24 +19,26 @@
       { key: "amount", label: "Intensity", min: 0, max: 1, value: .9 },
       { key: "distance", label: "View depth offset", min: 0, max: 210, step: 1, value: 12, format: n => f(n, 0) + " m" },
       { key: "mode", label: "Weather", min: 0, max: 1, step: 1, value: 0, format: n => n ? "Snow" : "Rain" }],
-    presets: [{ label: "Wet pavement", values: {} }, { label: "Dry pavement", values: { amount: 0 } },
+    presets: [{ label: "Wet pavement & wall", values: {} }, { label: "Dry surfaces", values: { amount: 0 } },
       { label: "Beyond wetness range", values: { distance: 210 } }, { label: "Snow depth test", values: { mode: 1 } }],
     play: { key: "phase", label: "Animate weather", from: 0, to: 1 },
     pick: true,
-    caption: "Click a tile beneath the shelter or in the open to compare surface wetness.",
+    caption: "Click the pavement or stone wall—under the eaves or in the open—to inspect PS113/PS33 wetness and vertical rain streaks.",
     render(canvas, v, probe) {
       const snowy = Boolean(v.mode);
       const objects = [
         T.box([-3.4, -.39, -2.26], [3.4, 0, 2.26], snowy ? "9ebac3" : "9b9684", "road"),
-        T.box([-1.5, 1.42, -1.01], [.15, 1.55, .8], "cf8a59", "shelter"),
+        T.box([-1.35, 0, -1.2], [2.1, 1.42, -.92], snowy ? "9aa7b0" : "8b867c", "wall"),
+        T.box([-1.5, 1.42, -1.35], [.25, 1.55, .8], "cf8a59", "shelter"),
         T.box([-1.46, 0, -.95], [-1.36, 1.44, -.84], "9d7863", "post"),
-        T.box([0, 0, .65], [.10, 1.44, .75], "9d7863", "post"),
+        T.box([.1, 0, .65], [.2, 1.44, .75], "9d7863", "post"),
       ];
       const lit = M.rgb("f1d9bb");
       function state(hit) {
         const [x, y, z] = hit.point, depth = hit.depth + v.distance;
-        const sheltered = x > -1.5 && x < .15 && z > -1.01 && z < .8;
-        const cover = M.clamp((sheltered ? 1 : 0) - y + 1.3 - (2 * hit.normal[1] - 1));
+        const sheltered = x > -1.5 && x < .25 && z > -1.35 && z < .8 && y < 1.42;
+        const coverHeight = sheltered ? 1.55 : -10;
+        const cover = M.clamp(coverHeight - y + 1.3 - (2 * hit.normal[1] - 1));
         const n = t0(x / 2, z / 2), k = 4 + .03 / (Math.max(.1, depth) * Math.tan(Math.PI / 7));
         const q = t0(k * (x + n), k * (z + n));
         const pulse = t0(v.phase * 120 * .125 + 4 * (y + .5 * q), 0);
@@ -45,12 +47,14 @@
       }
       let added, accepted = 0, blocked = 0;
       const stage = T.view(canvas, {
-        eye: [2.9, 4.4, 7.7], focus: [0, .21, 0], span: 8.6, objects,
+        eye: [2.9, 4.4, 7.7], focus: [0, .32, -.15], span: 8.6, objects,
         shade(hit) {
-          if (hit.shape.id !== "road" || hit.normal[1] < .9) return T.paint(hit);
-          if (snowy) return T.paint(hit, T.tiled(hit, "c6d9e0", "a9bdce"));
+          const isRoad = hit.shape.id === "road" && hit.normal[1] > .9;
+          const isWall = hit.shape.id === "wall";
+          if (!isRoad && !isWall) return T.paint(hit);
+          if (snowy) return T.paint(hit, isRoad ? T.tiled(hit, "c6d9e0", "a9bdce") : M.rgb("9aa7b0"));
           const output = state(hit);
-          const base = T.tiled(hit, "8c938e", "788c88");
+          const base = isRoad ? T.tiled(hit, "8c938e", "788c88") : M.rgb("857f75");
           const pbr = M.fieldDirect(output.normal, M.scale(hit.dir, -1), light, base, 0, output.gloss,
             lit, 1, 1, 1);
           return M.add(M.scale(base, .28), M.add(pbr.diffuse, pbr.specular));
@@ -89,17 +93,19 @@
           ["Depth comparison", "≤", "forward depth · no depth writes"], ["Blend", "Additive", "dst + src RGB × src alpha"],
         ], details: "The toy uses synthetic flake sprites and a fixed noise seed. The LessEqual depth test with depth writes disabled and the additive RGB operation correspond to the documented original snowfall draw." };
       }
-      const p = probe || stage.project([1.42, 0, .68]).map(Math.floor);
+      const p = probe || stage.project([1.15, .65, -.92]).map(Math.floor);
       const hit = stage.at(...p);
-      const sample = hit?.shape.id === "road" && hit.normal[1] > .9 ? state(hit) : null;
+      const pickable = hit && ((hit.shape.id === "road" && hit.normal[1] > .9) || hit.shape.id === "wall");
+      const sample = pickable ? state(hit) : null;
+      const surfaceLabel = !pickable ? "pick pavement or wall" : hit.shape.id === "wall" ? "wall wetness " + f(sample.wet) : "road wetness " + f(sample.wet);
       T.marker(stage.ctx, ...p);
-      T.label(stage.ctx, p[0] + 10, p[1] + 8, sample ? "wetness " + f(sample.wet) : "pick the pavement");
+      T.label(stage.ctx, p[0] + 10, p[1] + 8, surfaceLabel);
       return { metrics: [
         ["Top-down cover", sample ? f(sample.cover) : "—", "wetness receives 1 − cover³"],
-        ["Surface wetness", sample ? f(sample.wet) : "—", "terrain pre-shading · Shadow.G"],
-        ["Wet gloss", sample ? f(sample.gloss) : "—", "interpolates toward 0.75"],
-        ["Normal tilt weight", sample ? f(sample.weight) : "—", "begins above wetness 0.5"],
-      ], details: "Rain uses the documented PS113/PS33 terrain wetness terms; the noise texture and sheltered area are synthetic, with a single noise level in place of the original mip chain. Both rain uniforms are driven by one toy intensity slider. Distance attenuates wetness from 80 m to 200 m." };
+        ["Surface wetness", sample ? f(sample.wet) : "—", "PS113 pre-shading · Shadow.G (4·y + clock)"],
+        ["Wet gloss", sample ? f(sample.gloss) : "—", "interpolates toward 0.75 (0..0.5 wet)"],
+        ["Normal tilt weight", sample ? f(sample.weight) : "—", "tilts N toward view above 0.5 wet"],
+      ], details: "Rain uses the documented PS113/PS33 terrain & object wetness terms on both horizontal pavement and the vertical stone wall. The 4·world.y term in the scrolling noise produces downward streaks on vertical walls and shimmering water films on horizontal ground, while the shelter roof cleanly masks both via top-down cover. Distance attenuates wetness from 80 m to 200 m." };
     },
   });
 }

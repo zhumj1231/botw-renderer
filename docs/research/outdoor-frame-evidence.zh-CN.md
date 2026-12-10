@@ -428,9 +428,28 @@ sceneHDR = fogInscattering + transmittance * surfaceLighting
 
 ### Weather and Seasons Algorithm
 
-天气状态的更新给天空、主光、风、雾和粒子提供参数。一场雨同时有至少两类可独立验证的图像变化。**Surface wetness** 由 rain intensity、地表位置、top-down occlusion、距离和噪声等算出，先保存为标量，随后在 material shading 中改变 gloss 并应用 normal perturbation。**Rain and snow particles** 来自 particle emitters，有各自的 particle data、textures、depth test 和 blending。雪坡的积雪还涉及资产里已有的地形材质，降雪粒子可单独开关。 [wetness 及其材质消费者](weather.md#114-shadowy-wetness-of-the-pre-shading-programs) · [rain and snow particles 的控制](weather.md#31-rain-and-snow--the-rainsnow-tree) · [雪地材质与降雪](weather.md#12-snow-covered-mainfield-terrain-in-jp-v208)
+天气状态的更新给天空、主光、风、雾和粒子提供参数。一场雨同时有至少两类可独立验证的图像变化。**Surface wetness** 由 rain intensity、地表位置、top-down occlusion、距离和噪声等算出，先保存为标量（`RT0.G` / `Shadow.y`），随后在 material shading 中改变 gloss 并应用 normal perturbation。原版 `PS 113 / 109 / 145`（`look.wgsl::field_wetness`）与 `PS 33 / 29`（`deferred_light.wgsl::wet_field`）的完整公式如下：
 
-固定相机与主光，把 wetness 从 0 调到 1，先核对 specular highlights 和 normals。再保持地表不变，单独测试 rain and snow particles 的 depth test 和 blending。这样可以保留真正造成视觉变化的计算。现有证据覆盖局部天气转换和雪地，季节是否由独立的全局参数驱动仍待证实。
+~~~text
+// 1. Pre-Shading wetness (PS 113 / 109 / 145)
+w       = saturate(cover - world.y + 1.3 - flag * (2 * N.y - 1))
+n       = noise(world.xz * 0.5)
+k       = 4.0 + 0.03 / (z * tan(fovy / 2))
+q       = noise(k * (world.xz + n))
+p       = noise(rain_clock + 4.0 * (world.y + 0.5 * q), 0)
+fade    = saturate(z / 120.0 - 2.0 / 3.0)            // 80 m -> 200 m
+wetness = rain_ratio * (1 - w^3) * (1 - fade) * (0.5 + 0.5 * p)
+
+// 2. Main Pass wet_field (PS 33 / 29)
+wet_g   = saturate(2.0 * wetness)                    // 0..0.5 拉高 gloss
+wet_n   = saturate(2.0 * wetness - 1.0)              // 0.5..1.0 偏折法线
+gloss'  = lerp(gloss, 0.75, wet_g)
+N'      = normalize(N + V * rainfall * wet_n * (0.1 + 0.4 * flag))
+~~~
+
+其中 `4.0 * world.y` 使同一套噪声在竖直墙面/树干/岩壁上形成沿重力方向下淌的动态水痕，而在水平地面上形成闪烁水膜；水体路径 `PS 141`（`look.wgsl::water_wetness_at`）省去 `+1.3`、法线项与 `world.y`，并额外乘以室内遮罩 `(1 - gsys_user2.y)`。**Rain and snow particles** 来自 particle emitters，有各自的 particle data、textures、depth test 和 blending（近景水花粒子仅覆盖相机附近数米）。雪坡的积雪还涉及资产里已有的地形材质，降雪粒子可单独开关。 [wetness 及其材质消费者](weather.md#114-shadowy-wetness-of-the-pre-shading-programs) · [rain and snow particles 的控制](weather.md#31-rain-and-snow--the-rainsnow-tree) · [雪地材质与降雪](weather.md#12-snow-covered-mainfield-terrain-in-jp-v208)
+
+固定相机与主光，把 wetness 从 0 调到 1，先核对水平路面与竖直墙面的 specular highlights、normals 与檐下干湿分界。再保持地表不变，单独测试 rain and snow particles 的 depth test 和 blending。这样可以保留真正造成视觉变化的计算。现有证据覆盖局部天气转换和雪地，季节是否由独立的全局参数驱动仍待证实。
 
 ### PBR and Display Algorithm
 
