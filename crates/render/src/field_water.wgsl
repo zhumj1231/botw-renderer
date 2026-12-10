@@ -105,6 +105,15 @@ struct SunShare {
     visibility: f32,
 }
 
+// How open the sky is above a water pixel (native `preshading_field_water`
+// PS 140 groups 12, 18–22, 99.t -> `Shadow.w`): unlike terrain PS 112, water
+// omits both the +1.3 m bias and the normal/flag term.
+fn water_sky_visibility(cover: f32, world_y: f32, z: f32) -> f32 {
+    let u = saturate(0.25 * (cover - world_y));
+    let open = 1.0 - u;
+    return saturate(mix(saturate(0.05 * z - 3.5), 1.0, open * open * open));
+}
+
 fn sun_share(
     n: vec3<f32>,
     v: vec3<f32>,
@@ -116,6 +125,7 @@ fn sun_share(
     shadow_sampler: sampler,
     clouds: CloudParams,
     light_change: f32,
+    sky_vis: f32,
 ) -> SunShare {
     var share: SunShare;
     share.diffuse = vec3(0.0);
@@ -151,6 +161,8 @@ fn sun_share(
         if (light.flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
             visibility *= shadows::fetch_directional_shadow(i, vec4<f32>(world, 1.0), n, view_z, frag);
         }
+        // Native PS 24 (group 45.z) / PS 25 (group 23.t): `vis = Shadow.x * Shadow.w`.
+        visibility *= sky_vis;
         let radiance = light.color.rgb * view.exposure / 3.14159265;
         // saturate(shadow + 0.25): the sun still lights the water's body
         // a little in shadow (verified in native PS 24 groups 49.w, 57.y, 60.x:
@@ -181,14 +193,17 @@ struct WaterPixel {
 //   albedo·(sun·(1 − F_LH) + E·(1 − f)) + S·F + glint + transmitted,
 // the albedo decoded and the diffuse re-encoded with its literals; E is
 // the cube map towards the normal at LOD 3. The glint's
-// `uking_dynamic_cloud_ratio` is `glint` (follows the weather),
-// `uking_dynamic_base_light_change_ratio` is taken as 1. Then the air
-// between the camera and the pixel (`air`: the aerial perspective's
-// strength, SI-WAT-03) and the look's haze, like every surface. `v` points
-// to the eye; `frag` is the fragment's position. `rain`: the wetness
-// (`botw::look::water_wetness_at`) and `uking_dynamic_rainfall`; the
-// rain's main pass (program 25) takes part of the normal's up component
-// away once the water is more than half wet (weather.md §11.5).
+// `uking_dynamic_cloud_ratio` is `glint` (follows the weather), and
+// `uking_dynamic_base_light_change_ratio` is read from `look.light[0].y`.
+// Then the air between the camera and the pixel (`air`: the aerial
+// perspective's strength, SI-WAT-03) and the look's haze, like every
+// surface. `v` points to the eye; `frag` is the fragment's position.
+// `cover` is the top-down sky occlusion height (`sky_cover`, driving PS 140
+// `Shadow.w`). `rain`: the wetness (`botw::look::water_wetness_at`) and
+// `uking_dynamic_rainfall`; the rain's main pass (program 25) takes part of
+// the normal's up component away once the water is more than half wet
+// (weather.md §11.5) for reflection and Fresnel/sun while keeping the
+// unperturbed normal `n0` for the diffuse cubemap at LOD 3.
 fn field_water(
     pixel: WaterPixel,
     world: vec3<f32>,
@@ -200,26 +215,29 @@ fn field_water(
     shadow_map: texture_2d<f32>,
     shadow_sampler: sampler,
     clouds: CloudParams,
+    cover: f32,
     rain: vec2<f32>,
 ) -> vec3<f32> {
-    var n = normalize(pixel.normal);
+    let n0 = normalize(pixel.normal);
     let wet_n = saturate(2.0 * rain.x - 1.0);
-    n = normalize(n - vec3<f32>(0.0, 1.0, 0.0) * n.y * 1.6 * rain.y * wet_n);
+    let n = normalize(n0 - vec3<f32>(0.0, 1.0, 0.0) * n0.y * 1.6 * rain.y * wet_n);
     let view_position = position_world_to_view(world);
     let tan_half_fov = 1.0 / view.clip_from_view[1][1];
     let view_dir = -v;
+    let sky_vis = water_sky_visibility(cover, world.y, -view_position.z);
     // The game leans the normal it uses for the Fresnel and the sun towards
     // the horizontal with distance: its world-up part (context[0..2] column
     // 1) keeps w = 0.5 + 0.5·saturate(25 / (z·tan(fovy/2))) of itself.
     let lean = 0.5 + 0.5 * saturate(25.0 / (-view_position.z * tan_half_fov));
     let leaned = normalize(vec3(n.x, n.y * lean, n.z));
-    let sun = sun_share(leaned, v, pixel.gloss, world, view_position.z, frag, shadow_map, shadow_sampler, clouds, look.light[0].y);
+    let sun = sun_share(leaned, v, pixel.gloss, world, view_position.z, frag, shadow_map, shadow_sampler, clouds, look.light[0].y, sky_vis);
     let facing = saturate(dot(leaned, v));
     // The game's Fresnel dims in shadow: saturate(0.8 + shadow).
     let f = pow(1.0 - facing, 5.0) * saturate(0.8 + sun.visibility);
     let fresnel = f + 0.02 * (1.0 - f);
     let stored = saturate(pixel.albedo * bitcast<f32>(0x3f895ef0u) + bitcast<f32>(0xba0a8ec8u));
-    let diffuse = stored * (sun.diffuse * diffuse_gain(look) + cube_at(n, 3.0) * (1.0 - f));
+    // Native PS 25 (lines 222–237, 299): diffuse cubemap LOD 3 uses the pre-rain normal `n0`.
+    let diffuse = stored * (sun.diffuse * diffuse_gain(look) + cube_at(n0, 3.0) * (1.0 - f));
     let encoded = diffuse * bitcast<f32>(0x3f6e896bu) + bitcast<f32>(0x3a011b1eu);
 
     // SI-WAT-01: the cube map's centre is the camera, without the game's easing.

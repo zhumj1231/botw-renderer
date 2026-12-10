@@ -356,8 +356,9 @@ fn fragment(
     }
 
     let look = authored_height_fog_look(look_texture, read_look_at(look_texture, world), world);
-    let rain = vec2<f32>(water_wetness_at(look_texture, look, world, sky_cover(look_texture, look, world)), look.weather[0].y);
-    var color = field_water(pixel, world, pbr_input.V, in.position.xy, look, params.surface.z, params.surface.w, cloud_shadow_map, cloud_shadow_sampler, clouds, rain);
+    let cover = sky_cover(look_texture, look, world);
+    let rain = vec2<f32>(water_wetness_at(look_texture, look, world, cover), look.weather[0].y);
+    var color = field_water(pixel, world, pbr_input.V, in.position.xy, look, params.surface.z, params.surface.w, cloud_shadow_map, cloud_shadow_sampler, clouds, cover, rain);
     // SI-MWT-02: blended programs blend their lit result over the frame.
     // The blended programs mix every G-buffer output with what
     // earlier draws left there (the opaque scene, the terrain's water) and

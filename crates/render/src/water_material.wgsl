@@ -302,8 +302,9 @@ fn fragment(
     pixel.transmitted_weight = 1.0 - opacity;
     pixel.gloss = gloss;
     pixel.normal = n;
-    let rain = vec2<f32>(water_wetness_at(look_texture, look, world, sky_cover(look_texture, look, world)), look.weather[0].y);
-    let color = field_water(pixel, world, pbr_input.V, in.position.xy, look, params.surface.y, params.surface.z, cloud_shadow_map, cloud_shadow_sampler, clouds, rain);
+    let cover = sky_cover(look_texture, look, world);
+    let rain = vec2<f32>(water_wetness_at(look_texture, look, world, cover), look.weather[0].y);
+    let color = field_water(pixel, world, pbr_input.V, in.position.xy, look, params.surface.y, params.surface.z, cloud_shadow_map, cloud_shadow_sampler, clouds, cover, rain);
 
     var out: FragmentOutput;
     out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(color, 1.0));

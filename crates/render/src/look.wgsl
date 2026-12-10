@@ -449,5 +449,6 @@ fn water_wetness_at(t: texture_2d<f32>, look: Look, world: vec3<f32>, cover: f32
     // SI-WTH-10: the pulse is read at level 0.
     let p = noise_at(t, vec2<f32>(look.weather[0].z + 2.0 * q, 0.0));
     let fade = saturate(z / 120.0 - 2.0 / 3.0);
-    return ratio * (1.0 - w * w * w) * (1.0 - fade) * (0.5 + 0.5 * p);
+    // Native PS 141 multiplies Shadow.y by `(1 - gsys_user2.y)` (indoor mask).
+    return ratio * (1.0 - w * w * w) * (1.0 - fade) * (0.5 + 0.5 * p) * (1.0 - look.at_pixel.y);
 }

@@ -880,7 +880,11 @@ mod tests {
         assert!(field_water.contains("haze_terms(look, world, view_dir)"));
         assert!(field_water.contains("haze.scattering * pixel.transmitted_weight"));
         assert!(field_water.contains("look.light[0].y"));
+        assert!(field_water.contains("water_sky_visibility(cover, world.y, -view_position.z)"));
+        assert!(field_water.contains("cube_at(n0, 3.0)"));
         assert!(water_material.contains("authored_height_fog_look("));
         assert!(model_water.contains("authored_height_fog_look("));
+        let look_wgsl = include_str!("look.wgsl");
+        assert!(look_wgsl.contains("(1.0 - look.at_pixel.y)"));
     }
 }
