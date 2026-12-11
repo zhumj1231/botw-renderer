@@ -2,18 +2,28 @@
 
 window.createFieldScene = function createFieldScene(canvas, groundTexture, caster) {
   const ctx = canvas.getContext("2d");
+  const logicalW = canvas.width;
+  const logicalH = canvas.height;
+  const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
+  if (dpr > 1) {
+    canvas.width = Math.round(logicalW * dpr);
+    canvas.height = Math.round(logicalH * dpr);
+  }
   const angle = Math.PI / 8;
   const rise = Math.sin(Math.PI / 4.1);
   const heightScale = Math.cos(Math.PI / 4.1);
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
-  const scale = 26;
+  const baseScale = 34;
+  let zoomLevel = 1;
+  let scale = baseScale;
   const xLimit = 4;
   const zLimit = 140;
   const halfDepth = 16;
-  const originX = canvas.width / 2;
-  const originY = canvas.height / 2 + 6;
+  const originX = logicalW / 2;
+  const originY = logicalH / 2 + 12;
   let focusDepth = 20;
+  let hoverPoint = null;
 
   function project(x, y, z) {
     const d = z - focusDepth;
@@ -102,25 +112,39 @@ window.createFieldScene = function createFieldScene(canvas, groundTexture, caste
     }
   }
 
+  function drawHover(point) {
+    if (!point) return;
+    const [hx, hy] = project(point.x, 0, point.depth);
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(hx, hy, 14 * zoomLevel, 7.5 * zoomLevel, -0.17, 0, Math.PI * 2);
+    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = "#83f3dcaa";
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawReceiver(x, z, visibility) {
     const [px, py] = project(x, 0, z);
-    const [tx, ty] = project(x, 1.12, z);
+    const [tx, ty] = project(x, 1.56, z);
     ctx.beginPath();
-    ctx.ellipse(px, py, 11, 6, -0.17, 0, Math.PI * 2);
-    ctx.fillStyle = "#172630c0";
+    ctx.ellipse(px, py, 16 * zoomLevel, 8.5 * zoomLevel, -0.17, 0, Math.PI * 2);
+    ctx.fillStyle = "#172630c8";
     ctx.fill();
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.strokeStyle = "#83f3dc";
     ctx.stroke();
     const brightness = 0.50 + 0.50 * visibility;
     const tint = (red, green, blue) =>
       "rgb(" + [red, green, blue].map(channel => Math.round(brightness * channel)).join(",") + ")";
-    block(x - 0.26, x + 0.26, 0.06, 0.82, z - 0.24, z + 0.24, {
+    block(x - 0.38, x + 0.38, 0.06, 1.18, z - 0.35, z + 0.35, {
       side: tint(72, 177, 161), end: tint(92, 201, 181), top: tint(139, 234, 213), edge: "#173540",
     });
+    const headR = Math.max(8, 9.5 * zoomLevel);
     ctx.beginPath();
-    ctx.arc(tx, ty, 7, 0, Math.PI * 2);
-    const head = ctx.createRadialGradient(tx - 2, ty - 3, 0, tx, ty, 8);
+    ctx.arc(tx, ty, headR, 0, Math.PI * 2);
+    const head = ctx.createRadialGradient(tx - headR * 0.28, ty - headR * 0.35, 0, tx, ty, headR * 1.1);
     head.addColorStop(0, tint(207, 255, 226));
     head.addColorStop(1, tint(54, 142, 138));
     ctx.fillStyle = head;
@@ -128,13 +152,13 @@ window.createFieldScene = function createFieldScene(canvas, groundTexture, caste
     ctx.strokeStyle = "#193843";
     ctx.stroke();
     const label = "Receiver  " + visibility.toFixed(3);
-    const labelWidth = 145;
-    const lx = tx + 17;
-    const ly = ty + 16;
-    ctx.fillStyle = "#172735";
+    const labelWidth = 152;
+    const lx = Math.min(logicalW - labelWidth - 10, Math.max(10, tx + headR + 12));
+    const ly = Math.min(logicalH - 36, Math.max(10, ty - 8));
+    ctx.fillStyle = "#172735e8";
     ctx.fillRect(lx, ly, labelWidth, 27);
-    ctx.strokeStyle = "#597c89";
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = "#83f3dc99";
+    ctx.lineWidth = 1.2;
     ctx.strokeRect(lx, ly, labelWidth, 27);
     ctx.fillStyle = "#d9faf0";
     ctx.font = "14px ui-monospace, Consolas, monospace";
@@ -143,22 +167,37 @@ window.createFieldScene = function createFieldScene(canvas, groundTexture, caste
   }
 
   return {
-    draw(x, z, visibility, casterEnabled) {
-      focusDepth = Math.max(halfDepth, Math.min(zLimit - halfDepth, z));
+    draw(x, z, visibility, casterEnabled, keepFocus = false) {
+      if (keepFocus) {
+        const margin = 2.5;
+        if (z < focusDepth - halfDepth + margin) focusDepth = Math.max(halfDepth, z + halfDepth - margin);
+        if (z > focusDepth + halfDepth - margin) focusDepth = Math.min(zLimit - halfDepth, z - halfDepth + margin);
+      } else {
+        focusDepth = Math.max(halfDepth, Math.min(zLimit - halfDepth, z));
+      }
       const start = focusDepth - halfDepth;
       const end = focusDepth + halfDepth;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, logicalW, logicalH);
 
       const backdrop = ctx.createRadialGradient(600, 210, 100, 600, 210, 640);
       backdrop.addColorStop(0, "#28414c");
       backdrop.addColorStop(1, "#14202c");
       ctx.fillStyle = backdrop;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillRect(0, 0, logicalW, logicalH);
 
       drawGround(start, end);
+      drawHover(hoverPoint);
       if (casterEnabled) drawCanopy(start, end);
       drawReceiver(x, z, visibility);
     },
+    setZoom(next) {
+      zoomLevel = Math.max(0.7, Math.min(2.2, next));
+      scale = baseScale * zoomLevel;
+      return zoomLevel;
+    },
+    getZoom() { return zoomLevel; },
+    setHover(point) { hoverPoint = point; },
     receiverAt(screenX, screenY) {
       const horizontal = (screenX - originX) / scale;
       const vertical = (screenY - originY) / (scale * rise);

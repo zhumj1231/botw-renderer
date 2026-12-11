@@ -34,7 +34,7 @@
           if (hit.shape.id !== "floor" || hit.normal[1] < .9) return T.paint(hit);
           const { ao } = sample(stage, x, y);
           if (ao < darkest && x > 35 && x < stage.width - 35) {
-            darkest = ao; suggested = [x, y];
+            darkest = ao; suggested = [Math.round(x * T.WIDTH / stage.width), Math.round(y * T.HEIGHT / stage.height)];
           }
           const factor = v.enable ? 1 - .8 * (1 - ao) : 1;
           return M.scale(T.paint(hit, T.tiled(hit, "ddccb0", "c4ae8e")), factor);

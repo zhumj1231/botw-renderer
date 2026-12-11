@@ -13,9 +13,23 @@ const inputs = {
   caster: byId("caster"),
 };
 
+const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
 const canvas = byId("ground");
+const groundW = canvas.width;
+const groundH = canvas.height;
+if (dpr > 1) {
+  canvas.width = Math.round(groundW * dpr);
+  canvas.height = Math.round(groundH * dpr);
+}
 const ground = canvas.getContext("2d");
-const zoom = byId("zoom").getContext("2d");
+const zoomCanvas = byId("zoom");
+const zoomW = zoomCanvas.width;
+const zoomH = zoomCanvas.height;
+if (dpr > 1) {
+  zoomCanvas.width = Math.round(zoomW * dpr);
+  zoomCanvas.height = Math.round(zoomH * dpr);
+}
+const zoom = zoomCanvas.getContext("2d");
 const heat = document.createElement("canvas");
 heat.width = 420;
 heat.height = 116;
@@ -25,6 +39,8 @@ sceneTexture.width = heat.width;
 sceneTexture.height = heat.height;
 const sceneContext = sceneTexture.getContext("2d");
 const sceneCanvas = byId("scene");
+const sceneW = sceneCanvas.width;
+const sceneH = sceneCanvas.height;
 const scene = window.createFieldScene(sceneCanvas, sceneTexture, model.CASTER);
 const sweep = byId("sweep");
 let sweepFrame = 0;
@@ -74,7 +90,8 @@ function renderHeat(settings) {
 
 function drawGround(x, z) {
   const { left, top, width, height } = chart;
-  ground.clearRect(0, 0, canvas.width, canvas.height);
+  ground.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ground.clearRect(0, 0, groundW, groundH);
   ground.imageSmoothingEnabled = false;
   ground.drawImage(heat, left, top, width, height);
   ground.lineWidth = 1;
@@ -139,7 +156,8 @@ function drawGround(x, z) {
 }
 
 function drawZoom(reading, casterEnabled) {
-  zoom.clearRect(0, 0, 300, 200);
+  zoom.setTransform(dpr, 0, 0, dpr, 0, 0);
+  zoom.clearRect(0, 0, zoomW, zoomH);
   const size = model.MAP_SIZE;
   const [u, v] = reading.uvDepth;
   const ix = Math.floor(u * size) - 3;
@@ -178,7 +196,7 @@ function drawZoom(reading, casterEnabled) {
   zoom.fillText("Receiver neighborhood in UV", 150, 188);
 }
 
-function render() {
+function render(keepFocus = false) {
   const x = Number(inputs.x.value);
   const z = Number(inputs.z.value);
   const minute = Number(inputs.time.value);
@@ -220,7 +238,7 @@ function render() {
   });
   byId("taps").replaceChildren(...taps);
   renderHeat(settings);
-  scene.draw(x, z, reading.final, settings.casterEnabled);
+  scene.draw(x, z, reading.final, settings.casterEnabled, keepFocus);
   drawGround(x, z);
   drawZoom(reading, settings.casterEnabled);
 }
@@ -255,27 +273,76 @@ for (const [key, input] of Object.entries(inputs)) {
 }
 canvas.addEventListener("click", event => {
   const rect = canvas.getBoundingClientRect();
-  const localX = (event.clientX - rect.left) * canvas.width / rect.width;
-  const localY = (event.clientY - rect.top) * canvas.height / rect.height;
+  const localX = (event.clientX - rect.left) * groundW / rect.width;
+  const localY = (event.clientY - rect.top) * groundH / rect.height;
   if (localX < chart.left || localX > chart.left + chart.width ||
       localY < chart.top || localY > chart.top + chart.height) return;
   moveReceiver(((localY - chart.top) / chart.height * 2 - 1) * xLimit,
     (localX - chart.left) / chart.width * depthLimit);
 });
 
-sceneCanvas.addEventListener("click", event => {
+function pickScene(event) {
   const rect = sceneCanvas.getBoundingClientRect();
-  const picked = scene.receiverAt((event.clientX - rect.left) * sceneCanvas.width / rect.width,
-    (event.clientY - rect.top) * sceneCanvas.height / rect.height);
-  if (picked) moveReceiver(picked.x, picked.depth);
+  return scene.receiverAt((event.clientX - rect.left) * sceneW / rect.width,
+    (event.clientY - rect.top) * sceneH / rect.height);
+}
+
+let draggingScene = false;
+sceneCanvas.addEventListener("pointerdown", event => {
+  const picked = pickScene(event);
+  if (!picked) return;
+  draggingScene = true;
+  sceneCanvas.setPointerCapture(event.pointerId);
+  sceneCanvas.style.cursor = "grabbing";
+  scene.setHover(null);
+  moveReceiver(picked.x, picked.depth, true);
+});
+sceneCanvas.addEventListener("pointermove", event => {
+  const picked = pickScene(event);
+  if (draggingScene) {
+    if (picked) moveReceiver(picked.x, picked.depth, true);
+    return;
+  }
+  sceneCanvas.style.cursor = picked ? "grab" : "default";
+  scene.setHover(picked);
+  render(true);
+});
+sceneCanvas.addEventListener("pointerup", event => {
+  if (!draggingScene) return;
+  draggingScene = false;
+  if (sceneCanvas.hasPointerCapture(event.pointerId)) sceneCanvas.releasePointerCapture(event.pointerId);
+  const picked = pickScene(event);
+  sceneCanvas.style.cursor = picked ? "grab" : "default";
+  scene.setHover(picked);
+  render(true);
+});
+sceneCanvas.addEventListener("pointerleave", () => {
+  if (draggingScene) return;
+  scene.setHover(null);
+  sceneCanvas.style.cursor = "default";
+  render(true);
 });
 
-function moveReceiver(x, z) {
+function updateZoom(next) {
+  const z = scene.setZoom(next);
+  text("zoom-reset", Math.round(z * 100) + "%");
+  render(true);
+}
+sceneCanvas.addEventListener("wheel", event => {
+  event.preventDefault();
+  const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+  updateZoom(scene.getZoom() * factor);
+}, { passive: false });
+byId("zoom-in").addEventListener("click", () => updateZoom(scene.getZoom() * 1.2));
+byId("zoom-out").addEventListener("click", () => updateZoom(scene.getZoom() / 1.2));
+byId("zoom-reset").addEventListener("click", () => updateZoom(1));
+
+function moveReceiver(x, z, keepFocus = false) {
   stopSweep();
   inputs.x.value = Math.round(x * 20) / 20;
   inputs.z.value = Math.round(z * 10) / 10;
   inputs.preset.value = "";
-  render();
+  render(keepFocus);
 }
 
 function stopSweep() {
