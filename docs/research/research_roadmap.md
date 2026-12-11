@@ -73,9 +73,24 @@
     - [x] **W1-2 · 精确时刻 + `8699` 雷雨/湿润度基线**：
       - 反解原生 `sun_dir`（slope `-1.1000`）：`9648 = 16:32:01.546`、`10525 = 17:01:15.077`，实测对整图 MAE 影响 `< 0.2`（`20.1373` / `17.0348`），排除时钟误差作为主因。
       - `8699` 受控对照：确认原生天气为 `thunderrain`（`12.09` vs `thunderstorm` `27.49`）；开启 `--cube-no-feedback` 降至 **`10.1386`**；`--air-moisture` 扫参显示湿度是高杠杆主因（`8699` `30→8.33`，`9648` `30→18.21`），需从原生 Pre-Shading 导出 `100 × Look 16.w` 实测值。
-    - [ ] **W1-3 · 水体逐 pass 审计**：① 从原生 `E6583`/`E6057`/`E6103` 导出真实 `Look 16.w`（ad hoc fog 强度）；② 抓 `9648` Viewer RenderDoc 对比 `field_water` 输入，拆分太阳 glint 面积/亮度（原生 `35864` vs `14318` 像素 `>200`）、近岸水面 rows 380–500 偏亮（`+15..+23` code）与 `shallow_shore` 暖偏（`+11 R`）。
+    - [x] **W1-3 · 精确 `Look 16.w` 湿度 + `9648` RenderDoc 水体逐 pass 审计**（2026-12-11）：
+      - 导出原生 `Look 16.w` 湿度：`8699 = 31.6891%`、`9648 = 31.5205%`、`10525 = 27.9205%`；精确时刻+湿度+`--cube-no-feedback` 实测：`8699 = 9.5090 MAE`（`15.34% <=4`）、`9648 = 20.3584`（`3.95%`）、`10525 = 18.7312`（`4.16%`）。
+      - 对比 `viewer_9648_capture.rdc` 与原生 `frame9648.rdc`（`EID 6285` `TeraWater` + `EID 7427` `field_water`）：
+        1. `EID 7427` SPIR-V 与 `field_water.wgsl` 一致，混合为 `One * src + SrcAlpha * dst`；`slot_1.w`（`gloss`）同为 `0.98824`。
+        2. **`--cube-terrain-analyzer-diffuse` 修复 `cube0` 地形下半区过亮（`v9648-cubediff` 实测）**：
+           - 开启 `--cube-terrain-analyzer-diffuse` 后：`face4 (+Z) bot` 从 `0.556 (+115%)` 降至 **`0.300`**（Native `0.259`），`face1 (-X) bot` 从 `0.583 (+96%)` 降至 **`0.344`**（Native `0.298`），`face3 (-Y)` 降至 **`0.331 / 0.343`**（Native `0.287 / 0.381`）；`shallow_shore` 误差从 `+19/+13/+6` 降至 **`+11/+6/+2`**，`fg_grass` 降至 **`+3/+5/+6`**，`far_hill` 降至 **`+25/+10/+5`**。
+           - `v9648-cubediff` 分区 MAE 明确锁定 **`glint_R` 为头号误差（`MAE = 43.97`, `signed = [-41.61, -27.13, -24.71]`）**，其余：`far_hills = 19.02`、`sky = 18.35`、`open_water_L = 15.81`（`[+11.3, +12.9, +12.5]`）、`shallow_L = 14.42`、`fg_grass = 12.56`。
+        3. **Glint 面积与 Normal/Bloom 实证（`native_9648_glint_stats.json`）**：
+           - Native `EID 7427`（Bloom 前）峰值 `max_rgb = [1616, 1248, 944]`（与 Viewer `1316` 同量级），`r>2` 像素 `12,216`（vs Viewer `7,073`），经 Native 4-layer Bloom 扩散 `3.8×` 至 `46,798` px `>200` RGB8；而 Viewer 经 `EID 8996` 后仅 `5,889` px。
+           - 已验证 `sun_dir` 平面镜反射点完全一致（`(1080.0, 544.5)` vs `(1080.1, 544.5)`），`field_water.wgsl:232` 世界 `lean` 与 `EID 7427` 一致，且 Native `water_n_view_std = [0.0191, 0.0877, 0.0691]` 4 位小数精确匹配 `water_material.wgsl:293`（`std(tangent_n) = 0.080`）。目检 `v9648-cubediff` 可见 Viewer 水面呈大块绿/灰地平线反射斑块且 glint 缩在 `y=550..650`（缺失 `y=140..480`）。
+    - [ ] **▶ W1-4 · `dsh` / 下一任 AI 可直接执行的 TODO 方案**：
+      1. **W1-4a（`dsh` + RenderDoc）**：核对 `EID 6285`（`TeraWater` VS/PS）的 UV 缩放 / `SRT_PRIMARY..THIRD` / `mip`，定位为何 Viewer 水波呈大斑块且 `y=140..480` glint 消失（`7,073` vs `12,216` `r>2` px），同时核对 Native `9648` Bloom 扩散系数（为何 Native `12,216 → 46,798` 而 Viewer `7,073 → 5,889`）。
+      2. **W1-4b（`dsh`）**：保留 `--cube-terrain-analyzer-diffuse`，核查 `face4/face1 top`（`+28..+39%`）与 `open_water_L`（`+11..+13`）及浅滩 `shallow_L` 透射衰减。
+      3. **W1-4**：在 `water_material.{rs,wgsl}` / `field_water.wgsl` 合入经原生验证的修复 + 单测（`cargo test --release --locked --offline -p render`），重跑 RTX 4080 `Water 1`（`8699`/`9648`/`10525`）与 Phase 1 六帧零回归，出 quad 图目检验收 **P2 1/3**。
   - **Water 2（`13531` 晚霞 / `18691` 夜 / `31913` 黎明暴雨）**：待启动（资产已由 `lake_hylia` 覆盖）。
+    - **TODO**：从 `F:\Games\Zelda_BOTW\srdhyzx2\renderdoc_captures\water2\botw-zero-packs-*_frame{13531,18691,31913}.rdc` 提取相机位姿、`sun_dir` 精确时刻、`Look 16.w` 湿度与 `wiiu-cloud-state`，复用 `lake_hylia` 烘焙资产跑通 RTX 4080 基线与掠射角水体对照。
   - **Faron Sunset（`64593` 雨中日落 / `67728` 雨中暮色）**：待启动。
+    - **TODO**：从 `F:\Games\Zelda_BOTW\srdhyzx2\renderdoc_captures\sunset_in_Faron_region\` 提取相机位姿、区块坐标、`Look 16.w` 与 `wiiu-cloud-state`，用 `bake.exe` 烘焙 Faron 雨林区块后跑通 RTX 4080 基线，隔离雨林气候 palette 与强逆光 Bloom。
 
 ### ★ 下一阶段：野外扩展抓帧计划（Post-3/3，按未覆盖子系统排序）
 - [ ] **P0 · 水体岸边配对**（晴天 + 黄昏）：打通 Class 22→6 `TeraWater`/`field_water`、Pre-Shading Layer 1 水下底色、折射与反射。

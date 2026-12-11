@@ -139,7 +139,7 @@
 <body>
   <div class="hdr">
     <div class="title">BotW Wii U 渲染等价研究 · Phase 2 新三组野外对拍（水体 × 2 + 雨林落日）</div>
-    <div class="badge">▶ W1-3：导出 Look 16.w 湿度 + 9648 field_water 逐 pass 审计</div>
+    <div class="badge">▶ W1-4：cube0 地形面已修，锁定 glint_R (43.97) 与波纹 UV/Bloom</div>
   </div>
 
   <div class="p1-strip">
@@ -153,8 +153,8 @@
 
   <div class="bars">
     <div class="bar-card">
-      <div class="bar-top"><strong>Water 1 (8699/9648/10525)</strong><span>60%</span></div>
-      <div class="track"><div class="fill w1" style="width:60%"></div></div>
+      <div class="bar-top"><strong>Water 1 (8699/9648/10525)</strong><span>78%</span></div>
+      <div class="track"><div class="fill w1" style="width:78%"></div></div>
     </div>
     <div class="bar-card">
       <div class="bar-top"><strong>Water 2 (13531/18691/31913)</strong><span>10%</span></div>
@@ -165,8 +165,8 @@
       <div class="track"><div class="fill faron" style="width:2%"></div></div>
     </div>
     <div class="bar-card">
-      <div class="bar-top"><strong>Phase 2 总体 (0/3)</strong><span>23%</span></div>
-      <div class="track"><div class="fill total" style="width:23%"></div></div>
+      <div class="bar-top"><strong>Phase 2 总体 (0/3)</strong><span>29%</span></div>
+      <div class="track"><div class="fill total" style="width:29%"></div></div>
     </div>
   </div>
 
@@ -219,18 +219,18 @@
       </g>
 
       <g transform="translate(510,44)">
-        <rect width="146" height="76" rx="8" fill="#78350f" stroke="#f59e0b" stroke-width="2.2" class="pulse"/>
-        <text x="9" y="20" fill="#fde68a" font-size="10.5" font-weight="700">▶ W1-3 · 水体逐pass审计</text>
-        <text x="9" y="37" fill="#fef3c7" font-size="9.5">导出 Look 16.w 湿度</text>
-        <text x="9" y="52" fill="#fde68a" font-size="9.5">9648 glint + 浅滩吸收</text>
-        <text x="9" y="66" fill="#fcd34d" font-size="9">field_water 输入对照</text>
+        <rect width="146" height="76" rx="8" fill="#064e3b" stroke="#10b981" stroke-width="1.6"/>
+        <text x="9" y="20" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ W1-3 · 水体逐pass审计</text>
+        <text x="9" y="37" fill="#d1fae5" font-size="9.5">Look 16.w: 31.7/31.5/27.9</text>
+        <text x="9" y="52" fill="#a7f3d0" font-size="9.5">8699: 9.51 / 9648: 20.36</text>
+        <text x="9" y="66" fill="#6ee7b7" font-size="9">定位透射过亮+glint尖峰</text>
       </g>
 
       <g transform="translate(682,44)">
-        <rect width="84" height="76" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
-        <text x="8" y="22" fill="#cbd5e1" font-size="10.5" font-weight="700">W1-4</text>
-        <text x="8" y="40" fill="#94a3b8" font-size="9.5">修复合入</text>
-        <text x="8" y="56" fill="#64748b" font-size="9">全帧回归</text>
+        <rect width="84" height="76" rx="8" fill="#78350f" stroke="#f59e0b" stroke-width="2.2" class="pulse"/>
+        <text x="8" y="22" fill="#fde68a" font-size="10.5" font-weight="700">▶ W1-4</text>
+        <text x="8" y="40" fill="#fef3c7" font-size="9.5">修glint波纹</text>
+        <text x="8" y="56" fill="#fcd34d" font-size="9">+全帧回归</text>
       </g>
 
       <g transform="translate(782,44)">
