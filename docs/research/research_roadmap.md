@@ -95,6 +95,7 @@
       - [ ] **W1-4c · 下一步可执行 TODO**：
         1. **静水 UV 滚动对齐（`water_material.wgsl` + `water_material.rs`）**：从 Native `EID 6285` VS 核对 `flow = 0` 时 `primary/secondary/third` UV 随 `environment[37]` 的滚动公式，并支持 `--water-phase` 用于静止帧对拍验证；
         2. **定位 `9648` `sky` / `fg_grass` 偏暗偏冷与 `open_water_L` 偏亮**：核对 `9648` `exposure` / `BgDifColor` / `--cube-focus-distance`（探针原点放在主角 focus 而非相机）与 `face4/face1 top` 增益；
+        2b. **（2026-12-12 已排除）** cubemap 里漏入 SI-SKY-03 太阳光晕、cubemap 云穹、`--cube-focus-distance 6`、`--cloud-shadow-offset`：三帧 MAE 均不变或±0.1。向阳面 `face 1/4` 上半区仍偏亮 +30..40%（背阳面一致）；主视角天空 `y=2..40` 整体比 Native 暗约 10–15%（如 `(700,2)` Native `[153,179,142]` vs Viewer `[134,163,134]`）。下一步查 sky 表查询（`game_sky` 的 `u`/太阳附近取值）与 `env_map_amplifier`（调试日志显示主 dome amplifier=1，cube dome 值未确认）。
         3. 合入验证修复 + `cargo test --release --locked --offline --target x86_64-pc-windows-msvc -p render` + Phase 1 六帧零回归，出最终 quad 图目检验收 **P2 1/3**。
   - **Water 2（`13531` 晚霞 / `18691` 夜 / `31913` 黎明暴雨）**：待启动（资产已由 `lake_hylia` 覆盖）。
     - **TODO**：从 `F:\Games\Zelda_BOTW\srdhyzx2\renderdoc_captures\water2\botw-zero-packs-*_frame{13531,18691,31913}.rdc` 提取相机位姿、`sun_dir` 精确时刻、`Look 16.w` 湿度与 `wiiu-cloud-state`，复用 `lake_hylia` 烘焙资产跑通 RTX 4080 基线与掠射角水体对照。
