@@ -31,8 +31,8 @@ if (dpr > 1) {
 }
 const zoom = zoomCanvas.getContext("2d");
 const heat = document.createElement("canvas");
-heat.width = 420;
-heat.height = 116;
+heat.width = 840;
+heat.height = 232;
 const heatContext = heat.getContext("2d");
 const sceneTexture = document.createElement("canvas");
 sceneTexture.width = heat.width;
