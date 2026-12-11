@@ -41,12 +41,15 @@
         <h2>Receiver playground</h2>
         <div class="scene-actions">
           <span id="cascade" class="cascade"></span>
+          <button id="zoom-out" type="button" title="Zoom out">−</button>
+          <button id="zoom-reset" type="button" title="Reset zoom">100%</button>
+          <button id="zoom-in" type="button" title="Zoom in">+</button>
           <button id="sweep" type="button" aria-pressed="false">Sweep receiver</button>
         </div>
       </div>
-      <canvas id="scene" width="1180" height="400" aria-label="Three-dimensional view of a raised caster above a tiled ground. The turquoise marker is the receiver. Click the ground or use the receiver sliders to move it."></canvas>
+      <canvas id="scene" width="1180" height="400" aria-label="Three-dimensional view of a raised caster above a tiled ground. The turquoise marker is the receiver. Click or drag on the ground to move it, or scroll to zoom."></canvas>
       <div class="scene-footer">
-        <p class="caption">Click the ground or sweep the receiver through the shadow.</p>
+        <p class="caption"><strong>Controls:</strong> Click or drag on the tiled ground to move the <strong>turquoise Receiver</strong> (the board stays steady) · Scroll wheel or <code>− / +</code> to zoom · Use <em>View-space depth</em> slider or <em>Sweep receiver</em> to move across Z (0–140 m).</p>
         <div class="toggles">
           <label><input id="caster" type="checkbox" checked> Caster slab</label>
           <label><input id="previous" type="checkbox" checked> Previous cascade comparison</label>

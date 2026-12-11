@@ -196,7 +196,7 @@ function drawZoom(reading, casterEnabled) {
   zoom.fillText("Receiver neighborhood in UV", 150, 188);
 }
 
-function render() {
+function render(keepFocus = false) {
   const x = Number(inputs.x.value);
   const z = Number(inputs.z.value);
   const minute = Number(inputs.time.value);
@@ -238,7 +238,7 @@ function render() {
   });
   byId("taps").replaceChildren(...taps);
   renderHeat(settings);
-  scene.draw(x, z, reading.final, settings.casterEnabled);
+  scene.draw(x, z, reading.final, settings.casterEnabled, keepFocus);
   drawGround(x, z);
   drawZoom(reading, settings.casterEnabled);
 }
@@ -281,19 +281,68 @@ canvas.addEventListener("click", event => {
     (localX - chart.left) / chart.width * depthLimit);
 });
 
-sceneCanvas.addEventListener("click", event => {
+function pickScene(event) {
   const rect = sceneCanvas.getBoundingClientRect();
-  const picked = scene.receiverAt((event.clientX - rect.left) * sceneW / rect.width,
+  return scene.receiverAt((event.clientX - rect.left) * sceneW / rect.width,
     (event.clientY - rect.top) * sceneH / rect.height);
-  if (picked) moveReceiver(picked.x, picked.depth);
+}
+
+let draggingScene = false;
+sceneCanvas.addEventListener("pointerdown", event => {
+  const picked = pickScene(event);
+  if (!picked) return;
+  draggingScene = true;
+  sceneCanvas.setPointerCapture(event.pointerId);
+  sceneCanvas.style.cursor = "grabbing";
+  scene.setHover(null);
+  moveReceiver(picked.x, picked.depth, true);
+});
+sceneCanvas.addEventListener("pointermove", event => {
+  const picked = pickScene(event);
+  if (draggingScene) {
+    if (picked) moveReceiver(picked.x, picked.depth, true);
+    return;
+  }
+  sceneCanvas.style.cursor = picked ? "grab" : "default";
+  scene.setHover(picked);
+  render(true);
+});
+sceneCanvas.addEventListener("pointerup", event => {
+  if (!draggingScene) return;
+  draggingScene = false;
+  if (sceneCanvas.hasPointerCapture(event.pointerId)) sceneCanvas.releasePointerCapture(event.pointerId);
+  const picked = pickScene(event);
+  sceneCanvas.style.cursor = picked ? "grab" : "default";
+  scene.setHover(picked);
+  render(true);
+});
+sceneCanvas.addEventListener("pointerleave", () => {
+  if (draggingScene) return;
+  scene.setHover(null);
+  sceneCanvas.style.cursor = "default";
+  render(true);
 });
 
-function moveReceiver(x, z) {
+function updateZoom(next) {
+  const z = scene.setZoom(next);
+  text("zoom-reset", Math.round(z * 100) + "%");
+  render(true);
+}
+sceneCanvas.addEventListener("wheel", event => {
+  event.preventDefault();
+  const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+  updateZoom(scene.getZoom() * factor);
+}, { passive: false });
+byId("zoom-in").addEventListener("click", () => updateZoom(scene.getZoom() * 1.2));
+byId("zoom-out").addEventListener("click", () => updateZoom(scene.getZoom() / 1.2));
+byId("zoom-reset").addEventListener("click", () => updateZoom(1));
+
+function moveReceiver(x, z, keepFocus = false) {
   stopSweep();
   inputs.x.value = Math.round(x * 20) / 20;
   inputs.z.value = Math.round(z * 10) / 10;
   inputs.preset.value = "";
-  render();
+  render(keepFocus);
 }
 
 function stopSweep() {
