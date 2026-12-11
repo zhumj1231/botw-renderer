@@ -67,7 +67,7 @@
             const y = 3.7 * ((random(i * 7 + 4) + 1 - v.phase) % 1);
             const p = [x, y, z], [sx, sy] = frame.project(p);
             const depth = M.dot(M.sub(p, frame.eye), frame.dir);
-            const radius = 1 + 2.1 * random(i * 7 + 6);
+            const radius = (1 + 2.1 * random(i * 7 + 6)) * (frame.height / T.HEIGHT);
             let visible = false, occluded = false;
             for (let row = Math.max(0, Math.floor(sy - radius)); row < Math.min(frame.height, sy + radius); row++) {
               for (let col = Math.max(0, Math.floor(sx - radius)); col < Math.min(frame.width, sx + radius); col++) {

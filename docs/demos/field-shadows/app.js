@@ -13,9 +13,23 @@ const inputs = {
   caster: byId("caster"),
 };
 
+const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
 const canvas = byId("ground");
+const groundW = canvas.width;
+const groundH = canvas.height;
+if (dpr > 1) {
+  canvas.width = Math.round(groundW * dpr);
+  canvas.height = Math.round(groundH * dpr);
+}
 const ground = canvas.getContext("2d");
-const zoom = byId("zoom").getContext("2d");
+const zoomCanvas = byId("zoom");
+const zoomW = zoomCanvas.width;
+const zoomH = zoomCanvas.height;
+if (dpr > 1) {
+  zoomCanvas.width = Math.round(zoomW * dpr);
+  zoomCanvas.height = Math.round(zoomH * dpr);
+}
+const zoom = zoomCanvas.getContext("2d");
 const heat = document.createElement("canvas");
 heat.width = 420;
 heat.height = 116;
@@ -25,6 +39,8 @@ sceneTexture.width = heat.width;
 sceneTexture.height = heat.height;
 const sceneContext = sceneTexture.getContext("2d");
 const sceneCanvas = byId("scene");
+const sceneW = sceneCanvas.width;
+const sceneH = sceneCanvas.height;
 const scene = window.createFieldScene(sceneCanvas, sceneTexture, model.CASTER);
 const sweep = byId("sweep");
 let sweepFrame = 0;
@@ -74,7 +90,8 @@ function renderHeat(settings) {
 
 function drawGround(x, z) {
   const { left, top, width, height } = chart;
-  ground.clearRect(0, 0, canvas.width, canvas.height);
+  ground.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ground.clearRect(0, 0, groundW, groundH);
   ground.imageSmoothingEnabled = false;
   ground.drawImage(heat, left, top, width, height);
   ground.lineWidth = 1;
@@ -139,7 +156,8 @@ function drawGround(x, z) {
 }
 
 function drawZoom(reading, casterEnabled) {
-  zoom.clearRect(0, 0, 300, 200);
+  zoom.setTransform(dpr, 0, 0, dpr, 0, 0);
+  zoom.clearRect(0, 0, zoomW, zoomH);
   const size = model.MAP_SIZE;
   const [u, v] = reading.uvDepth;
   const ix = Math.floor(u * size) - 3;
@@ -255,8 +273,8 @@ for (const [key, input] of Object.entries(inputs)) {
 }
 canvas.addEventListener("click", event => {
   const rect = canvas.getBoundingClientRect();
-  const localX = (event.clientX - rect.left) * canvas.width / rect.width;
-  const localY = (event.clientY - rect.top) * canvas.height / rect.height;
+  const localX = (event.clientX - rect.left) * groundW / rect.width;
+  const localY = (event.clientY - rect.top) * groundH / rect.height;
   if (localX < chart.left || localX > chart.left + chart.width ||
       localY < chart.top || localY > chart.top + chart.height) return;
   moveReceiver(((localY - chart.top) / chart.height * 2 - 1) * xLimit,
@@ -265,8 +283,8 @@ canvas.addEventListener("click", event => {
 
 sceneCanvas.addEventListener("click", event => {
   const rect = sceneCanvas.getBoundingClientRect();
-  const picked = scene.receiverAt((event.clientX - rect.left) * sceneCanvas.width / rect.width,
-    (event.clientY - rect.top) * sceneCanvas.height / rect.height);
+  const picked = scene.receiverAt((event.clientX - rect.left) * sceneW / rect.width,
+    (event.clientY - rect.top) * sceneH / rect.height);
   if (picked) moveReceiver(picked.x, picked.depth);
 });
 

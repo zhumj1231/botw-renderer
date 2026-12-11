@@ -2,6 +2,13 @@
 
 window.createFieldScene = function createFieldScene(canvas, groundTexture, caster) {
   const ctx = canvas.getContext("2d");
+  const logicalW = canvas.width;
+  const logicalH = canvas.height;
+  const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
+  if (dpr > 1) {
+    canvas.width = Math.round(logicalW * dpr);
+    canvas.height = Math.round(logicalH * dpr);
+  }
   const angle = Math.PI / 8;
   const rise = Math.sin(Math.PI / 4.1);
   const heightScale = Math.cos(Math.PI / 4.1);
@@ -11,8 +18,8 @@ window.createFieldScene = function createFieldScene(canvas, groundTexture, caste
   const xLimit = 4;
   const zLimit = 140;
   const halfDepth = 16;
-  const originX = canvas.width / 2;
-  const originY = canvas.height / 2 + 6;
+  const originX = logicalW / 2;
+  const originY = logicalH / 2 + 6;
   let focusDepth = 20;
 
   function project(x, y, z) {
@@ -147,13 +154,14 @@ window.createFieldScene = function createFieldScene(canvas, groundTexture, caste
       focusDepth = Math.max(halfDepth, Math.min(zLimit - halfDepth, z));
       const start = focusDepth - halfDepth;
       const end = focusDepth + halfDepth;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, logicalW, logicalH);
 
       const backdrop = ctx.createRadialGradient(600, 210, 100, 600, 210, 640);
       backdrop.addColorStop(0, "#28414c");
       backdrop.addColorStop(1, "#14202c");
       ctx.fillStyle = backdrop;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillRect(0, 0, logicalW, logicalH);
 
       drawGround(start, end);
       if (casterEnabled) drawCanopy(start, end);
