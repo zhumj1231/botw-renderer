@@ -72,8 +72,12 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 | 层次 | 空间排布与尺寸 | 更新机制与作用 |
 | --- | --- | --- |
 | **动态环境探针 (`gsys_cube_map`)** | **单个动态探针**（原点放在主相机 `LookAt` 注视点 `eye + forward * d` 附近——即主角所在位置、相当于导航视角中的自车位置，而非贴在相机 `eye` 处以避免贴墙穿帮，并带缓动 easing；6 个正交面共用同一探针原点，渲染相机裁剪面 `near 0.1 m / far 300 m`，分辨率 `64×64×6`、4 级 mip） | 仅绘制地形、带 `gsys_cube_map` 标记的静态物体与世界原点云穹；每帧分摊渲染 1 个 raw 面，滤波端每帧刷新 2 个面并以 `0.2 × 新样本 + 0.8 × 历史` 平滑。近中景沿法线查 mip 3（`8×8`）算 diffuse，沿反射向量按 `mip = 3 − 3·gloss` 算 specular |
-| **`LightAnalyzer` 控制表 (`gsys_user4`)** | 屏幕空间规约生成的 **`12×1 R11G11B10F` 全局表** | 把画面中央 80% 的 `Expand.R`（sun visibility）从 `640×360` 逐级规约到 `2×2`，结合 cubemap 均值输出 12 个控制项：分别供应地形/树叶 ambient 增益（`T[1]`）、**远景上下半球光**（`T[2,3]`，随距离在 `50–150 m` 接替近景 cubemap）、角色渐变环境光（`T[4,5]`）、无色防反馈均值（`T[6,7]`）与特效环境光（`T[8,9]`） |
+| **`LightAnalyzer` 控制表 (`gsys_user4`)** | 屏幕空间规约生成的 **`12×1 R11G11B10F` 全局纹理**（记其 12 个 texel 为 `T[0]..T[11]`，每个 texel 存一组 `RGB` 控制项） | 把画面中央 80% 的 `Expand.R`（sun visibility）从 `640×360` 逐级规约到 `2×2`，结合 cubemap 均值输出 12 组控制参数：地形/树叶 ambient 增益（`T[1]`）、**远景 hemispheric ambient（上下半球光 `T[2,3]`）**、角色渐变环境光（`T[4,5]`）、**无色防反馈均值（achromatic anti-feedback `T[6,7]`）**与特效环境光（`T[8,9]`） |
 | **局部遮挡与室内辅助** | 局部光源自带 `3×3×6 R8_UNORM` `ray_cube`；室内另有 `hemi_inner` | `ray_cube` 记录光源周围 `20 m` 内的最近遮挡距离（用于路灯防穿墙/灯座自遮挡，不是颜色探针） |
+
+这套三层设计有两个非常精巧的工程解法：
+- **为什么远景要切到上下半球光（`T[2,3]`）**：`T[2]` 代表上半球天空色、`T[3]` 代表下半球地面反弹色，按世界法线 `N.y` 在两者间插值。由于动态 cubemap 只有单个探针且跟着主角走，若 150 m 外的远山也采主角脚边的 cubemap，主角一进树荫或贴近红墙，远山就会跟着穿帮变黑或偏色；因此在 `50–150 m` 平滑退化为全局通用的 hemispheric ambient `T[2,3]`。
+- **为什么需要无色防反馈均值（`T[6,7]`）**：渲染动态 cubemap 自身 6 个面时画面里同样包含地形；如果这 6 个面的地形直接采上一帧的彩色 cubemap 当 ambient，就会形成正反馈回路（草地写绿光进 cubemap → 下一帧草地被照得更绿更亮 → 几帧后偏色甚至过曝）。`LightAnalyzer` 把环境均值去饱和成 `R = G = B` 的灰度亮度并限幅写入 `T[6,7]`，专供 cubemap 渲染阶段使用，既保留昼夜明暗又彻底切断色彩正反馈。
 
 这套设计在 Wii U 的低预算下实现了全昼夜、全天气无缝变化的全局间接光；待补齐的边界主要是长距离瞬移时的 cubemap 重置策略，以及神庙/室内是否存在独立静态探针切换。[Cubemap 分帧更新、`LightAnalyzer` 12×1 全表与未闭合问题](outdoor-frame-evidence.zh-CN.md#3-indirect-lighting--动态单探针cubemap-与-lightanalyzer-全局布局) · [算法要点](outdoor-frame-evidence.zh-CN.md#indirect-lighting-algorithm)
 
