@@ -127,8 +127,8 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 
 | 材质族 | `RT0.R` 类别 / 原版着色链 | 核心视觉特征与 BRDF 分工 |
 | --- | --- | --- |
-| **地形与静态实体** | **Class 4** (`field_hybrid`: `PS 112` + `PS 32`) | 地形（`uking_terrain`）、岩石、建筑与树干共用。`N·L` direct diffuse + GGX specular + Schlick Fresnel（`F₀ = lerp(0.04, albedo, metal)`）+ cubemap 反射（`mip = 3 − 3·gloss`）+ 轮廓提亮 `edge()` + 局部灯 `ray_cube` 遮挡；草叶/草卡同属 Class 4 但关掉 `normal.w` bit 0（关闭 SSAO 与 rim） |
-| **树冠与远景树叶** | **Class 7** (`field_leaf`: `PS 108` + `PS 28`) | 无 metal、无 SSAO/rim；ambient 采样向天顶抬高的 cubemap 方向，叠加径向树冠法线、背面透射（translucency）与 CSM 自阴影；原生 `PS 108` ISA 证实其三层雾与 `VolumeMask` 公式与 `PS 112` 一致 |
+| **地形与静态实体** | **Class 4** (`field_hybrid`: `PS 112` + `PS 32`) | 地形（`uking_terrain`）、岩石、建筑与树干共用。`N·L` direct diffuse + GGX specular + Schlick Fresnel（`F₀ = lerp(0.04, albedo, metal)`）+ cubemap 反射（`mip = 3 − 3·gloss`）+ 轮廓提亮 `edge()` + 局部灯 `ray_cube` 遮挡；地形还叠加 `program9` 2-octave `MaterialCmb` 微法线细节（`×3.317 / ×5.913`），树干/遗迹材质通过两段式 `_a1/_n1` alpha-masked 苔藓混合器（`w = sat(2a)·mix(_a1.a, 1, sat(2a−1))` + `uking_ao_color = 300`）与顶点 alpha（`uking_transparency_color = 300`）实现无接缝过渡；草叶/草卡关掉 `normal.w` bit 0（关闭 SSAO 与 rim） |
+| **树冠与远景树叶** | **Class 7** (`field_leaf`: `PS 108` + `PS 28`) | 无 metal、无 SSAO/rim，写入 `R8G8B8A8_SRGB` G-buffer 时 albedo 钳位至 `[0, 1]`，双面叶片背面法线翻转。`PS 28` 从 `albedo.a × 255` 提取 bit 1（`R9i.y & 2` ∈ `{0, 2}`，除以 `2.0` 得 `0.0 / 1.0`）：**透光树叶对 `spec` 与 `env` 乘以 `1 − translucent`（完全清零，避免逆光掠射高光泛白）**，并在阴影/背光侧保留 **`15%`**（`0.15·translucent`）透射直光；CSM 级联自阴影与 `PS 108` 三层雾公式与地形一致 |
 | **水体** | **Class 22 → Class 6** (`TeraWater` / `field_water`: `PS 140` + `PS 24`) | 消费 Pre-Shading 的双层缓冲（Layer 1 存未雾化水下底色）做折射、水深吸收与镜面反射；原生 ISA 证实单层雾混合 `fog + s·C + s²·L·(1−a)`、太阳漫反射不含 `N·L`、日夜切换 `r / r² / r⁴` 衰减及高度雾 mip-1 噪声 |
 | **角色与 NPC** | `chara_*` 独立分支 | 风格化两阶阴影（cel-shading）与专属边缘光，与半写实 PBR 场景刻意拉开层次 |
 | **半透明 / 自发光 / 特效** | Post-opaque HDR pass | 发光窗（如 `em_Glass`）、雨雪粒子、projected `VolumeMaskFog01` 在主合成之后以 `src + dst·src.a` 等混合规则叠入 HDR |
@@ -140,6 +140,21 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 ![材质小场景，三颗球显示各自的高光和漫反射](../demos/previews/pbr.png)
 
 [打开 PBR & Display 交互实验](https://zhumj1231.github.io/botw-renderer/pbr/)
+
+## 8. Water Rendering & Rain Ripples | 水体波纹、折射与雨打水面
+
+海利亚湖等大面积户外水体并不走普通的半透明前向着色，而是通过 **Class 22（`TeraWater` G-buffer）→ Pre-Shading 双层缓冲（`PS 140 / PS 141`）→ Class 6（`field_water` `PS 24 / PS 25`）** 独立延迟水体链完成，在 Wii U 有限带宽下同时兼顾清澈浅岸折射、远处拉长的太阳波光（glint）与暴雨时的动态雨打波纹：
+
+| 阶段 | 执行位置 / 原版着色器 | 核心机制与实帧验证结论 |
+| --- | --- | --- |
+| **1. 三层 SRT 滚动波纹** | `TeraWater_auto` VS + G-buffer | 静水湖面也有非零 UV 动画：3 层 `WaterNrm` 法线按 `3500` 帧循环的 8 条 Maya pivot SRT 曲线慢速错向滚动（海利亚湖 6 帧全部 0.000 帧精确匹配 `(60·t − 1349) % 3500`），写入 6-bit 量化 `gloss`（湖面 `0.98824`）与不透明度 |
+| **2. 距离 `lean` 压平与雨打法线陡化** | `PS 141` + `PS 24 / PS 25` | 随视距把法线向水平面倾斜：`lean = 0.5 + 0.5·sat(25 / (z·tan(fovy/2)))`，拉宽远处太阳波光带；降雨时 `PS 141` 以半分辨率 2× 导数足迹采样 `cloud_noise` authored mip 1（避开 mip 0 首行全零区）写入 `Shadow.y`，`PS 25` 在 `wet_n = sat(2·wetness − 1) > 0` 时削减法线垂直分量 `n_rain = normalize(n0 − up·n0.y·1.6·rain·wet_n)`，让波纹立刻“立”起来（同时保留未扰动 `n0` 采样 LOD 3 漫反射 cubemap） |
+| **3. 折射、反射与水体光照** | `field_water` `PS 24 / PS 25` | `albedo·(sun·(1 − F_LH) + E·(1 − f)) + mirrored·F + glint + transmitted`。水体太阳漫反射**不含 `N·L`** 且在阴影中保留 `sat(vis + 0.25)`；`Shadow.w` 省去地形的 `+1.3 m` 与法线偏置；Fresnel 在阴影中按 `sat(0.8 + vis)` 柔和衰减；日夜切换用 `r / r² / r⁴` 驱动高光渐隐 |
+| **4. 单层雾化合成** | `One * src + SrcAlpha * dst` | 原生水体只对表面与水下底色做一次一致的大气衰减 `fog + s·surface + s²·L·(1 − a)`，避免浅水区被前后两层雾双重洗白；水体反射从相机中心球面投影（`R = |P| + 200 m`）采样 `gsys_cube_map`（`mip = 3 − 3·gloss`） |
+
+![水体小场景，展示浅岸折射、三层波纹、太阳波光与雨打水面法线陡化](../demos/previews/water.png)
+
+[打开 Water & Rain Ripples 交互实验](https://zhumj1231.github.io/botw-renderer/water/) · [水体完整公式与 Phase 2 实证](outdoor-frame-evidence.zh-CN.md#water-rendering-algorithm)
 
 ## 怎样知道一个专题已经写到可以移植
 
@@ -153,7 +168,8 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 | Indirect Lighting | 观察两个 cubemap face 的历史更新和 LightAnalyzer 的逐级归约 | 补全探针、滤波历史与分析表各项的可移植规格 |
 | Atmosphere and Day–Night Cycle | 分别读出天空、fog color、transmittance 和 linear HDR | 补全各层雾的参数与运行时切换规则 |
 | Weather and Seasons | 检查地表 wetness、湿润高光和雪粒子的 depth test 与 additive blending | 核对天气与季节状态及其对所有渲染分支的影响 |
-| PBR and Materials | 比较地形 direct BRDF、depth/normal guides 和 no-LUT display mapping | 按材质族补齐参数解码、光照公式和测试场景 |
+| PBR and Materials | 比较地形 direct BRDF、透光树叶 `PS 28`、苔藓混合器与 no-LUT display mapping | 补齐角色（`chara_*`）与剩余特殊材质变体 |
+| Water Rendering | 复现三层波纹、距离 `lean`、雨打 `PS 25` 法线陡化、折射吸收与单层雾化 | 核对瀑布/激流流速与泡沫粒子发射规则 |
 
 ### 两层验收标准与固定机位进展
 
@@ -162,6 +178,10 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 1. **Tier 1（单 pass 无状态 shader 级等价）**：在深度一致的静态内部像素上，对比单个 pass 的 linear HDR 输出，要求误差 `< 1e-4`（或与原版量化步长一致）。
 2. **Tier 2（整帧呈现视觉与统计等价）**：允许随机粒子位置、风摆相位和细碎几何边缘的局部残差，但要求无系统性色偏/亮度偏置，且在成对机位（日/夜、晴/雨）上同时泛化成立。
 
-按此标准，独立渲染器在 Wii U 日版 v208 的三组登记固定机位（6 帧）上已全部通过目视与统计验收（**3/3**）：雪地昼夜（`133790` / `142924`）、泰瑞镇昼夜（`12902` / `4188`）、山坡晴雨（`78333` / `85916`），具体数值与剩余精磨项见[抓帧与实现附录](outdoor-frame-evidence.zh-CN.md)。
+按此标准，独立渲染器在 Wii U 日版 v208 的 **Phase 1（3/3）+ Phase 2（3/3）共 6 组 14 帧固定机位**上已全部通过目视与统计验收：
+- **Phase 1（3/3）**：雪地昼夜（`133790` `3.15` / `142924` `4.60`）、泰瑞镇昼夜（`12902` `5.13` / `4188` `7.13`）、山坡晴雨（`78333` `8.64` / `85916` `5.56`）；
+- **Phase 2（3/3）**：菲罗尼雨林太阳雨落日（`64593` `15.42` / `67728` `8.83`）、海利亚湖东岸高机位水体（`8699` 雷雨 `6.98` / `9648` 晴 `11.38` / `10525` 黄昏 `10.93`）、海利亚大桥掠射水体与夜树冠（`13531` 晚霞 `14.60` / `18691` 夜 `6.04` / `31913` 黎明暴雨 `6.68`）。
+
+具体数值与剩余精磨项见[抓帧与实现附录](outdoor-frame-evidence.zh-CN.md)。
 
 正文中的算法可接入 Bevy 或其他允许自定义着色与 pass 的引擎。先用同一套合成输入比较中间结果，再比较原版抓帧。 [抓帧与实现附录](outdoor-frame-evidence.zh-CN.md) · [各模块的技术笔记](README.md)

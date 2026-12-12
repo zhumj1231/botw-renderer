@@ -347,7 +347,7 @@ flowchart LR
 
 | 优先级 | 建议场景与配对 | 目标覆盖的渲染子系统 / Open Questions |
 | --- | --- | --- |
-| **P0** | **水体岸边**（海利亚湖 / 双子山河岸，晴天 + 黄昏） | Class 22→6（`TeraWater`/`field_water`）：`PS 24/25`/`PS 140/141` 全部原生 ISA 已静态对齐（`6f8c91e`、`e08bdcb`），待实帧复验折射、水深吸收、cubemap 镜面反射与岸边泡沫 |
+| **P0（✓ 已完成）** | **水体岸边 & 雨林太阳雨**（海利亚湖 6 帧 + 菲罗尼雨林 2 帧） | Phase 2 `3/3` 全部目检验收通过：验证 `TeraWater`/`field_water` `PS 24/25/140/141`、3500 帧 SRT 动画、雨打水面 `cloud_noise` mip 1 陡化、`PS 28` 透光树叶 `through = 1 − translucent` 与 `0.15` 透射、`_a1/_n1` 苔藓混合器、`uking_transparency_color` 树干过渡及 `blueskyrain` 太阳雨 |
 | **P1** | **雷暴与闪电**（同机位：雷雨常态 vs 闪电瞬间） | `lightning ratio` 对 `LightAnalyzer` 与主光的瞬时切换、重雨饱和 `wetness` 路面高光、强风 `FieldHaze_Plus` |
 | **P1** | **格鲁德沙漠**（晴天 vs 沙尘暴）或 **奥尔汀火山**（岩浆 + 火山灰） | 极端干燥/沙尘 `FeatureFogColor` 与远景 `baked irradiance shadow`；高亮岩浆触发的 4-layer Bloom 与极暖气候调色板 |
 | **P2** | **密林 / 迷雾森林**（Korok Forest 或菲罗尼雨林，晨光带光柱） | 非 `row 0`（森林行）气候门控、大面积 Class 7（`field_leaf`）叠层透射、`VolumeMask` 强体积光柱（light shafts） |
@@ -458,3 +458,31 @@ N'      = normalize(N + V * rainfall * wet_n * (0.1 + 0.4 * flag))
 在 half resolution 计算的光照数据需要用到 full-resolution shading。已核对的地形路径使用 full-resolution depth 和 normal，根据 half-resolution grid 的 four-tap footprint 调整采样位置，再取 diffuse ambient light、shadow visibility 和 fog。最后和 full-resolution 的 base color、normal、gloss 一起算出 linear HDR。实现时可先用两块深度差很大的表面验证边界。当前证据支持用深度和 encoded normal 的均值参与引导，material class 用于选择绘制分支。 [原版 depth- and normal-guided upsampling 输入和实现对照](wiiu-deferred-shading.md#ssao-depth-and-material-boundaries)
 
 后续的 transparent geometry、particles 和 projected fog 按各自的规则写入或读取 scene color，再进入 display mapping。两张图即使屏幕颜色接近，linear HDR 内也可能有差异。读者可以分别检查后期效果前的 HDR、display mapping 输入和屏幕结果。完整的 transparent material shading 和 post-processing 链属于后续章节。 [原版 display mapping 与相同输入的复验](wiiu-paired-tarrey-3830.md#same-input-display-curve-verification)
+
+### Water Rendering Algorithm
+
+户外水体（`TeraWater` / `field_water`）采用三阶段延迟水体链：G-buffer 写入 3 层 SRT 滚动法线与 6-bit `gloss`（海利亚湖 `0.98824`）；Pre-Shading（`PS 140 / PS 141`）在 Layer 1 保留未雾化水下底色并写入水体天空遮蔽 `Shadow.w` 与雨打湿润度 `Shadow.y`；主水体 Pass（`PS 24 / PS 25`）以 `One * src + SrcAlpha * dst` 合成反射、折射、太阳波光与单层雾化：
+
+~~~text
+// 1. Pre-Shading water sky visibility (PS 140) & rain wetness (PS 141)
+u       = saturate(0.25 * (cover - world.y))
+sky_vis = saturate(lerp(saturate(0.05 * z - 3.5), 1.0, (1 - u)^3))
+wet_n   = saturate(2.0 * water_wetness - 1.0)            // cloud_noise authored mip 1
+
+// 2. Rain normal steepening (PS 25) & distance lean (PS 24/25)
+n       = normalize(n0 - up * n0.y * 1.6 * rainfall * wet_n)
+lean    = 0.5 + 0.5 * saturate(25.0 / (z * tan(fovy / 2)))
+leaned  = normalize(vec3(n.x, n.y * lean, n.z))
+
+// 3. Fresnel, sun diffuse/glint, cubemap mirror & single-layer haze
+vis     = shadow * sky_vis
+f       = (1 - saturate(dot(leaned, V)))^5 * saturate(0.8 + vis)
+F       = f + 0.02 * (1 - f)
+sun_dif = C * saturate(vis + 0.25) * (1 - (1 - L·H)^5)   // no N·L on water body
+diffuse = albedo_dec * (sun_dif * diffuse_gain + cube(n0, 3.0) * (1 - f))
+mirror  = cube(sphere_project(P, reflect(-V, n), |P| + 200), 3.0 - 3.0 * gloss)
+glint   = C * vis * r^4 * F_LH * 0.25 * D_GGX * G_Smith * N·L * cloud_ratio
+out     = fog + s * (diffuse_enc + mirror * F + glint) + s^2 * behind * (1 - opacity)
+~~~
+
+Phase 2 海利亚湖 6 帧实测（`Water 1`: `8699` 雷雨 `6.98` / `9648` 晴 `11.38` / `10525` 黄昏 `10.93`；`Water 2`: `13531` 晚霞 `14.60` / `18691` 夜 `6.04` / `31913` 黎明暴雨 `6.68`）证实：`PS 141` 必须从 `cloud_noise` authored mip 1 采样（mip 0 首行后半段为 0，错采会导致暴雨湖面变成“死水”）；`PS 25` 对反射与高光使用 `n_rain` 但漫反射 cubemap LOD 3 仍保留 `n0`。 [水体变体与 SRT 复验](wiiu-water-variants.md) · [9648 天空反射与 Bloom 分离](water1-sky-reflection.md)
