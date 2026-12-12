@@ -443,11 +443,20 @@ fn water_wetness_at(t: texture_2d<f32>, look: Look, world: vec3<f32>, cover: f32
     let z = max(-(view.view_from_world * vec4<f32>(world, 1.0)).z, 1e-3);
     let tan_half = 1.0 / view.clip_from_view[1][1];
     let w = saturate(cover - world.y);
-    let n = noise_at(t, world.xz * 0.5);
+    let last_mip = i32(textureLoad(t, vec2<i32>(2 * LOOK_NOISE - 1, 1), 0).r);
+    let first_mip = min(1, last_mip);
+    let n = noise_at_level(t, world.xz * 0.5, first_mip);
     let k = 4.0 + 0.03 / (z * tan_half);
-    let q = noise_at(t, k * (world.xz + n));
-    // SI-WTH-10: the pulse is read at level 0.
-    let p = noise_at(t, vec2<f32>(look.weather[0].z + 2.0 * q, 0.0));
+    let q = noise_at_level(t, k * (world.xz + n), first_mip);
+    let pulse_u = look.weather[0].z + 2.0 * q;
+    var pulse_mip = 0;
+    if last_mip > 0 {
+        // Native PS 141 runs at half resolution (640x360/368) and samples `uking_tex0`
+        // with min_lod = 1 and bias = 0.25, so its screen-space footprint is 2x full-res.
+        let footprint = 2.0 * f32(LOOK_NOISE) * max(abs(dpdxFine(pulse_u)), abs(dpdyFine(pulse_u)));
+        pulse_mip = i32(clamp(floor(log2(max(footprint, 1.0)) + 0.25), f32(first_mip), f32(last_mip)));
+    }
+    let p = noise_at_level(t, vec2<f32>(pulse_u, 0.0), pulse_mip);
     let fade = saturate(z / 120.0 - 2.0 / 3.0);
     // Native PS 141 multiplies Shadow.y by `(1 - gsys_user2.y)` (indoor mask).
     return ratio * (1.0 - w * w * w) * (1.0 - fade) * (0.5 + 0.5 * p) * (1.0 - look.at_pixel.y);

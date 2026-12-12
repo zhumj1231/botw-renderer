@@ -1,8 +1,8 @@
 # BOTW renderer research handoff
 
-## Current checkpoint • 2026-12-12 • Phase 2 Water 1 (90%) + Water 2 (85%) + Faron Sunset (65%)
+## Current checkpoint • 2026-12-12 • Phase 2 Water 1 (95%) + Water 2 (85%) + Faron Sunset (65%)
 
-Use the tip of `rendering_deep_dive` (`d9130a3` + local uncommitted `fog.rs` & `object_material.wgsl` fixes).
+Use the tip of `rendering_deep_dive` (`313f9e6` + `look.wgsl` & `fog.rs` water wetness mip fix).
 Phase 1 passed its three historical pairs (`3/3`). Phase 2 remains `0/3` (all three lanes now running on RTX 4080!). Older checkpoints below describe prior work.
 Read [the live roadmap](docs/research/research_roadmap.md),
 [widget](docs/research/roadmap_widget.html) and
@@ -35,10 +35,15 @@ Read [the live roadmap](docs/research/research_roadmap.md),
    - Remaining canopy detail: unshadowed outer top-left rim `(270,25)` still shows `[98,117,98]` vs Native `[46,71,29]`
      (where Native `EID 9880` `spec + env = 0.001` despite `S = 1.0, n_l = 0.404`); trace the exact `PS 28` `spec` scale in `e9880_disasm.txt`.
 
+3. **`8699` ThunderRain water rain-ripple normal steepening (`crates/render/src/look.wgsl` + `crates/render/src/fog.rs`)**:
+   - Native `frame8699.rdc` (`EID 7769` `PS 141` + `EID 7783` `Shadow.y`) proved `scene_material[1].w = rain_ratio = 0.7775` and 9/9 lake pixels have `Shadow.y ∈ [0.537, 0.686]` (mean `0.583`, `wet_n ∈ [0.075, 0.373]`), actively steepening waves in `PS 25`.
+   - `cloud_noise` mip 0 row 0 has 32 zeros (`u ∈ [0.5, 1.0)`), whereas authored mip 1 (`cloud_noise_mips.ron`, `32×32`) has no zeros (mean ~`0.48`). Previously `water_wetness_at` hardcoded mip 0 (`noise_at`) and `fog.rs` gated `cloud_noise_mips.ron` behind `BOTW_RENDERER_WETNESS_MIPS=1`, leaving `wet_n = 0` on >90% of the lake ("dead water").
+   - Updated `water_wetness_at` to sample `noise_at_level` with `first_mip = min(1, last_mip)` and half-res 2× derivative footprint + `bias = 0.25` (matching Native `640×368` `PS 141`), and enabled `cloud_noise_mips.ron` by default in `fog.rs`.
+   - Result on `8699` water (`x=400..1200, y=220..560`): `grad_y 1.26 → 2.04` (Native `2.38`), `grad_x 0.64 → 1.38` (Native `1.59`), `std [6.02, 6.66, 5.68] → [7.66, 8.33, 6.51]` (Native `[12.02, 12.52, 9.70]`). `cargo test --release --locked --offline -p render --bin render`: 209 passed, 0 failed.
+
 ### Next steps
-1. Trace Native `EID 9880` (`PS 28`) direct `spec` scaling at `gl = 0` (to eliminate the last `[98,117,98]` outer-rim patch on `18691`) and check `BOTW_FOLIAGE_TRANSMITTING_CASCADES=1` across Phase 1 before promoting default.
-2. User visual acceptance review for **Water 1 (`P2 1/3`)** and **Water 2 (`P2 2/3`)**.
-3. Start **Lane 3 (`Faron Sunset`: `64593` / `67728`)**: extract camera/env/cloud-state/moisture/phase, bake Faron region via `bake.exe`, and run RTX 4080 baseline.
+1. User visual acceptance sign-off on **Water 1 (`P2 1/3`)** (with updated `8699` rain-ripple water) and **Water 2 (`P2 2/3`)**.
+2. Finish **Lane 3 (`Faron Sunset` `F1-2`)**: diagnose `64593` diagonal golden god-ray / Bloom on `wet_trunk` and `fg_grass` backlit tips, target `P2 3/3`.
 
 Batch execution note: Dispatched `Foliage Shader Auditor` (`research` subagent) in parallel with RenderDoc `18691` canopy replay and `9648` cubemap face band analysis; no external workers used; no captures/assets shared externally.
 

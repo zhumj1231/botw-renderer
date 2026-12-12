@@ -65,7 +65,7 @@
   - 核对 `native-writer-5934.ps-uniform-2.bin` 全部 **88/88** 材质，确认 `b139[id+9].w = floor(unknown[1]*4096) + min(unknown[0], 0.999)`（0 mismatches）及 `PS12` ring 7 `detail_fade`（`23.2–30.5 m`）。
   - RTX 4080 6 帧 A/B：Tarrey `4188` 前景土路 `std 7.27 → 7.97`、`grad 2.74 → 3.25`（+18.6%，逼近 Native `3.79`），Hillside `78333` 前景地面 `grad 2.41 → 2.93`（+21.6%），6 帧全线零回归（默认开启，`BOTW_TERRAIN_DETAIL=0` 可回退对照）。
 - [ ] **P2-Capture · 新三组野外对拍（Phase 2：0/3）**：
-  - **Water 1（`8699` 雷雨 / `9648` 晴 / `10525` 黄昏，海利亚湖东岸 `tower09`）— 当前主线（50%）**：
+  - **Water 1（`8699` 雷雨 / `9648` 晴 / `10525` 黄昏，海利亚湖东岸 `tower09`）— 当前主线（95%）**：
     - [x] **W1-0 / W1-1**：提取三帧精确相机位姿 `(376.55, 94.73, 2830.98, 76.218°, -27.359°)` 与原生 `wiiu-cloud-state`，完成 `tower09`（半径 `1500 m`，同时覆盖 `water1` + `water2`）烘焙与首版 RTX 4080 基线：
       - `8699`（雷雨 `16:00`）：**`12.0893` MAE**（`fg_grass 7.18`、`open_water 14.24`，整体偏亮 `+9/+12/+9`）；
       - `9648`（晴 `16:30`）：**`20.3187` MAE**（`open_water 26.43`、`shallow_shore 12.04`）；
@@ -83,7 +83,7 @@
         3. **Glint 面积与 Normal/Bloom 实证（`native_9648_glint_stats.json`）**：
            - Native `EID 7427`（Bloom 前）峰值 `max_rgb = [1616, 1248, 944]`（与 Viewer `1316` 同量级），`r>2` 像素 `12,216`（vs Viewer `7,073`），经 Native 4-layer Bloom 扩散 `3.8×` 至 `46,798` px `>200` RGB8；而 Viewer 经 `EID 8996` 后仅 `5,889` px。
            - 已验证 `sun_dir` 平面镜反射点完全一致（`(1080.0, 544.5)` vs `(1080.1, 544.5)`），`field_water.wgsl:232` 世界 `lean` 与 `EID 7427` 一致，且 Native `water_n_view_std = [0.0191, 0.0877, 0.0691]` 4 位小数精确匹配 `water_material.wgsl:293`（`std(tangent_n) = 0.080`）。目检 `v9648-cubediff` 可见 Viewer 水面呈大块绿/灰地平线反射斑块且 glint 缩在 `y=550..650`（缺失 `y=140..480`）。
-    - [ ] **▶ W1-4 · 干净重编实测与 `glint` / 水面反射收尾**（**当前节点 · 90%**）：
+    - [ ] **▶ W1-4 · 干净重编实测与 `glint` / 水面反射收尾**（**当前节点 · 95%**）：
       - [x] **W1-4a（2026-12-12 完成）**：排查并修复 `target/release/render.exe` 残留旧 `world (x,z,y)` 二进制问题，干净重编并叠加 `--cube-terrain-analyzer-diffuse` + 精确 `Look 16.w` 湿度重跑三帧（`water1-w1-4-clean`），三帧全线刷新纪录：
         - **`8699`（雷雨 `16:00`）**：**`8.7733` MAE**（原 `9.5090`，`-0.74`，`<=4: 16.14%`，`fg_grass 5.67`、`sky 7.00`、`open_water_L 8.59`，目检已极接近原版）；
         - **`9648`（晴 `16:32:01`）**：**`18.0352` MAE**（原 `20.3584`，`-2.32`，`<=4: 4.28%`）；
@@ -103,7 +103,8 @@
         1d. [x] **[雨后 Bloom A/B](water1-sky-reflection.md)**：9648 上沿 MAE 14.97→9.06、全图 11.49→10.90，但 10525 全图 11.26→16.59。保留可选 `--bloom-history thunderrain`，默认不变。未通过整组验收。
         2. **追踪 9648 的 cubemap 偏色**：同一反射方向分离 raw capture、发布与 mip filter，优先 −X/−Z 与 +Y 的 8² 蓝通道。另验 fg_grass 与 open_water_L。
         2b. **（2026-12-12 已排除）** cubemap 里漏入 SI-SKY-03 太阳光晕、cubemap 云穹、`--cube-focus-distance 6`、`--cloud-shadow-offset`：三帧 MAE 均不变或±0.1。旧笔记中 y=2..40 改称 upper scene，(700,2) 的最终 RGB 差不能用作 sky dome 证据。
-        3. 合入验证修复 + `cargo test --release --locked --offline --target x86_64-pc-windows-msvc -p render` + Phase 1 六帧零回归，出最终 quad 图目检验收 **P2 1/3**。
+        2c. [x] **（2026-12-12 完成）`8699` 雷雨水面雨打波纹修复（`look.wgsl` + `fog.rs`）**：RenderDoc 实证 Native `EID 7769`（`PS 141`）`rain_ratio = 0.7775`、`Shadow.y ∈ [0.537, 0.686]`（均值 `0.583`）来自 `cloud_noise` authored mips（mip 0 第 0 行后半段全为 0）。将 `water_wetness_at` 改为半分辨率 2× 足迹 + `min_lod = 1` + `bias = 0.25` 并默认加载 `cloud_noise_mips.ron` 后，`8699` 水面波纹梯度 `grad_y 1.26 → 2.04`（Native `2.38`）、`grad_x 0.64 → 1.38`（Native `1.59`），彻底消除“死水”观感（209/209 单测通过）。
+        3. 目检验收 **Water 1 (`P2 1/3`)** 与 **Water 2 (`P2 2/3`)**，随后收口 Faron Sunset `F1-2`。
   - **Water 2（`13531` 晚霞 / `18691` 夜 / `31913` 黎明暴雨）— 当前活跃（85%）**：
     - [x] **W2-0 · 资产与精确参数提取（2026-12-12）**：复用 `lake_hylia` 烘焙（`tower09`），从 `water2` 三帧 RenderDoc 抓帧导出精确相机位姿 `(369.83, 91.11, 2835.52, 70.44°, -8.27°)`、`Look 16.w` 湿度（`4.05% / 8.05% / 23.73%`）、`TeraWater_auto` SRT `--water-phase`（`0.25483 / 0.72911 / 0.50740`，clip frame `891.9 / 2551.9 / 1775.9`，同会话全部 6 帧 0.000 帧精确匹配 `(60*VS6[37].x - 1349) % 3500`）、`wiiu-cloud-state` 与 `13531` 反解时钟 `18:41:26`。
     - [x] **W2-1 · 首版基线（未接精确相位/湿度）**：`13531 = 20.1207`、`18691 = 9.8557`、`31913 = 13.1484`。

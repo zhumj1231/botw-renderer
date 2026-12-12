@@ -738,7 +738,7 @@ fn load_noise(assets: &std::path::Path) -> Option<LookNoise> {
                 && noise.texels.len() == LOOK_NOISE * LOOK_NOISE =>
         {
             let mip_path = assets.join(asset_format::paths::CLOUD_NOISE_MIPS);
-            let use_authored_mips = std::env::var("BOTW_RENDERER_WETNESS_MIPS").as_deref() == Ok("1");
+            let use_authored_mips = std::env::var("BOTW_RENDERER_WETNESS_MIPS").as_deref() != Ok("0");
             let mips = if use_authored_mips && mip_path.exists() {
                 match asset_format::read_ron::<Vec<GreyTexture>>(&mip_path) {
                     Ok(levels) => levels
