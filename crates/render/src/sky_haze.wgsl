@@ -75,7 +75,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let look = read_look(look_texture);
     let brightness = look.spare[3].x;
     if brightness > 0.0 {
-        return vec4(game_sky(dir) * brightness + halo, 1.0);
+        // Native `sky_postfx_sky` draws only the baked Sky LUT + ad-hoc fog;
+        // adding synthetic SI-SKY-03 halo double-counts the Mie sun glow and
+        // clips sunset skies / blooms over backlit foliage (verified on 64593).
+        return vec4(game_sky(dir) * brightness, 1.0);
     }
     let alpha = haze.color.a * exp(-max(dir.y, 0.0) * haze.light.w);
     let glow = haze.glow.rgb * pow(max(dot(dir, normalize(haze.light.xyz)), 0.0), haze.glow.w);

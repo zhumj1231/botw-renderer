@@ -8,7 +8,13 @@ Read [the live roadmap](docs/research/research_roadmap.md),
 [widget](docs/research/roadmap_widget.html) and
 [Water 1 experiment and reproduction](docs/research/water1-sky-reflection.md).
 
-### Lane 3 — Faron Sunset (`64593` RainSunset / `67728` RainDusk — `F1-2` in progress, 75%)
+### Lane 3 — Faron Sunset (`64593` RainSunset / `67728` RainDusk — `F1-2` in progress, 85%)
+- **2026-12-12 `F1-2b` (`sky_haze.wgsl` + `object_material.wgsl`)**:
+  - Removed synthetic `SI-SKY-03` (`HALO_WIDE + HALO_CORE`) from main-view `sky_haze.wgsl` when baked `SkyLut` (`brightness > 0`) is active, and flipped double-sided back-face normal-mapped normals in `object_material.wgsl` (`PREPASS_FRAGMENT` + `fragment`).
+  - Result (209/209 unit tests passing):
+    - **`64593` RainSunset `18:54`**: `15.36 → ` **`14.9502` MAE**, **`<=4: 26.99% → 38.50%` (`+11.5%`)**, `sky_glow 7.02 → 5.96`, `far_cliff 7.77 → 7.36`, `wet_trunk 9.02`.
+    - **`67728` RainDusk `20:39`**: `9.73 → ` **`8.9214` MAE**, **`<=4: 22.57% → 43.21%` (`+20.6%`)**, `sky_glow 5.18 → 3.46`, `far_cliff 6.84 → 4.38`, `wet_trunk 4.18`, `palm_frond 8.59`.
+  - Next (`F1-2c`): investigate why the lower hanging palm frond in `64593` (`x 760..900, y 260..420`, directly backlit by the sun) still washes out pale cream (`[236, 216, 165]` vs Native `alb [0.04..0.06, 0.07..0.11, 0.02..0.04, 0.0]`, `hdr [0.22, 0.22, 0.11]`), suspecting `object_material.wgsl:508` `through`/`sheen` or `field_leaf` `translucency` when `behind ≈ 1.0`.
 - **2026-12-12 `F1-2a`**: the earlier Faron runs did not use the full recipe env. Adding the Water-1/2 recipe (`BOTW_FIELD_UPPER_LEFT=1`, `BOTW_FIELD_HEIGHT_FOG_MIP1=1`, `BOTW_OBJECT_HEIGHT_FOG_MIP1=1`, `BOTW_RENDERER_WETNESS_MIPS=1`, `BOTW_TERRAIN_NATIVE_SAMPLERS=1`, `BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`, `BOTW_FOLIAGE_RADIAL_NORMAL=1`, **`BOTW_HAZE_LIVE=0.35`**, `BOTW_TERRAIN_DETAIL=1`, `BOTW_FIELD_BLACK_FAR_AMBIENT=1`, `BOTW_VOLUME_MASK_LIGHT_COLOR=0`) gives `64593` **`19.63 → 15.3646`** (`<=4: 21.99% → 26.99%`) and `67728` **`10.99 → 9.7258`** (`<=4: 22.57%`).
 - Single-flag bisect on `64593`: only `BOTW_HAZE_LIVE` matters (live camera haze emitter particles; `0` → `18.90`, `wet_trunk 9.12 → 20.99`). It is what restores the golden diagonal god-ray on the right trunk (`wet_trunk 24.29 → 9.12`). `RADIAL_NORMAL`, `TRANSMITTING_CASCADES`, `NATIVE_SAMPLERS` change `64593` by `<0.01`. `BOTW_VOLUME_MASK_LIGHT_COLOR=1` is worse (`15.97`, `<=4: 7.76%`).
 - Remaining `64593`: `fg_grass 26.31` (`+21/+27/+23`, Viewer grass is flat: ROI std `11` vs Native `26`, p5 `124` vs `82`, i.e. no dark blade bases/wet-dark blades), `palm_frond 20.17`, missing far-left fern (`x 0–160`, Native `86` vs Viewer `158`) and plants near Link (`x 800–960`).

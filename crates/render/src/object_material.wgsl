@@ -405,8 +405,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let object = params;
 #endif
     let pbr = pbr_input_from_standard_material(in, is_front);
-    let normal = normalize(object_normal_gloss(in, object, pbr.world_normal,
+    let raw_normal = normalize(object_normal_gloss(in, object, pbr.world_normal,
         pbr.material.uv_transform, mapped_normal(in, is_front, pbr)).xyz);
+    let normal = select(raw_normal, -raw_normal, dot(pbr.world_normal, pbr.N) < 0.0);
     out.normal = vec4(normal * 0.5 + vec3(0.5), 0.0);
     if object.leaf.x > 0.5 {
         // PS 120 gates its one-metre receiver offset on albedo bit 1.
@@ -541,7 +542,8 @@ fn fragment(
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     let normal_gloss = object_normal_gloss(in, params, pbr_input.world_normal,
         pbr_input.material.uv_transform, mapped_normal(in, is_front, pbr_input));
-    pbr_input.N = normal_gloss.xyz;
+    // Match Native double-sided back-face normal flip (verified on 64593 palm fronds).
+    pbr_input.N = select(normal_gloss.xyz, -normal_gloss.xyz, dot(pbr_input.world_normal, pbr_input.N) < 0.0);
     var radial_applied = false;
 #ifdef CROWN_RADIAL_EXPERIMENT
 #ifndef BINDLESS
