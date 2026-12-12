@@ -94,6 +94,7 @@ usage: render [options]
   --weather <name> keep one weather everywhere: bluesky, cloudy, rain,
                    heavyrain, snow, heavysnow, thunderstorm, thunderrain
   --air-moisture <percent> hold air moisture at 0–100 for a controlled view
+  --bloom-history <weather> seed retained bloom at dry scene start (full hold)
   --hidpi          render at the display's full resolution (Retina: 4x
                    the pixels); default renders 1600x900 pixels
   --resolution <WxH>  set an exact render size in pixels, overriding --hidpi
@@ -191,6 +192,7 @@ struct Args {
     /// Weather to keep everywhere (index into `env::WEATHERS`).
     weather: Option<usize>,
     air_moisture: Option<f32>,
+    bloom_history: Option<usize>,
     resolution: Option<(u32, u32)>,
     hidpi: bool,
     no_vsync: bool,
@@ -243,6 +245,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         time: None,
         weather: None,
         air_moisture: None,
+        bloom_history: None,
         resolution: None,
         hidpi: false,
         no_vsync: false,
@@ -391,12 +394,20 @@ fn parse_args() -> Result<Option<Args>, String> {
                 };
             }
             "--time" => args.time = Some(parse_time(&value()?)?),
-            "--weather" => {
+            "--weather" | "--bloom-history" => {
                 let name = value()?;
                 let found = asset_format::env::WEATHERS
                     .iter()
                     .position(|w| w.eq_ignore_ascii_case(&name));
-                args.weather = Some(found.ok_or_else(|| format!("unknown weather {name}"))?);
+                let index = found.ok_or_else(|| format!("unknown weather {name}"))?;
+                if arg == "--weather" {
+                    args.weather = Some(index);
+                } else {
+                    if climate::Weather::settled(index).moisture_entry().is_none() {
+                        return Err(format!("{name} has no retained bloom influence"));
+                    }
+                    args.bloom_history = Some(index);
+                }
             }
             "--air-moisture" => {
                 let percent = value()?.parse::<f32>()
@@ -1071,6 +1082,9 @@ fn main() -> AppExit {
     }
     if args.warm_precipitation {
         app.insert_resource(effects::WarmPrecipitation::from_env());
+    }
+    if let Some(index) = args.bloom_history {
+        app.insert_resource(climate::BloomHistory(index));
     }
     if let Some(percent) = args.air_moisture {
         app.insert_resource(fog::FixedMoisture(percent));

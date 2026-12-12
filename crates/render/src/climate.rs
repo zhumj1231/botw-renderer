@@ -1147,8 +1147,13 @@ pub(crate) fn chase(value: f32, target: f32, base: f32, frames: f32, least: f32,
     value + step.copysign(gap)
 }
 
+/// Optional prior weather at scene start. Only seeds TempMgr's bloom hold.
+#[derive(Resource)]
+pub(crate) struct BloomHistory(pub usize);
+
 /// Moves the weather's bloom factors on (see [`Moisture`]).
 fn dampen(
+    history: Option<Res<BloomHistory>>,
     real: Res<Time>,
     epoch: Option<Res<crate::ready::SceneEpoch>>,
     time: Res<TimeOfDay>,
@@ -1167,6 +1172,11 @@ fn dampen(
         return;
     }
     let clock = time.day as f32 * 24.0 + time.hours;
+    if moisture.clock.is_none() && weather.moisture_entry().is_none() {
+        if let Some(seed) = history {
+            moisture.update(&Weather::settled(seed.0), &environment.weather_influences, 0.0, clock);
+        }
+    }
     moisture.update(
         &weather,
         &environment.weather_influences,
@@ -1375,6 +1385,34 @@ mod tests {
         set.force(Some(RAIN));
         set.step(RAIN, 1.0, false);
         assert_eq!((set.cloudiness, set.sky.to), (1.0, SKY_OVERCAST));
+    }
+
+    #[test]
+    fn bloom_history_seeds_clear_once_and_current_rain_wins() {
+        let mut app = App::new();
+        let mut environment = Environment::fallback();
+        environment.weather_influences[3] = Influence {
+            bloom_threshold: 0.25,
+            bloom_intensity: 1.5,
+            ..default()
+        };
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(TimeOfDay { hours: 4.0, day: 0, speed: 0.0 })
+            .insert_resource(Weather::settled(CLEAR))
+            .insert_resource(environment)
+            .insert_resource(BloomHistory(THUNDER_RAIN))
+            .init_resource::<Moisture>()
+            .add_systems(Update, dampen);
+        app.update();
+        let m = app.world().resource::<Moisture>();
+        assert_eq!((m.bloom_threshold, m.bloom_intensity, m.wet_hours), (0.25, 1.5, 1.0));
+        app.world_mut().resource_mut::<TimeOfDay>().hours += 0.5;
+        app.update();
+        assert_eq!(app.world().resource::<Moisture>().wet_hours, 0.5);
+        app.insert_resource(Weather::settled(RAIN)).insert_resource(Moisture::default());
+        app.update();
+        let m = app.world().resource::<Moisture>();
+        assert_eq!(m.bloom_threshold, app.world().resource::<Environment>().weather_influences[2].bloom_threshold);
     }
 
     #[test]

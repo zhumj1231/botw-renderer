@@ -1,5 +1,29 @@
 # BOTW renderer research handoff
 
+## Current checkpoint • 2026-12-12 • Phase 2 Water 1 / W1-4c
+
+Use the tip of `rendering_deep_dive`. Phase 1 passed its three historical
+pairs. Phase 2 remains 0/3. Older checkpoints below describe prior work.
+Read [the live roadmap](docs/research/research_roadmap.md),
+[widget](docs/research/roadmap_widget.html) and
+[Water 1 experiment and reproduction](docs/research/water1-sky-reflection.md).
+The SRT baseline at 636fad8 stays selected. The new opt-in bloom history
+improved 9648 but regressed 10525. No default switch, no new Phase 1 replay.
+
+1. Match viewer raw faces 1/4 to original capture times and actual water
+   rays. Compare 64² and 8² published values separately. Check +Y blue
+   during filtering. Do not use the top of 9648 as unobstructed sky.
+2. Independently read the viewer 10525 bloom mask and test hold expiry,
+   then compare the 320×180 vs 160×90 reconstruction. Preserve the failure.
+3. Rerun Water 1, check glint and foreground, update both roadmap files
+   after each stage. Local replay recipes and data live outside Git under
+   `../local-evidence/w14c-check` (see local AGY-START.md). No captures,
+   assets or private files to external models without explicit approval.
+
+Parallel review used native sky_lut (lookup), cube_axes (orientation)
+and sky_native (composition). The lead verified replays and rendered A/B.
+Per-worker quota unavailable. No external workers used for this batch.
+
 Work in the **botw-renderer** repository on `rendering_deep_dive`. The
 goal is to reproduce the Wii U rendering pipeline and image as closely as the
 evidence allows, measure the cost of the resulting passes, and keep the
@@ -14,8 +38,8 @@ Follow [the parallel work and model budget rules](AGENTS.md#parallel-work-and-mo
 at the start of each research batch. Use `$multi-model-workers` where
 available and record the workers that actually ran and what was accepted.
 
-At each completed experimental milestone, review the result with
-Gemini 4 Neon (High) before selecting the next experiment. Share only
+For optional external review use at most Neon Medium or Hydrogen High.
+Never use Carbon. Earlier high-tier reviews are historical. Share only
 the approved, anonymized summary. Record the observed result, selected
 next test, pivot condition, and actual provider usage. Continue any
 independent verification already in progress during the review.

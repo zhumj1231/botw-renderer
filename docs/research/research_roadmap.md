@@ -98,9 +98,11 @@
         1a-ii. [ ] 复核 GPU 绑定矩阵和 pre-Bloom HDR。
         1a-i. [x] **实时材质**：`bake --only water` 导出动画，`render --water-phase` 支持固定初相。三帧 RGB8 MAE 为 7.1263 / 11.4862 / 11.2639。9648 的 R8>200 像素 412 → 11999（原版 13765），范围 x[900,1280)、y[260,360)。
         1a-ii. [x] **GPU 复核**：[9648 E8757](wiiu-water-variants.md#water-1-playback-and-glint)。36 个矩阵系数最大绝对误差 2.38e−7。高光带 HDR R>2 全量 3158 px，原版 3085 px。近处 y[480,620) 仍多 14.4%。尚未通过整组目检。
-        1b. [x] **天空源码复核**：`fog.rs` 默认共用 dome。仅 `BOTW_CUBE_SKY_AMPLIFIER=1` 创建独立 capture dome；待对照 LUT 启用状态、两侧 `sun.w` 和同一方向的 cube texel。
-        2. **定位 `9648` `sky` / `fg_grass` 偏暗偏冷与 `open_water_L` 偏亮**：核对 `9648` `exposure` / `BgDifColor` / `--cube-focus-distance`（探针原点放在主角 focus 而非相机）与 `face4/face1 top` 增益；
-        2b. **（2026-12-12 已排除）** cubemap 里漏入 SI-SKY-03 太阳光晕、cubemap 云穹、`--cube-focus-distance 6`、`--cloud-shadow-offset`：三帧 MAE 均不变或±0.1。向阳面 `face 1/4` 上半区仍偏亮 +30..40%（背阳面一致）；主视角天空 `y=2..40` 整体比 Native 暗约 10–15%（如 `(700,2)` Native `[153,179,142]` vs Viewer `[134,163,134]`）。下一步查 sky 表查询（`game_sky` 的 `u`/太阳附近取值）与 `env_map_amplifier`（调试日志显示主 dome amplifier=1，cube dome 值未确认）。
+        1b. [x] **天空增益 A/B**：`BOTW_CUBE_SKY_AMPLIFIER=1` 使三帧 MAE 恶化至 8.38 / 15.21 / 16.47，保留默认关闭。9648 天空 LUT 上半球线性 RGB 绝对误差和 / 原值和仅 0.084%，E804 与 E3077 增益同为 1。
+        1c. [x] **9648 分层核验**：上沿 (700,2) 是水面。64² 反射面 −X/−Z 发布结果偏亮，+Y 不同向。原版 Bloom threshold ×0.25、intensity ×1.5，单独验证天气历史。
+        1d. [x] **[雨后 Bloom A/B](water1-sky-reflection.md)**：9648 上沿 MAE 14.97→9.06、全图 11.49→10.90，但 10525 全图 11.26→16.59。保留可选 `--bloom-history thunderrain`，默认不变。未通过整组验收。
+        2. **追踪 9648 的 cubemap 偏色**：同一反射方向分离 raw capture、发布与 mip filter，优先 −X/−Z 与 +Y 的 8² 蓝通道。另验 fg_grass 与 open_water_L。
+        2b. **（2026-12-12 已排除）** cubemap 里漏入 SI-SKY-03 太阳光晕、cubemap 云穹、`--cube-focus-distance 6`、`--cloud-shadow-offset`：三帧 MAE 均不变或±0.1。旧笔记中 y=2..40 改称 upper scene，(700,2) 的最终 RGB 差不能用作 sky dome 证据。
         3. 合入验证修复 + `cargo test --release --locked --offline --target x86_64-pc-windows-msvc -p render` + Phase 1 六帧零回归，出最终 quad 图目检验收 **P2 1/3**。
   - **Water 2（`13531` 晚霞 / `18691` 夜 / `31913` 黎明暴雨）**：待启动（资产已由 `lake_hylia` 覆盖）。
     - **TODO**：从 `F:\Games\Zelda_BOTW\srdhyzx2\renderdoc_captures\water2\botw-zero-packs-*_frame{13531,18691,31913}.rdc` 提取相机位姿、`sun_dir` 精确时刻、`Look 16.w` 湿度与 `wiiu-cloud-state`，复用 `lake_hylia` 烘焙资产跑通 RTX 4080 基线与掠射角水体对照。
