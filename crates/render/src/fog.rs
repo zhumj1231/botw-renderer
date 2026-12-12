@@ -560,14 +560,11 @@ fn spawn_sky_haze(
             layers,
         ));
     };
-    if std::env::var_os("BOTW_CUBE_SKY_AMPLIFIER").as_deref() == Some("1".as_ref()) {
-        // The native environment-capture callback uses the authored sky
-        // amplifier. Keep the main-view material independent of that value.
-        spawn(RenderLayers::layer(0), false);
-        spawn(RenderLayers::layer(crate::cubemap::CUBE_LAYER), true);
-    } else {
-        spawn(crate::cubemap::in_cube_map(), false);
-    }
+    // Keep the main view and cubemap sky domes independent: native cubemap
+    // faces render only the Sky LUT without our SI-SKY-03 sun halo, and
+    // optionally apply `env_map_amplifier` under `BOTW_CUBE_SKY_AMPLIFIER=1`.
+    spawn(RenderLayers::layer(0), false);
+    spawn(RenderLayers::layer(crate::cubemap::CUBE_LAYER), true);
 }
 
 /// The cameras and the fog they have, if any.
@@ -691,7 +688,12 @@ fn update_haze(
             }
             let mut params = params.clone();
             if dome.environment_capture {
-                params.sun.w = environment.renderer.sky.env_map_amplifier;
+                // SI-SKY-03 sun halo is main-view only; native cubemap sky
+                // draws only the Sky LUT (verified against 9648 E804/E814).
+                params.halo = Vec4::ZERO;
+                if std::env::var_os("BOTW_CUBE_SKY_AMPLIFIER").as_deref() == Some("1".as_ref()) {
+                    params.sun.w = environment.renderer.sky.env_map_amplifier;
+                }
             }
             // Only a changed material is re-extracted and re-bound.
             if materials.get(&material.0).is_some_and(|m| m.params != params)

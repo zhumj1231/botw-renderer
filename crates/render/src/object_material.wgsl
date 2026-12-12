@@ -507,7 +507,9 @@ fn leaf_surface(in: VertexOutput, pbr: PbrInput, params: ObjectParams, frame: Fr
         let behind = saturate(-dot(V, L));
         let through = params.leaf.w * saturate(rim * rim + 2.0 * translucency - 1.0) * behind * behind;
         let sheen = rim * params.sheen.w * pow(s, params.sheen.z);
-        albedo *= 1.0 + through + sheen;
+        // Native `uking_mat` 8061 writes leaf albedo into an R8G8B8A8_SRGB
+        // G-buffer target, clamping the backlit/sheen boost to [0, 1].
+        albedo = saturate(albedo * (1.0 + through + sheen));
     }
     var surface: FieldSurface;
     surface.albedo = albedo;

@@ -104,10 +104,21 @@
         2. **追踪 9648 的 cubemap 偏色**：同一反射方向分离 raw capture、发布与 mip filter，优先 −X/−Z 与 +Y 的 8² 蓝通道。另验 fg_grass 与 open_water_L。
         2b. **（2026-12-12 已排除）** cubemap 里漏入 SI-SKY-03 太阳光晕、cubemap 云穹、`--cube-focus-distance 6`、`--cloud-shadow-offset`：三帧 MAE 均不变或±0.1。旧笔记中 y=2..40 改称 upper scene，(700,2) 的最终 RGB 差不能用作 sky dome 证据。
         3. 合入验证修复 + `cargo test --release --locked --offline --target x86_64-pc-windows-msvc -p render` + Phase 1 六帧零回归，出最终 quad 图目检验收 **P2 1/3**。
-  - **Water 2（`13531` 晚霞 / `18691` 夜 / `31913` 黎明暴雨）**：待启动（资产已由 `lake_hylia` 覆盖）。
-    - **TODO**：从 `F:\Games\Zelda_BOTW\srdhyzx2\renderdoc_captures\water2\botw-zero-packs-*_frame{13531,18691,31913}.rdc` 提取相机位姿、`sun_dir` 精确时刻、`Look 16.w` 湿度与 `wiiu-cloud-state`，复用 `lake_hylia` 烘焙资产跑通 RTX 4080 基线与掠射角水体对照。
-  - **Faron Sunset（`64593` 雨中日落 / `67728` 雨中暮色）**：待启动。
-    - **TODO**：从 `F:\Games\Zelda_BOTW\srdhyzx2\renderdoc_captures\sunset_in_Faron_region\` 提取相机位姿、区块坐标、`Look 16.w` 与 `wiiu-cloud-state`，用 `bake.exe` 烘焙 Faron 雨林区块后跑通 RTX 4080 基线，隔离雨林气候 palette 与强逆光 Bloom。
+  - **Water 2（`13531` 晚霞 / `18691` 夜 / `31913` 黎明暴雨）— 当前活跃（85%）**：
+    - [x] **W2-0 · 资产与精确参数提取（2026-12-12）**：复用 `lake_hylia` 烘焙（`tower09`），从 `water2` 三帧 RenderDoc 抓帧导出精确相机位姿 `(369.83, 91.11, 2835.52, 70.44°, -8.27°)`、`Look 16.w` 湿度（`4.05% / 8.05% / 23.73%`）、`TeraWater_auto` SRT `--water-phase`（`0.25483 / 0.72911 / 0.50740`，clip frame `891.9 / 2551.9 / 1775.9`，同会话全部 6 帧 0.000 帧精确匹配 `(60*VS6[37].x - 1349) % 3500`）、`wiiu-cloud-state` 与 `13531` 反解时钟 `18:41:26`。
+    - [x] **W2-1 · 首版基线（未接精确相位/湿度）**：`13531 = 20.1207`、`18691 = 9.8557`、`31913 = 13.1484`。
+    - [x] **W2-2 · 精确 SRT 相位 + `Look 16.w` 湿度 + `--cube-terrain-analyzer-diffuse`**：三帧大降至 `13531 = 15.9487`（`-4.17`）、`18691 = 7.6093`（`-2.25`，`<=4: 53.36%`）、`31913 = 6.5199`（`-6.63`，`<=4: 31.76%`）。
+    - [x] **W2-3 · 晴夜去 `--cube-no-feedback` + `13531` 精确时钟 A/B**：`18691` 夜降至 `6.6168`（`<=4: 52.67%`），`31913` 雨保持 `6.5199`，`13531` 晚霞 `16.0041`。
+    - [ ] **▶ W2-4 · Cubemap `SI-SKY-03` 太阳光晕清除 + 橡树冠发灰修复（85%）**：
+      - [x] **Cubemap 过亮根因修复（`fog.rs`）**：拆分主相机与 cubemap 的 `SkyHazeDome`，清零 cubemap 的 `SI-SKY-03` 合成太阳光晕（此前 `9648` `64²` `-X/-Z/+Y` 1.48×–1.67× 过亮全部源于此），`13531` `16.00 → 15.44`（`water_R 27.70 → 26.00`），`10525` `11.26 → 11.07`。
+      - [x] **橡树冠发灰修复（`object_material.wgsl` + `BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`）**：Native `18691` `EID 3999/9880` 实证两处原因（透光树冠跳过级联自阴影导致背光吃满 `S=1` 直射 specular + `albedo *= 1+through+sheen` 未按 `R8G8B8A8_SRGB` 钳位到 `[0,1]`）。修复后 **`18691` 降至 `6.4024`**（`left_hill 9.50 → 7.73`，整图偏置 `[-0.59,-0.07,0.00]`），**`13531` 降至 `15.1423`**（`left_hill 18.00 → 16.57`）。
+      - [ ] **剩余精磨**：追查 `EID 9880` (`PS 28`) `gl = 0` 未遮蔽树冠外缘 `(270,25)` 直射 `spec` 缩放（Native `0.001` vs Viewer `[98,117,98]`），确认 Phase 1 零回归后验收 `P2 2/3`。
+  - **Faron Sunset（`64593` 太阳雨日落 / `67728` 太阳雨暮色）— 当前活跃（65%）**：
+    - [x] **F1-0 · 相机提取与雨林烘焙（2026-12-12）**：适配 Faron 动态分辨率（`640×368` Pre-Shading）提取精确相机 `(1281.95, 191.89, 3217.64, 75.45°, +16.45°)`、反解时钟（`18:54:29` / `20:38:57`）、`Look 16.w` 湿度（`36.44% / 42.59%`）与两份 `wiiu-cloud-state`；完成 `tower14`（半径 `1200 m`，1106 tiles，454 models）烘焙。
+    - [x] **F1-1 · 锁定 `blueskyrain`（太阳雨）并跑通双帧基线**：发现两帧均为 `rain = 1.0` + `cloud_ratio = 1.0`（`SKY_CLEAR`），即 BotW `BLUESKY_RAIN`（`FieldRain01BlueSky`）。切至 `--weather blueskyrain --warm-precipitation` 后：
+      - **`64593`（`18:54:29`）**：`49.05 → 22.33 → ` **`19.6348` MAE**（`<=4: 21.99%`，`sky_glow 8.33`，`far_cliff 6.74`）；
+      - **`67728`（`20:38:57`）**：`31.18 → 14.02 → ` **`10.9958` MAE**（`<=4: 10.61%`，`sky_glow 6.42`，`palm_frond 9.68`，`wet_trunk 6.63`，`far_cliff 8.47`）。
+    - [ ] **▶ F1-2 · `64593` 湿树干逆光 Bloom/光柱与前景湿草打磨**：排查 `64593` 右侧巨树干斜向金色光柱/Bloom（`-28.5/-23.0/-16.3`）与前景湿草背光发白（`+14.6/+20.7/+18.7`），出最终双帧 quad 冲刺 `P2 3/3`。
 
 ### ★ 下一阶段：野外扩展抓帧计划（Post-3/3，按未覆盖子系统排序）
 - [ ] **P0 · 水体岸边配对**（晴天 + 黄昏）：打通 Class 22→6 `TeraWater`/`field_water`、Pre-Shading Layer 1 水下底色、折射与反射。

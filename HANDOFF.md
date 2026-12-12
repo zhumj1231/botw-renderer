@@ -1,28 +1,46 @@
 # BOTW renderer research handoff
 
-## Current checkpoint • 2026-12-12 • Phase 2 Water 1 / W1-4c
+## Current checkpoint • 2026-12-12 • Phase 2 Water 1 (90%) + Water 2 (85%) + Faron Sunset (65%)
 
-Use the tip of `rendering_deep_dive`. Phase 1 passed its three historical
-pairs. Phase 2 remains 0/3. Older checkpoints below describe prior work.
+Use the tip of `rendering_deep_dive` (`d9130a3` + local uncommitted `fog.rs` & `object_material.wgsl` fixes).
+Phase 1 passed its three historical pairs (`3/3`). Phase 2 remains `0/3` (all three lanes now running on RTX 4080!). Older checkpoints below describe prior work.
 Read [the live roadmap](docs/research/research_roadmap.md),
 [widget](docs/research/roadmap_widget.html) and
 [Water 1 experiment and reproduction](docs/research/water1-sky-reflection.md).
-The SRT baseline at 636fad8 stays selected. The new opt-in bloom history
-improved 9648 but regressed 10525. No default switch, no new Phase 1 replay.
 
-1. Match viewer raw faces 1/4 to original capture times and actual water
-   rays. Compare 64² and 8² published values separately. Check +Y blue
-   during filtering. Do not use the top of 9648 as unobstructed sky.
-2. Independently read the viewer 10525 bloom mask and test hold expiry,
-   then compare the 320×180 vs 160×90 reconstruction. Preserve the failure.
-3. Rerun Water 1, check glint and foreground, update both roadmap files
-   after each stage. Local replay recipes and data live outside Git under
-   `../local-evidence/w14c-check` (see local AGY-START.md). No captures,
-   assets or private files to external models without explicit approval.
+### Lane 3 — Faron Sunset (`64593` RainSunset / `67728` RainDusk — `F1-0 / F1-1` completed, 65%)
+- Extracted exact cameras (`--projection 50,1,25000`, nearest place `tower14` at `74.6 m`), sun-inverted clocks, `Look 16.w` `air_moisture`, and `wiiu-cloud-state` (noting dynamic-res `640×368` padded Pre-Shading height in Faron rainforest), and baked `../local-evidence/assets/faron` (`tower14`, radius `1200 m`, 1106 tiles, 454 models, 134.8 s).
+- **Key discovery**: Both `64593` (`18:54:29`, `air_moisture 36.4404%`) and `67728` (`20:38:57`, `air_moisture 42.5886%`) have `rain = 1.0` AND `cloud_ratio = 1.0` (`SKY_CLEAR`) — i.e., BotW's **`blueskyrain` (`BLUESKY_RAIN` sunshower, `FieldRain01BlueSky`)** weather, NOT overcast `rain`!
+- RTX 4080 progression (`rain` → `bluesky` → **`blueskyrain --warm-precipitation`**):
+  - **`64593` RainSunset `18:54:29`**: `49.05 → 22.33 → ` **`19.6348` MAE** (`<=4: 0.00% → 21.99%`, `sky_glow 8.33`, `far_cliff 6.74`, `palm_frond 24.68`, `wet_trunk 24.29`, `fg_grass 22.99`). Sky/clouds/cliffs match seamlessly; main remaining diffs are golden god-ray/Bloom spill on `wet_trunk` (`-28.5/-23.0/-16.3`), backlit `fg_grass` tips (`+14.6/+20.7/+18.7`), and one far-left fern plant.
+  - **`67728` RainDusk `20:38:57`**: `31.18 → 14.02 → ` **`10.9958` MAE** (`<=4: 10.61%`, `sky_glow 6.42`, `palm_frond 9.68`, `wet_trunk 6.63`, `far_cliff 8.47`, `fg_grass 19.62`).
 
-Parallel review used native sky_lut (lookup), cube_axes (orientation)
-and sky_native (composition). The lead verified replays and rendered A/B.
-Per-worker quota unavailable. No external workers used for this batch.
+### Verified fixes landed in working tree (2026-12-12)
+1. **Cubemap `SI-SKY-03` sun halo removal (`crates/render/src/fog.rs`)**:
+   - Band-by-band comparison of `9648` `64×64` cubemap faces (`nativeSky.json.22944.64` vs `viewerTrace.json.401.64`)
+     revealed 100% of the `-X / -Z / +Y` brightness excess (`1.48×–1.67×`) was our synthetic `SI-SKY-03` sun halo
+     (`HALO_WIDE + HALO_CORE`) being rendered into cubemap faces because `spawn_sky_haze` only split
+     `environment_capture` when `BOTW_CUBE_SKY_AMPLIFIER=1`.
+   - Always split main-view (`layer(0)`) and cubemap (`CUBE_LAYER`) `SkyHazeDome`s and zero `params.halo` on
+     `environment_capture`. Result: `13531` `16.00 → 15.44` (`water_R 27.70 → 26.00`), `10525` `11.26 → 11.07`.
+2. **Oak tree canopy chalkiness (`crates/render/src/object_material.wgsl` + `BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`)**:
+   - Native `frame18691.rdc` (`EID 3999` G-buffer + `EID 9880` `field_leaf` PS 28) proved two root causes:
+     (a) Viewer skipped cascade self-shadowing on transmitting foliage (`deferred_light.wgsl:261`), exposing the underside
+     to unshadowed `S = 1.0` direct specular (`[69,88,66]` → `[31,57,24]` vs Native `[43,71,33]` with `BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`);
+     (b) `object_material.wgsl:510` left `albedo *= 1.0 + through + sheen` unclamped whereas Native `RT1` (`R8G8B8A8_SRGB`) clamps to `[0, 1]`.
+   - Combined with cubemap halo fix + `BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`:
+     - **`18691` Night `21:30`**: **`6.4024` MAE** (`<=4: 52.04%`, signed `[-0.59, -0.07, 0.00]`, `left_hill 9.50 → 7.73`).
+     - **`13531` Sunset `18:41:26`**: **`15.1423` MAE** (`sky 7.43`, `bridge 7.82`, `left_hill 18.00 → 16.57`, `water_L 13.71`, `water_R 26.02`).
+     - **`31913` DawnRain `04:50`**: **`6.5199` MAE** (`<=4: 31.76%`).
+   - Remaining canopy detail: unshadowed outer top-left rim `(270,25)` still shows `[98,117,98]` vs Native `[46,71,29]`
+     (where Native `EID 9880` `spec + env = 0.001` despite `S = 1.0, n_l = 0.404`); trace the exact `PS 28` `spec` scale in `e9880_disasm.txt`.
+
+### Next steps
+1. Trace Native `EID 9880` (`PS 28`) direct `spec` scaling at `gl = 0` (to eliminate the last `[98,117,98]` outer-rim patch on `18691`) and check `BOTW_FOLIAGE_TRANSMITTING_CASCADES=1` across Phase 1 before promoting default.
+2. User visual acceptance review for **Water 1 (`P2 1/3`)** and **Water 2 (`P2 2/3`)**.
+3. Start **Lane 3 (`Faron Sunset`: `64593` / `67728`)**: extract camera/env/cloud-state/moisture/phase, bake Faron region via `bake.exe`, and run RTX 4080 baseline.
+
+Batch execution note: Dispatched `Foliage Shader Auditor` (`research` subagent) in parallel with RenderDoc `18691` canopy replay and `9648` cubemap face band analysis; no external workers used; no captures/assets shared externally.
 
 Work in the **botw-renderer** repository on `rendering_deep_dive`. The
 goal is to reproduce the Wii U rendering pipeline and image as closely as the
