@@ -34,8 +34,23 @@
 
 // `pbr.N` (from `pbr_input_from_standard_material(in, is_front)`) with a
 // two-component normal map's z kept real; other surfaces keep theirs.
+// Without a normal map, avoid `LOAD_PREPASS_NORMALS`: leaves and characters
+// pack octahedral normals + Expand bits into the normal prepass target.
 fn mapped_normal(in: VertexOutput, is_front: bool, pbr: PbrInput) -> vec3<f32> {
+#ifdef STANDARD_MATERIAL_NORMAL_MAP
     var N = pbr.N;
+#else
+    var N = normalize(pbr.world_normal);
+#ifdef VERTEX_TANGENTS
+    // Bevy 0.19's `prepare_world_normal` skips double-sided back-face inversion
+    // whenever `VERTEX_TANGENTS` is defined, assuming `apply_normal_mapping`
+    // will flip it — leaving normal-mapless double-sided meshes (e.g. palm
+    // fronds) with unflipped back-face normals.
+    if (pbr.material.flags & STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT) != 0u && !is_front {
+        N = -N;
+    }
+#endif
+#endif
 #ifdef VERTEX_UVS_A
 #ifdef VERTEX_TANGENTS
 #ifdef STANDARD_MATERIAL_NORMAL_MAP

@@ -8,7 +8,13 @@ Read [the live roadmap](docs/research/research_roadmap.md),
 [widget](docs/research/roadmap_widget.html) and
 [Water 1 experiment and reproduction](docs/research/water1-sky-reflection.md).
 
-### Lane 3 — Faron Sunset (`64593` RainSunset / `67728` RainDusk — `F1-2` completed, 90%)
+### Lane 3 — Faron Sunset (`64593` RainSunset / `67728` RainDusk — `F1-2` completed, 95%)
+- **2026-12-12 `F1-2d` (Bevy 0.19 `VERTEX_TANGENTS` double-sided back-face normal fix in `normal_map.wgsl` + `object_material.wgsl`)**:
+  - Root cause of the silver-white glare on the lower palm fronds (`64593` `x=760..900, y=260..380`, Native `EID 14138` `N.L = 0.000`, `Shadow.y = 0.0`, `Shadow.w = 0.0`): Bevy 0.19's `prepare_world_normal` guards double-sided back-face inversion behind `#ifndef VERTEX_TANGENTS` + `#ifndef STANDARD_MATERIAL_NORMAL_MAP`, assuming any mesh with `TANGENT` attributes will flip inside `apply_normal_mapping`. Normal-mapless double-sided foliage with tangents (`Mt_Plant_PalmJungle_A_Leaf_01`, `Mt_Treeleaf_00/01`) therefore kept unflipped `+Y` normals on back-faces (`N.L = +0.725` instead of `0.0`), blowing up GGX sun specular. Also bypassed `LOAD_PREPASS_NORMALS` when `!STANDARD_MATERIAL_NORMAL_MAP` (since leaves/characters pack octahedral normals + Expand bits into the normal prepass target) and removed the redundant `dot(world_normal, N) < 0` flip in `object_material.wgsl`.
+  - Result (209/209 `render` unit tests passing):
+    - Palm frond underside `(830,310)`: `[219,200,160] → ` **`[178,160,107]`** (Native `[182,165,109]`); `(810,340)`: `[221,200,159] → ` **`[185,164,108]`** (Native `[183,162,105]`).
+    - **`64593` RainSunset `18:54`**: `wet_trunk 11.93 → ` **`8.84`**, `<=4: 38.07%`, silver-white frond glare completely gone.
+    - **`67728` RainDusk `20:39`**: **`8.8299` MAE** (new all-time best!, `<=4: 42.90%`, `wet_trunk 3.72`, `palm_frond 8.73`).
 - **2026-12-12 `F1-2c` (Dual-texture `_a1`/`_n1` alpha-masked moss blend + `uking_transparency_color = 300` vertex-alpha blend)**:
   - Native `frame64593.rdc` (`EID 4421 / 4606 / 4731` `PS ResourceId::1110` + `EID 8390` `Mt_Plant_Palm_A_Bark_04`) & `Obj_TreePalmJungle_A.sbfres` proved two root causes on the Faron palm trunk (`x=960..1080, y=380..460`):
     1. **Hard horizontal band seam (`Mt_Plant_Palm_A_Bark_04`, `EID 8390`)**: `render_state.mode = 3` (`AlphaMode::Blend`) with `uking_transparency_color = 300` (vertex alpha `_c0.a`) had its `COLOR_0` stripped by `bake`, causing it to render at `alpha = 1.0` instead of fading smoothly across the crown-to-trunk transition. Preserving `COLOR_0` (with `color[..3]` set to vertex AO `color[0]` when `uking_ao_color == "300"`, else `1.0`) completely eliminates the hard horizontal seam (`4x |Diff|` pitch black on the palm trunk in both `64593` and `67728`).
