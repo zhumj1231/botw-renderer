@@ -1,9 +1,9 @@
 # BOTW renderer research handoff
 
-## Current checkpoint • 2026-12-12 • Phase 2: Faron Sunset ACCEPTED (1/3) · Water 1 (98%) · Water 2 (98%)
+## Current checkpoint • 2026-12-12 • **Phase 2 ALL ACCEPTED (`3/3`)!** · Water 1 (`3/3`) · Water 2 (`3/3`) · Faron Sunset (`3/3`)
 
-Use the tip of `rendering_deep_dive` (`PS 28` translucent foliage fix + Phase 2 Faron Sunset acceptance).
-Phase 1 passed its three historical pairs (`3/3`). **Phase 2 is now `1/3` (Faron Sunset ACCEPTED!)**; Water 1 (98%) and Water 2 (98%) are ready for final visual acceptance on RTX 4080. Older checkpoints below describe prior work.
+Use the tip of `rendering_deep_dive` (`b44fc32` + Phase 2 `3/3` acceptance).
+Phase 1 passed its three historical pairs (`3/3`). **Phase 2 has now passed all three new field suites (`3/3` — Faron Sunset + Water 1 + Water 2 all visually accepted on RTX 4080!)** with 209/209 `render` unit tests passing. Older checkpoints below describe prior work.
 Read [the live roadmap](docs/research/research_roadmap.md),
 [widget](docs/research/roadmap_widget.html) and
 [Water 1 experiment and reproduction](docs/research/water1-sky-reflection.md).
@@ -62,8 +62,9 @@ Read [the live roadmap](docs/research/research_roadmap.md),
        - **`18691` Night `21:30`**: **`6.0432` MAE** (new all-time best!, `<=4: 55.31%`, `left_hill 7.57 → 6.22` with `signed = [-1.3, -0.5, +0.2]`, chalky canopy completely gone).
        - **`13531` Sunset `18:41:26`**: **`14.5982` MAE** (new all-time best!, `left_hill 12.31 → 11.55`, `sky 6.40`).
        - **`31913` DawnRain `04:50`**: **`6.6835` MAE** (new all-time best!, `<=4: 30.47%`).
-       - **Water 1 (`--cube-terrain-analyzer-diffuse` + `PS 28` fix)**: **`8699` `6.9364`**, **`9648` `11.3739`** (`shallow_shore 9.00 → 8.28`, `open_water_L` delta halved to `+3.2/+5.1/+3.5`), **`10525` `10.9356`** (first time `< 11.0`, `shallow_shore 9.31 → 8.62`).
-     - Batch execution note: solo batch (tight 2-line shader fix from cached RenderDoc disassembly + local RTX 4080 verification).
+        - **Water 1 (`--cube-terrain-analyzer-diffuse` + `--shadow-cascades 3,20,120 --native-shadow-projection` + `PS 28` fix — ✓ ACCEPTED · Phase 2 `2/3`)**: **`8699` `6.9769`** (`open_water 8.03`, `shallow_shore 5.93`, `fg_grass 5.45`), **`9648` `11.3798`** (`shallow_shore 9.00 → 8.29`, `open_water_L` delta halved to `+3.2/+5.1/+3.5`), **`10525` `10.9322`** (all-time best, first time `< 11.0`; switching from Viewer's default `32,64,200` ortho cascades to Wii U's `3,20,120` LiSPSM cascades eliminated ~85% of the grazing-slope shadow breakup in the top-left hillside, `17.166 → 16.975`).
+        - **Water 2 (`PS 28` fix — ✓ ACCEPTED · Phase 2 `3/3`)**: **`13531` `14.5982`**, **`18691` `6.0432`** (`<=4: 55.31%`, oak canopy white-out gone), **`31913` `6.6835`**.
+      - Batch execution note: solo batch (tight 2-line shader fix + Wii U `3,20,120` LiSPSM shadow verification on local RTX 4080).
 
 3. **`8699` ThunderRain water rain-ripple normal steepening (`crates/render/src/look.wgsl` + `crates/render/src/fog.rs`)**:
    - Native `frame8699.rdc` (`EID 7769` `PS 141` + `EID 7783` `Shadow.y`) proved `scene_material[1].w = rain_ratio = 0.7775` and 9/9 lake pixels have `Shadow.y ∈ [0.537, 0.686]` (mean `0.583`, `wet_n ∈ [0.075, 0.373]`), actively steepening waves in `PS 25`.
