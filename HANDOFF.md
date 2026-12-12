@@ -8,7 +8,13 @@ Read [the live roadmap](docs/research/research_roadmap.md),
 [widget](docs/research/roadmap_widget.html) and
 [Water 1 experiment and reproduction](docs/research/water1-sky-reflection.md).
 
-### Lane 3 — Faron Sunset (`64593` RainSunset / `67728` RainDusk — `F1-0 / F1-1` completed, 65%)
+### Lane 3 — Faron Sunset (`64593` RainSunset / `67728` RainDusk — `F1-2` in progress, 75%)
+- **2026-12-12 `F1-2a`**: the earlier Faron runs did not use the full recipe env. Adding the Water-1/2 recipe (`BOTW_FIELD_UPPER_LEFT=1`, `BOTW_FIELD_HEIGHT_FOG_MIP1=1`, `BOTW_OBJECT_HEIGHT_FOG_MIP1=1`, `BOTW_RENDERER_WETNESS_MIPS=1`, `BOTW_TERRAIN_NATIVE_SAMPLERS=1`, `BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`, `BOTW_FOLIAGE_RADIAL_NORMAL=1`, **`BOTW_HAZE_LIVE=0.35`**, `BOTW_TERRAIN_DETAIL=1`, `BOTW_FIELD_BLACK_FAR_AMBIENT=1`, `BOTW_VOLUME_MASK_LIGHT_COLOR=0`) gives `64593` **`19.63 → 15.3646`** (`<=4: 21.99% → 26.99%`) and `67728` **`10.99 → 9.7258`** (`<=4: 22.57%`).
+- Single-flag bisect on `64593`: only `BOTW_HAZE_LIVE` matters (live camera haze emitter particles; `0` → `18.90`, `wet_trunk 9.12 → 20.99`). It is what restores the golden diagonal god-ray on the right trunk (`wet_trunk 24.29 → 9.12`). `RADIAL_NORMAL`, `TRANSMITTING_CASCADES`, `NATIVE_SAMPLERS` change `64593` by `<0.01`. `BOTW_VOLUME_MASK_LIGHT_COLOR=1` is worse (`15.97`, `<=4: 7.76%`).
+- Remaining `64593`: `fg_grass 26.31` (`+21/+27/+23`, Viewer grass is flat: ROI std `11` vs Native `26`, p5 `124` vs `82`, i.e. no dark blade bases/wet-dark blades), `palm_frond 20.17`, missing far-left fern (`x 0–160`, Native `86` vs Viewer `158`) and plants near Link (`x 800–960`).
+- Faron runner (not committed): `scratch/run_faron_one.ps1 -Id <64593|67728> -Out <dir> [-EnvStr 'K=V;K2=V2']`, camera/time/moisture as in the F1-1 entry plus `--cloud-capture-state wiiu-cloud-state-<id>.json`, `--weather blueskyrain --warm-precipitation --temporal-cubemap --native-cubemap-filter --cube-no-feedback --cube-terrain-analyzer-diffuse --native-shadow-projection --field-grass-gbuffer --terrain-deferred`.
+
+### Lane 3 (previous entry) — Faron Sunset (`64593` RainSunset / `67728` RainDusk — `F1-0 / F1-1` completed, 65%)
 - Extracted exact cameras (`--projection 50,1,25000`, nearest place `tower14` at `74.6 m`), sun-inverted clocks, `Look 16.w` `air_moisture`, and `wiiu-cloud-state` (noting dynamic-res `640×368` padded Pre-Shading height in Faron rainforest), and baked `../local-evidence/assets/faron` (`tower14`, radius `1200 m`, 1106 tiles, 454 models, 134.8 s).
 - **Key discovery**: Both `64593` (`18:54:29`, `air_moisture 36.4404%`) and `67728` (`20:38:57`, `air_moisture 42.5886%`) have `rain = 1.0` AND `cloud_ratio = 1.0` (`SKY_CLEAR`) — i.e., BotW's **`blueskyrain` (`BLUESKY_RAIN` sunshower, `FieldRain01BlueSky`)** weather, NOT overcast `rain`!
 - RTX 4080 progression (`rain` → `bluesky` → **`blueskyrain --warm-precipitation`**):
