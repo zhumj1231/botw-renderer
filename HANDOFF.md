@@ -42,7 +42,9 @@ Read [the live roadmap](docs/research/research_roadmap.md),
    - Result on `8699` water (`x=400..1200, y=220..560`): `grad_y 1.26 → 2.04` (Native `2.38`), `grad_x 0.64 → 1.38` (Native `1.59`), `std [6.02, 6.66, 5.68] → [7.66, 8.33, 6.51]` (Native `[12.02, 12.52, 9.70]`). `cargo test --release --locked --offline -p render --bin render`: 209 passed, 0 failed.
 
 ### Next steps
-1. User visual acceptance sign-off on **Water 1 (`P2 1/3`)** (with updated `8699` rain-ripple water) and **Water 2 (`P2 2/3`)**.
+1. **Active (`W1-4e`) — Fix overcast/rainy cubemap cloud coverage (`PS 449` vs `clouds.wgsl`)**:
+   - Native `frame8699.rdc` `gsys_cube_map` (`rid 22944`) vs Viewer `published.cube0` proved why `8699` `open_water` is `[+4.0, +7.4, +6.6]` RGB8 too light: Native `face 2 (+Y)` is `[0.0573, 0.0831, 0.0581]` (`max 0.248`, 100% solid dark storm cloud cover) and `face 4 (+Z) top` is `[0.0913, 0.1330, 0.0797]` (`max 0.410`), whereas Viewer `face 2` is `[0.0930, 0.1339, 0.0889]` (`+63%`, dropping to `[0.0762, 0.1110, 0.0764]` / `+33%` with `BOTW_CLOUD_CAPTURE_CUBE=1`) and `face 4` leaks a `0.844` sun peak through cloud gaps. Same root cause as Hillside `85916` rain `+Y` cubemap excess.
+   - Audit Native `frame8699.rdc` `PS 449` cloud draws (bound textures, `cDensity`/`cAlphaMul`/`cAlphaThreshold`, `texture_blend`, `scroll`, cubemap vs main-view) against `clouds.rs` / `clouds.wgsl`, fix, verify on `8699` + `85916`, then present for **Water 1 (`P2 1/3`)** + **Water 2 (`P2 2/3`)** acceptance.
 2. Finish **Lane 3 (`Faron Sunset` `F1-2`)**: diagnose `64593` diagonal golden god-ray / Bloom on `wet_trunk` and `fg_grass` backlit tips, target `P2 3/3`.
 
 Batch execution note: Dispatched `Foliage Shader Auditor` (`research` subagent) in parallel with RenderDoc `18691` canopy replay and `9648` cubemap face band analysis; no external workers used; no captures/assets shared externally.
