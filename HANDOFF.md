@@ -1,14 +1,14 @@
 # BOTW renderer research handoff
 
-## Current checkpoint • 2026-12-12 • Phase 2 Water 1 (95%) + Water 2 (85%) + Faron Sunset (90%)
+## Current checkpoint • 2026-12-12 • Phase 2: Faron Sunset ACCEPTED (1/3) · Water 1 (95%) · Water 2 (85%)
 
-Use the tip of `rendering_deep_dive` (after `3c29b9c` + dual-texture alpha-masked moss blend & vertex-alpha blend fix).
-Phase 1 passed its three historical pairs (`3/3`). Phase 2 remains `0/3` (all three lanes ready for visual review on RTX 4080!). Older checkpoints below describe prior work.
+Use the tip of `rendering_deep_dive` (`0484d92` + Phase 2 Faron Sunset acceptance).
+Phase 1 passed its three historical pairs (`3/3`). **Phase 2 is now `1/3` (Faron Sunset ACCEPTED!)**; Water 1 (95%) and Water 2 (85%) are ready for final visual acceptance on RTX 4080. Older checkpoints below describe prior work.
 Read [the live roadmap](docs/research/research_roadmap.md),
 [widget](docs/research/roadmap_widget.html) and
 [Water 1 experiment and reproduction](docs/research/water1-sky-reflection.md).
 
-### Lane 3 — Faron Sunset (`64593` RainSunset / `67728` RainDusk — `F1-2` completed, 95%)
+### Lane 3 — Faron Sunset (`64593` RainSunset / `67728` RainDusk — **✓ ACCEPTED · Phase 2 1/3**)
 - **2026-12-12 `F1-2d` (Bevy 0.19 `VERTEX_TANGENTS` double-sided back-face normal fix in `normal_map.wgsl` + `object_material.wgsl`)**:
   - Root cause of the silver-white glare on the lower palm fronds (`64593` `x=760..900, y=260..380`, Native `EID 14138` `N.L = 0.000`, `Shadow.y = 0.0`, `Shadow.w = 0.0`): Bevy 0.19's `prepare_world_normal` guards double-sided back-face inversion behind `#ifndef VERTEX_TANGENTS` + `#ifndef STANDARD_MATERIAL_NORMAL_MAP`, assuming any mesh with `TANGENT` attributes will flip inside `apply_normal_mapping`. Normal-mapless double-sided foliage with tangents (`Mt_Plant_PalmJungle_A_Leaf_01`, `Mt_Treeleaf_00/01`) therefore kept unflipped `+Y` normals on back-faces (`N.L = +0.725` instead of `0.0`), blowing up GGX sun specular. Also bypassed `LOAD_PREPASS_NORMALS` when `!STANDARD_MATERIAL_NORMAL_MAP` (since leaves/characters pack octahedral normals + Expand bits into the normal prepass target) and removed the redundant `dot(world_normal, N) < 0` flip in `object_material.wgsl`.
   - Result (209/209 `render` unit tests passing):

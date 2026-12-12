@@ -64,7 +64,7 @@
 - [x] **P2-Terrain · `program9` 2-octave `MaterialCmb` detail normal (`×3.317`, `×5.913`) + `micro` 对比度**（2026-12-10）：
   - 核对 `native-writer-5934.ps-uniform-2.bin` 全部 **88/88** 材质，确认 `b139[id+9].w = floor(unknown[1]*4096) + min(unknown[0], 0.999)`（0 mismatches）及 `PS12` ring 7 `detail_fade`（`23.2–30.5 m`）。
   - RTX 4080 6 帧 A/B：Tarrey `4188` 前景土路 `std 7.27 → 7.97`、`grad 2.74 → 3.25`（+18.6%，逼近 Native `3.79`），Hillside `78333` 前景地面 `grad 2.41 → 2.93`（+21.6%），6 帧全线零回归（默认开启，`BOTW_TERRAIN_DETAIL=0` 可回退对照）。
-- [ ] **P2-Capture · 新三组野外对拍（Phase 2：0/3）**：
+- [ ] **P2-Capture · 新三组野外对拍（Phase 2：1/3 — Faron Sunset 已验收！）**：
   - **Water 1（`8699` 雷雨 / `9648` 晴 / `10525` 黄昏，海利亚湖东岸 `tower09`）— 当前主线（95%）**：
     - [x] **W1-0 / W1-1**：提取三帧精确相机位姿 `(376.55, 94.73, 2830.98, 76.218°, -27.359°)` 与原生 `wiiu-cloud-state`，完成 `tower09`（半径 `1500 m`，同时覆盖 `water1` + `water2`）烘焙与首版 RTX 4080 基线：
       - `8699`（雷雨 `16:00`）：**`12.0893` MAE**（`fg_grass 7.18`、`open_water 14.24`，整体偏亮 `+9/+12/+9`）；
@@ -114,7 +114,7 @@
       - [x] **Cubemap 过亮根因修复（`fog.rs`）**：拆分主相机与 cubemap 的 `SkyHazeDome`，清零 cubemap 的 `SI-SKY-03` 合成太阳光晕（此前 `9648` `64²` `-X/-Z/+Y` 1.48×–1.67× 过亮全部源于此），`13531` `16.00 → 15.44`（`water_R 27.70 → 26.00`），`10525` `11.26 → 11.07`。
       - [x] **橡树冠发灰修复（`object_material.wgsl` + `BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`）**：Native `18691` `EID 3999/9880` 实证两处原因（透光树冠跳过级联自阴影导致背光吃满 `S=1` 直射 specular + `albedo *= 1+through+sheen` 未按 `R8G8B8A8_SRGB` 钳位到 `[0,1]`）。修复后 **`18691` 降至 `6.4024`**（`left_hill 9.50 → 7.73`，整图偏置 `[-0.59,-0.07,0.00]`），**`13531` 降至 `15.1423`**（`left_hill 18.00 → 16.57`）。
       - [ ] **剩余精磨**：追查 `EID 9880` (`PS 28`) `gl = 0` 未遮蔽树冠外缘 `(270,25)` 直射 `spec` 缩放（Native `0.001` vs Viewer `[98,117,98]`），确认 Phase 1 零回归后验收 `P2 2/3`。
-  - **Faron Sunset（`64593` 太阳雨日落 / `67728` 太阳雨暮色）— 当前活跃（95%）**：
+  - **Faron Sunset（`64593` 太阳雨日落 / `67728` 太阳雨暮色）— ✓ 已目检验收（Phase 2 `1/3` · 100%）**：
     - [x] **F1-0 · 相机提取与雨林烘焙（2026-12-12）**：适配 Faron 动态分辨率（`640×368` Pre-Shading）提取精确相机 `(1281.95, 191.89, 3217.64, 75.45°, +16.45°)`、反解时钟（`18:54:29` / `20:38:57`）、`Look 16.w` 湿度（`36.44% / 42.59%`）与两份 `wiiu-cloud-state`；完成 `tower14`（半径 `1200 m`，1106 tiles，454 models）烘焙。
     - [x] **F1-1 · 锁定 `blueskyrain`（太阳雨）并跑通双帧基线**：发现两帧均为 `rain = 1.0` + `cloud_ratio = 1.0`（`SKY_CLEAR`），即 BotW `BLUESKY_RAIN`（`FieldRain01BlueSky`）。切至 `--weather blueskyrain --warm-precipitation` 后：
       - **`64593`（`18:54:29`）**：`49.05 → 22.33 → ` **`19.6348` MAE**（`<=4: 21.99%`，`sky_glow 8.33`，`far_cliff 6.74`）；
@@ -122,7 +122,7 @@
     - [x] **F1-2a · 补齐完整配方（2026-12-12）**：Faron 之前没带 Water 1/2 的完整环境变量。补齐后 `64593` **`19.63 → 15.3646`**（`<=4: 26.99%`，`wet_trunk 24.29 → 9.12`），`67728` **`10.99 → 9.7258`**（`<=4: 22.57%`）。单开关二分：只有 `BOTW_HAZE_LIVE=0.35`（实时 haze 粒子）起作用，右侧树干金色光柱由它补回；`VOLUME_MASK_LIGHT_COLOR=1` 更差（`15.97`）。
     - [x] **F1-2b · 清除主视角 `SI-SKY-03` 合成光晕 + 双面背面法线翻转（2026-12-12）**：`sky_haze.wgsl` 启用原生 `SkyLut` 时不再叠加合成 `SI-SKY-03` halo，`object_material.wgsl` 双面背面同步翻转法线贴图（209/209 单测通过）。**`64593` 降至 `14.9502`**（**`<=4: 26.99% → 38.50%`**，`sky_glow 7.02 → 5.96`）、**`67728` 降至 `8.9214`**（**`<=4: 22.57% → 43.21%`**，`sky_glow 5.18 → 3.46`，`far_cliff 6.84 → 4.38`）。
     - [x] **F1-2c · 双贴图苔藓混合（`_a1`/`_n1`）+ 棕榈树干顶点 Alpha 过渡修复（2026-12-12）**：Native `frame64593.rdc`（`EID 4421/4606/4731` + `EID 8390` `Mt_Plant_Palm_A_Bark_04`）实证两项根因：① `Mt_Plant_Palm_A_Bark_04`（`render_state.mode = 3` + `uking_transparency_color = 300`）因 `bake` 清除 `COLOR_0` 导致树干交界处出现硬水平突变，保留顶点 alpha 后接缝彻底消失；② 接入原生两段式 alpha-masked `_a1`/`_n1` 苔藓混合器（`w = clamp(2a,0,1) * mix(_a1.a, 1, clamp(2a-1,0,1))` + `uking_ao_color = 300` 顶点 AO），`bake` 27/27 + `render` 209/209 单测通过。
-    - [x] **F1-2d · 修复 Bevy 0.19 `VERTEX_TANGENTS` 双面背面法线漏翻（`normal_map.wgsl`）（2026-12-12）**：定位 Bevy 0.19 `prepare_world_normal` 在带 `TANGENT` 但无法线贴图的双面树叶（`Mt_Plant_PalmJungle_A_Leaf_01`）上跳过背面法线翻转，导致叶片底面 `N·L = +0.725`（原生 `0.000`）炸出银白太阳高光。修复后 `(830,310)` 从 `[219,200,160]` 降至 **`[178,160,107]`**（原生 `[182,165,109]`），`67728` 刷新纪录 **`8.8299`**（`wet_trunk 3.72`），`64593` `wet_trunk 8.84` / `<=4: 38.07%`。待目检验收 `P2 3/3`。
+    - [x] **★ Phase 2 1/3 视觉验收通过（Faron Sunset `0484d92`）**：用户目检确认 `64593`（`<=4: 38.07%`, `wet_trunk 8.84`）与 `67728`（`8.8299`, `<=4: 42.90%`, `wet_trunk 3.72`）双帧基本完美，正式突破 Phase 2 `1/3`！
 
 ### ★ 下一阶段：野外扩展抓帧计划（Post-3/3，按未覆盖子系统排序）
 - [ ] **P0 · 水体岸边配对**（晴天 + 黄昏）：打通 Class 22→6 `TeraWater`/`field_water`、Pre-Shading Layer 1 水下底色、折射与反射。
