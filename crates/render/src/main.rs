@@ -133,6 +133,7 @@ usage: render [options]
   --sky-cover-fixture <json>  supply a local quarter-depth texture for a screenshot comparison
   --screenshot <png>  once the world has loaded, save a frame and exit
   --freeze-animation keep the scene clock at startup time (requires --screenshot)
+  --water-phase <0..1) start the baked TeraWater_auto loop at this fraction
   --warm-precipitation prepare rain, snow and opted-in Camera volume haze for a frozen screenshot
   --renderdoc      capture the same offscreen frame when launched by RenderDoc
                    (Windows, requires --screenshot)
@@ -210,6 +211,7 @@ struct Args {
     terrain_clipmap_exclusion: Option<terrain::ClipmapExclusion>,
     screenshot: Option<PathBuf>,
     freeze_animation: bool,
+    water_phase: Option<f32>,
     warm_precipitation: bool,
     renderdoc: bool,
     /// A character to stand where the camera looks, and its clip.
@@ -276,6 +278,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         sky_cover_fixture: None,
         screenshot: None,
         freeze_animation: false,
+        water_phase: None,
         warm_precipitation: false,
         renderdoc: false,
         character: None,
@@ -482,6 +485,13 @@ fn parse_args() -> Result<Option<Args>, String> {
             }
             "--screenshot" => args.screenshot = Some(value()?.into()),
             "--freeze-animation" => args.freeze_animation = true,
+            "--water-phase" => {
+                let phase = parse_number::<f32>(&value()?)?;
+                if !(0.0..1.0).contains(&phase) {
+                    return Err("--water-phase requires a loop fraction in [0, 1)".into());
+                }
+                args.water_phase = Some(phase);
+            }
             "--warm-precipitation" => args.warm_precipitation = true,
             "--renderdoc" => args.renderdoc = true,
             "--character" => args.character = Some(value()?),
@@ -685,6 +695,12 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
+    if args.water_phase.is_some()
+        && let Err(message) = water_material::validate_phase_assets(&args.assets)
+    {
+        eprintln!("--water-phase: {message}. Run bake --only water");
+        return AppExit::error();
+    }
     let mut local_light_fixtures = Vec::with_capacity(args.local_light_fixtures.len());
     for path in &args.local_light_fixtures {
         match local_light_fixture::LocalLightCapture::read(path, args.local_light_generated_lut) {
@@ -896,6 +912,7 @@ fn main() -> AppExit {
         },
         water_material::WaterMaterialPlugin {
             assets: args.assets.clone(),
+            phase: args.water_phase,
         },
         cubemap::CubeMapPlugin {
             enabled: baked_sky,

@@ -31,6 +31,19 @@ pub fn bake(roots: &ContentRoots, out: &Path) -> Result<(), String> {
         .map_err(|name| format!("water material: TeraWater has no usable {name}"))?;
     asset_format::write_ron(&out.join(paths::WATER_MATERIAL), &material)
         .map_err(|e| e.to_string())?;
+    let bytes = botw_formats::terrain::textures::terrain_model_bytes(roots)
+        .map_err(|e| format!("water animation: {e}"))?
+        .ok_or("water animation: no Terrain.sbfres")?;
+    let animations = crate::xlu::srt_animations(&bytes);
+    let animation = crate::xlu::MaterialAnimation::auto_for(&animations, "TeraWater")
+        .and_then(|a| a.material("Translucent"))
+        .ok_or("water animation: no TeraWater_auto/Translucent")?;
+    asset_format::write_ron(&out.join(paths::WATER_SRT), animation).map_err(|e| e.to_string())?;
+    println!(
+        "water SRT: {} frames, {} curves",
+        animation.frames,
+        animation.curves.len()
+    );
 
     let textures =
         load_textures(roots, &["WaterNrm", "WaterEmm"]).map_err(|e| format!("water maps: {e}"))?;

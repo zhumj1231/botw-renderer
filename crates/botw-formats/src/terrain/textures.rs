@@ -390,6 +390,11 @@ pub fn load_terrain_model_materials(
     Ok(Some(model.materials))
 }
 
+/// Terrain material animations are stored alongside the models in TitleBG.
+pub fn terrain_model_bytes(roots: &ContentRoots) -> Result<Option<Vec<u8>>> {
+    title_bg_file(roots, TERRAIN_MODELS)
+}
+
 /// Vegetation parameters in the terrain resource archive nested in TitleBG.
 pub fn load_terrain_vegetation(roots: &ContentRoots) -> Result<Option<Vec<u8>>> {
     let Some(pack) = title_bg_file(roots, "Terrain/System/tera_resource.Cafe_Cafe_GX2.release.ssarc")?

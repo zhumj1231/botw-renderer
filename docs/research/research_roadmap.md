@@ -83,17 +83,22 @@
         3. **Glint 面积与 Normal/Bloom 实证（`native_9648_glint_stats.json`）**：
            - Native `EID 7427`（Bloom 前）峰值 `max_rgb = [1616, 1248, 944]`（与 Viewer `1316` 同量级），`r>2` 像素 `12,216`（vs Viewer `7,073`），经 Native 4-layer Bloom 扩散 `3.8×` 至 `46,798` px `>200` RGB8；而 Viewer 经 `EID 8996` 后仅 `5,889` px。
            - 已验证 `sun_dir` 平面镜反射点完全一致（`(1080.0, 544.5)` vs `(1080.1, 544.5)`），`field_water.wgsl:232` 世界 `lean` 与 `EID 7427` 一致，且 Native `water_n_view_std = [0.0191, 0.0877, 0.0691]` 4 位小数精确匹配 `water_material.wgsl:293`（`std(tangent_n) = 0.080`）。目检 `v9648-cubediff` 可见 Viewer 水面呈大块绿/灰地平线反射斑块且 glint 缩在 `y=550..650`（缺失 `y=140..480`）。
-    - [ ] **▶ W1-4 · 干净重编实测与 `glint` / 水面反射收尾**（**当前节点 · 85%**）：
+    - [ ] **▶ W1-4 · 干净重编实测与 `glint` / 水面反射收尾**（**当前节点 · 90%**）：
       - [x] **W1-4a（2026-12-12 完成）**：排查并修复 `target/release/render.exe` 残留旧 `world (x,z,y)` 二进制问题，干净重编并叠加 `--cube-terrain-analyzer-diffuse` + 精确 `Look 16.w` 湿度重跑三帧（`water1-w1-4-clean`），三帧全线刷新纪录：
         - **`8699`（雷雨 `16:00`）**：**`8.7733` MAE**（原 `9.5090`，`-0.74`，`<=4: 16.14%`，`fg_grass 5.67`、`sky 7.00`、`open_water_L 8.59`，目检已极接近原版）；
         - **`9648`（晴 `16:32:01`）**：**`18.0352` MAE**（原 `20.3584`，`-2.32`，`<=4: 4.28%`）；
         - **`10525`（黄昏 `17:01:15`）**：**`16.2678` MAE**（原 `18.7312`，`-2.46`，`<=4: 5.11%`）。
-      - [x] **W1-4b（2026-12-12 闭环 `9648` glint 根因）**：
+      - [x] **W1-4b（2026-12-12 定位 `9648` glint 对 UV 相位敏感）**：
         1. 逐项验证 Native `EID 6285` 与 `EID 7427`：`WaterNrm` `mip0..3`、`VSOut` 全部 6 组 `SRT` 步长、`kind=0`、`camera_up` 法线系（`water_material.wgsl:293`）、`lean`（`field_water.wgsl:232`）、`gloss=0.98824` 及峰值像素 `(1062,318)` 的 `dot(N_view_u, H_view) = 0.999999` 全部与 Native 精确一致；`--cloud-shadow-offset 0.5,0.5` 排除云影（`412 → 412`）。
-        2. 锁定 `y=260..360` glint 塌陷（Bloom 前 `120` px vs Native `3,020` px）的根因：湖面在 `y=260..360` 仅距相机 `11.9 m`（`world.y = 89.99 m`），Native `VSOut` 即使在 `flow = 0` 静水湖也会随水钟滚动 `primary/secondary/third` UV（`sec (-0.424,-2.425)`, `pri (-0.654,+2.594)`, `thi (0,+0.942)`）；而 Viewer `water_material.wgsl` 在 `flow = 0` 时零滚动，导致 `--freeze-animation` 把 400 m 波长 `third` 波峰冻结在 `det.x = -0.117`（背离太阳）。随机相位平均后 `y=260..360` 可跃升 `12.5×` 至 `1,494` px。
+        2. 观察 `y=260..360` glint 塌陷（Bloom 前 `120` px vs Native `3,020` px）：湖面在 `y=260..360` 仅距相机 `11.9 m`（`world.y = 89.99 m`），Native `VSOut` 即使在 `flow = 0` 静水湖也有非零的 `primary/secondary/third` UV（`sec (-0.424,-2.425)`, `pri (-0.654,+2.594)`, `thi (0,+0.942)`）；而 Viewer `water_material.wgsl` 在 `flow = 0` 时零滚动，导致 `--freeze-animation` 把 400 m 波长 `third` 波峰冻结在 `det.x = -0.117`（背离太阳）。随机相位平均后 `y=260..360` 可跃升 `12.5×` 至 `1,494` px。
         3. 锁定剩余三大非相位误差：① `9648` `sky`（`[-13.9,-11.0,-4.7]`）与 `fg_grass`（`[-9.3,-8.4,-1.8]`）整体偏暗偏冷；② `open_water_L`（`[+10.1,+10.0,+8.0]`）受 `face4/face1 top`（`+28..+39%`）与 `published.cube0` mip 0 硬地平线跳变影响呈大块色斑；③ Bloom 强度随 pre-Bloom glint 能量偏低 `2.2×` 同步缩小（`EID 8076` `2.66` vs `EID 8825` `0.73`）。
       - [ ] **W1-4c · 下一步可执行 TODO**：
-        1. **静水 UV 滚动对齐（`water_material.wgsl` + `water_material.rs`）**：从 Native `EID 6285` VS 核对 `flow = 0` 时 `primary/secondary/third` UV 随 `environment[37]` 的滚动公式，并支持 `--water-phase` 用于静止帧对拍验证；
+        1. [x] **2026-12-12 · W1-4c 三帧 SRT 实测**：[绑定偏移和复验表](wiiu-water-variants.md#water-1-srt-audit)。同一 VS 的 `VS8` 平移已变化，取 Δthird.v 为单位，Δsecondary.xy ≈ (−3,−3)，Δprimary.xy ≈ (0,+5)。旧脚本从 buffer 起点读取的值不用于判定。水钟映射仍待验证，glint 复验见下。
+        1a. [x] **SRT 来源**：`Terrain.sbfres → TeraWater_auto → Translucent`，3500 帧循环，8 条曲线。三帧反推 3059.9 / 508.9 / 1385.9，跨圈差 949 / 877 与抓帧间隔一致。CPU 启动时刻未定。
+        1a-ii. [ ] 复核 GPU 绑定矩阵和 pre-Bloom HDR。
+        1a-i. [x] **实时材质**：`bake --only water` 导出动画，`render --water-phase` 支持固定初相。三帧 RGB8 MAE 为 7.1263 / 11.4862 / 11.2639。9648 的 R8>200 像素 412 → 11999（原版 13765），范围 x[900,1280)、y[260,360)。
+        1a-ii. [x] **GPU 复核**：[9648 E8757](wiiu-water-variants.md#water-1-playback-and-glint)。36 个矩阵系数最大绝对误差 2.38e−7。高光带 HDR R>2 全量 3158 px，原版 3085 px。近处 y[480,620) 仍多 14.4%。尚未通过整组目检。
+        1b. [x] **天空源码复核**：`fog.rs` 默认共用 dome。仅 `BOTW_CUBE_SKY_AMPLIFIER=1` 创建独立 capture dome；待对照 LUT 启用状态、两侧 `sun.w` 和同一方向的 cube texel。
         2. **定位 `9648` `sky` / `fg_grass` 偏暗偏冷与 `open_water_L` 偏亮**：核对 `9648` `exposure` / `BgDifColor` / `--cube-focus-distance`（探针原点放在主角 focus 而非相机）与 `face4/face1 top` 增益；
         2b. **（2026-12-12 已排除）** cubemap 里漏入 SI-SKY-03 太阳光晕、cubemap 云穹、`--cube-focus-distance 6`、`--cloud-shadow-offset`：三帧 MAE 均不变或±0.1。向阳面 `face 1/4` 上半区仍偏亮 +30..40%（背阳面一致）；主视角天空 `y=2..40` 整体比 Native 暗约 10–15%（如 `(700,2)` Native `[153,179,142]` vs Viewer `[134,163,134]`）。下一步查 sky 表查询（`game_sky` 的 `u`/太阳附近取值）与 `env_map_amplifier`（调试日志显示主 dome amplifier=1，cube dome 值未确认）。
         3. 合入验证修复 + `cargo test --release --locked --offline --target x86_64-pc-windows-msvc -p render` + Phase 1 六帧零回归，出最终 quad 图目检验收 **P2 1/3**。

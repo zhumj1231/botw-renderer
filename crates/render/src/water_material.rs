@@ -43,6 +43,7 @@ const FIELD_WATER: Handle<Shader> = uuid_handle!("c4d82e57-1a9b-4f3c-9e60-27b5d8
 const LAVA_SHADER: Handle<Shader> = uuid_handle!("8d41b6e2-5c07-4a93-b1f8-2e6a9c3d7f14");
 
 pub struct WaterMaterialPlugin {
+    pub phase: Option<f32>,
     /// The baked assets (`assets/water`).
     pub assets: PathBuf,
 }
@@ -60,6 +61,8 @@ impl Plugin for WaterMaterialPlugin {
             MaterialPlugin::<LavaMaterial>::default(),
         ))
         .insert_resource(WaterLook {
+            phase: self.phase,
+            playback: None,
             material: Handle::default(),
             lava: Handle::default(),
             loading,
@@ -67,7 +70,14 @@ impl Plugin for WaterMaterialPlugin {
         })
         .init_resource::<WaterFollow>()
         .add_systems(Startup, create_material)
-        .add_systems(Update, (finish_loading, follow_weather))
+        .add_systems(
+            Update,
+            (
+                finish_loading,
+                animate_srt.after(finish_loading),
+                follow_weather,
+            ),
+        )
         // In the frame the sky's clouds change, so that a frame drawn
         // right after the water takes them shows them.
         .add_systems(
@@ -288,6 +298,7 @@ impl MaterialExtension for WaterExtension {
 
 /// The game's water textures and table, as far as the dump has them.
 struct GameWater {
+    animation: Option<asset_format::xlu::SrtAnimation>,
     normals: Option<Image>,
     foam: Option<Image>,
     table: Option<WaterTable>,
@@ -383,6 +394,8 @@ pub fn lava_light(glow: &crate::mesh::LavaGlow, tile_size: f32) -> Option<(Point
 /// The materials every water and lava surface shares.
 #[derive(Resource)]
 pub struct WaterLook {
+    phase: Option<f32>,
+    playback: Option<(TeraWater, asset_format::xlu::SrtAnimation)>,
     pub material: Handle<WaterMaterial>,
     pub lava: Handle<LavaMaterial>,
     loading: Option<Task<GameWater>>,
@@ -622,6 +635,74 @@ fn tuning(mut params: WaterParams) -> WaterParams {
     params
 }
 
+pub fn validate_phase_assets(assets: &Path) -> Result<(), String> {
+    let clip =
+        asset_format::read_ron::<asset_format::xlu::SrtAnimation>(&assets.join(paths::WATER_SRT))
+            .map_err(|e| e.to_string())?;
+    asset_format::read_ron::<TeraWater>(&assets.join(paths::WATER_MATERIAL))
+        .map_err(|e| e.to_string())?;
+    if !clip.looping || !clip.frames.is_finite() || clip.frames <= 0.0 || clip.curves.is_empty() {
+        return Err("invalid TeraWater animation".into());
+    }
+    Ok(())
+}
+
+// SI-WAT-09: the clip and rate are known. The native start epoch is not.
+// Keep the standing-wave and flow clock independent of the material clip.
+fn animate_srt(
+    time: Res<Time>,
+    look: Res<WaterLook>,
+    mut materials: ResMut<Assets<WaterMaterial>>,
+) {
+    let Some((base, clip)) = &look.playback else {
+        return;
+    };
+    let frame = (time.elapsed_secs_f64() * 30.0
+        + f64::from(look.phase.unwrap_or_default()) * f64::from(clip.frames))
+    .rem_euclid(f64::from(clip.frames)) as f32;
+    let spaces = animated_spaces(base, clip, frame);
+    if materials
+        .get(&look.material)
+        .is_some_and(|m| m.extension.params.srt != spaces)
+        && let Some(mut m) = materials.get_mut(&look.material)
+    {
+        m.extension.params.srt = spaces;
+    }
+}
+
+fn animated_spaces(
+    base: &TeraWater,
+    clip: &asset_format::xlu::SrtAnimation,
+    frame: f32,
+) -> [Vec4; 12] {
+    let mut spaces = [Vec4::ZERO; 12];
+    for (slot, i) in [3, 0, 1, 2, 4, 5].into_iter().enumerate() {
+        let mut values = base.tex_srt[i];
+        clip.apply(i, frame, &mut values);
+        let [mode, sx, sy, angle, tx, ty] = values;
+        let srt = asset_format::model::TextureSrt {
+            mode: mode as u32,
+            scale: [sx, sy],
+            rotation: angle,
+            translation: [tx, ty],
+        };
+        // Interpolate adjacent samples of the 256-step trig table.
+        let step = std::f32::consts::TAU / 256.0;
+        let x = angle / step;
+        let (s, c) = (x.floor() * step).sin_cos();
+        let (s1, c1) = ((x.floor() + 1.0) * step).sin_cos();
+        let t = x - x.floor();
+        let Some([a, b, c, d, u, v]) =
+            srt.matrix_from_sin_cos((s + (s1 - s) * t, c + (c1 - c) * t))
+        else {
+            return base.texture_spaces().map(Vec4::from_array);
+        };
+        spaces[slot * 2] = Vec4::new(a, b, c, d);
+        spaces[slot * 2 + 1] = Vec4::new(u, v, 0.0, 0.0);
+    }
+    spaces
+}
+
 fn finish_loading(
     mut look: ResMut<WaterLook>,
     mut images: ResMut<Assets<Image>>,
@@ -635,6 +716,15 @@ fn finish_loading(
         return;
     };
     look.loading = None;
+    if let (Some(base), Some(clip)) = (&game.material, game.animation)
+        && clip.looping
+        && clip.frames.is_finite()
+        && clip.frames > 0.0
+    {
+        look.playback = Some((base.clone(), clip));
+    } else if look.phase.is_some() {
+        error!("--water-phase requires baked TeraWater_auto. Run bake --only water");
+    }
     let normals = game.normals.map(|image| images.add(image));
     let foam = game.foam.map(|image| images.add(image));
     if let Some(mut material) = materials.get_mut(&look.material) {
@@ -684,6 +774,7 @@ fn load_game_water(assets: &Path) -> GameWater {
         .ok();
     let [normals, foam] = load_textures(assets);
     GameWater {
+        animation: asset_format::read_ron(&assets.join(paths::WATER_SRT)).ok(),
         normals,
         foam,
         table,
@@ -788,6 +879,25 @@ fn texture_array(
 mod tests {
     use super::*;
     use bevy::mesh::VertexAttributeValues;
+
+    #[test]
+    fn animated_water_uses_maya_pivot_and_independent_clip_time() {
+        let mut clip = asset_format::xlu::SrtAnimation::default();
+        clip.curves.push(asset_format::xlu::SrtCurve {
+            srt: 4,
+            component: 5,
+            kind: asset_format::xlu::CurveKind::Linear,
+            end: 10.0,
+            frames: vec![0.0, 10.0],
+            keys: vec![[0.0, 5.0, 0.0, 0.0], [5.0, 0.0, 0.0, 0.0]],
+            ..Default::default()
+        });
+        let at = |f| animated_spaces(&TeraWater::STAND_IN, &clip, f);
+        assert!((at(0.0)[1].y - 0.9875).abs() < 1e-6);
+        assert!((at(0.0)[9].y - 0.8).abs() < 1e-6);
+        assert!((at(5.0)[9].y - 1.3).abs() < 1e-6);
+        assert!((at(5.0)[5].x + 0.6500323).abs() < 2e-6);
+    }
 
     #[test]
     fn texture_spaces_chain_from_world_metres() {

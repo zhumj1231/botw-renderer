@@ -20,8 +20,11 @@ render state and pass order or to identify a cache miss.
 
 At each milestone, update the relevant module note and capture checklist
 with reproducible evidence and the next unresolved check. Record algorithm
-and pass behavior before fitting parameters or measuring savings. Follow
-the repository's rules for keeping game assets and raw captures local.
+and pass behavior before fitting parameters or measuring savings.
+Update both docs/research/research_roadmap.md and docs/research/roadmap_widget.html
+at every milestone. Keep the active node, evidence, open tests and acceptance
+counts consistent. A diagnostic result alone does not pass a visual gate.
+Follow the repository's rules for keeping game assets and raw captures local.
 
 On Windows run automated RenderDoc replays through
 [`run_renderdoc_replay.ps1`](tools/research/run_renderdoc_replay.ps1).

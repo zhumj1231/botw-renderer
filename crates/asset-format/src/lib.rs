@@ -93,6 +93,7 @@ pub mod paths {
     pub const TERRAIN_TILES: &str = "terrain/tiles";
     pub const WATER_TABLE: &str = "water/table.ron";
     pub const WATER_MATERIAL: &str = "water/tera_water.ron";
+    pub const WATER_SRT: &str = "water/tera_water_srt.ron";
     pub const WATER_NORMALS: &str = "water/normals.ktx2";
     pub const WATER_FOAM: &str = "water/foam.ktx2";
     pub const OBJECT_INDEX: &str = "objects/index.ron";

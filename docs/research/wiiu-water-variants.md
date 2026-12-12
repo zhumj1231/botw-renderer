@@ -978,3 +978,116 @@ Next step: capacity context22 and writers override matrix KSys+0xaec/+0xaf0/+0xa
 I also have vertical displacement: `h = 0,1·T6.g`, `k = T6.b/max(T6.g,1e-5)`, `y += (h·sin(k(0,35z + 2t))·cos(k(0,35x + 1,4t)) − 0,025)·fade`, `fade = saturate((water-water − relief − 0,025)/h + 0,5)`, `t = environment[37].x`, corners wrapped in -π, π) to SIN/COS. The relief of VS reads from `tera_height` It's geomorph; it's baked at the top of the viewer. `roundEven(kind)`. `WaterEmm` has a select RRRR component, `WaterNrm` - RG11. `T6.g` = 0 (species without waves) `h` = 0 and `fade` games divided by zero; the result on the GPU Wii U is not restored (output from the formula VS9); the viewer decides the input / output by sign `water-water − relief − 0,025`eh `log2(0)` into `a` (LOG_CLAMPED, above) - full transparency.
 
 The assumptions of the viewer (register - [RENDER-002 (archived reference)): A=B (phase on world x/z), `T` = 30 frames / s without slowing down (S=0.5 and R=20 restored, [ see above ](#frame-rate-s-and-r-restored-statically)); matrix SRT - Maya rotation `u' = sx(cos·u + sin·v)`, without pivot; normal - based on the game ([ higher ](#the-basis-of-normality-a---matrix-of-the-species-2026-09-29), from 2026-09-29; before that x/y/z / z / ed → world x/ z / water was restored, ZxQ3 c. above the first image is a lighted in the game with an open display of 201 / 2000 sc1 s, compared to the image of the game, respectively.
+
+## Water 1 SRT audit
+
+2026-12-12, Wii U JP via Cemu Vulkan, Lake Hylia. At each draw, verify
+the vertex module SHA-256 before reading the descriptor. The local JP
+precompiled cache returned one 57,644-byte match for
+`43467b875d95a436255baf072ba442d9ad10724592456351e1708d6e98cf7e14`
+(base hash `7b5b9f2fd4a624a6`, key `000000000a16374c`). Draw counts alone
+are ambiguous. These are material samples, not matched vertex identities.
+
+Read little-endian float4 at `descriptor.byteOffset + 16 * row` from
+each bound buffer. At 9648 E6285 the VS6 and VS8 offsets were 117504
+and 10847744 bytes. Reading the backing allocation at zero loses both.
+VS8 rows 3, 5 and 11 supply additive translations before wrapping.
+VS8 row 9 stayed at (0, 0.9875). The following values precede any
+fragment flow displacement.
+
+| Frame / EID | VS6[37].x | VS8[3].xy secondary | VS8[5].xy primary | VS8[11].y third |
+|---|---:|---|---|---:|
+| 8699 / 6824 | 131.814987 | −2.610961, −4.610961 | −0.650032, 6.246581 | 1.670320 |
+| 9648 / 6285 | 147.631653 | −0.424390, −2.424389 | −0.650032, 2.602295 | 0.941463 |
+| 10525 / 6328 | 162.248322 | −1.176104, −3.176104 | −0.650032, 3.855153 | 1.192035 |
+
+Subtract the 9648 translations. With d = Δthird.v, both other frames
+satisfy Δsecondary.xy = (−3d, −3d) and Δprimary.xy = (0, 5d) within
+1e−6 UV using unrounded floats. This constrains a shared animation
+parameter. It does not establish its clock, period, interpolation or
+the contribution to the missing glint. The static material conversion
+in `asset-format/src/water.rs` calls `xlu::srt_matrix` with the stored
+translations. A change limited to the shader flow clock cannot move the
+third sample in `water_material.wgsl`. Next isolate SRT translation with
+fixed lighting, then compare pre-Bloom highlights and full-frame errors.
+
+Local review at 97cc904: Codex replay and cache verification, Terra
+independent dome review confirmed against fog.rs and sky_haze.wgsl.
+Private inputs stayed local. No external worker dispatch or quota telemetry.
+
+## Water 1 playback and glint
+
+Wii U JP, Cemu Vulkan, 2026-12-12. Both local TitleBG archives contain
+`Model/Terrain.sbfres`, FSHU `TeraWater_auto`, material `Translucent`.
+The update's decompressed model SHA-256 is
+`64a47a4bbcbc9905c01647a4f1c029377dc62efbf3b532d596b964d72334d982`.
+The [BFRES overview](https://zeldamods.org/wiki/Help%3ATools) gives
+format context. Clip identity, timings and measurements below are local.
+
+**Clock.** The 3500-frame looping clip has eight translation curves.
+The linear keys give q = frame/3500 − 1/254 inside the loop (signed
+8-bit key −64, scale 1/127, bias 0.5). Thus tex_srt0.xy translation is
+(q,−q), tex_srt1.y is 1+q and tex_srt4.y is 5q. Maya texture matrices
+turn these into secondary.x = −3q and third.y = 0.8+q. Use the existing
+curve decoder for the other four cubic channels with their own wrap.
+A 256-step interpolated sin/cos approximation matches the measured
+rotation. Direct host sin/cos or an origin pivot shifts the glint.
+
+**SI-WAT-09.** Inverting secondary.x yields 3059.90, 508.90, 1385.90.
+Modulo 3500 the increments are 949 and 877, exactly the frame gaps.
+The viewer plays 30 clip frames per virtual second. The same samples
+also fit (60 × VS6[37].x − 1349) modulo 3500 within 0.003 frame.
+This correlation does not identify the CPU scheduler or a universal
+epoch. Do not hard-code the session offset. Flow and standing waves
+continue on their existing clock. Material updates currently dirty one
+shared Bevy material per changing frame. Live re-extraction cost remains
+unmeasured. Frozen frames skip unchanged matrix writes.
+
+**Reproduce.** Use bake --only water with the normal base/update roots.
+It writes water/tera_water_srt.ron. The other four water files matched
+the old bake byte for byte. Without the sidecar legacy assets retain
+static matrices. With it, playback starts at zero unless --water-phase
+sets the normalized start fraction. Combine with --freeze-animation and
+--screenshot for fixed shots. Explicit phase requires the sidecar.
+For the A/B use a separate legacy asset directory, the same renderer,
+W1-4a camera and cloud state, --cube-no-feedback,
+--cube-terrain-analyzer-diffuse and the measured humidity below.
+
+|Frame|Time / weather|Moisture %|Start fraction|Static → animated RGB8 MAE|
+|---|---|---:|---:|---:|
+|8699|16:00:00 thunderrain|31.6891|0.87425734|8.77331 → 7.12632|
+|9648|16:32:01.546 bluesky|31.5205|0.1454001963|18.11736 → 11.48622|
+|10525|17:01:15.077 bluesky|27.9205|0.39597168|16.22624 → 11.26386|
+
+Use score_fixed_baselines.py valid(HUD + ACTOR), mean absolute RGB8
+channel error. Repeat runs differ slightly. The A/B includes both pivot
+correction and animated translations. The 9648 upper right region
+x[880,1280), y[190,360) drops from 31.55 to 9.09. Presented R8>200
+in x[900,1280), y[260,360) rises from 412 to 11999 (native 13765).
+
+**GPU check.** At 9648 compare native E6285 VS8 rows 2..13 in pair order
+3,0,1,2,4,5 against renderer E8757 WaterParams rows 1..12 (1184-byte
+uniform allocation, descriptor-relative offset). Maximum absolute error
+over 36 coefficients: 2.38419e−7. EIDs vary. Find the last contiguous
+water draw by matrix signature and full-resolution RGBA16F target.
+Native E7427 uses R11G11B10_FLOAT. Count linear R>2 before Bloom
+over x[900,1280) at every pixel, no mask.
+
+|y half-open|Native px|Renderer px|
+|---|---:|---:|
+|140–260|462|464|
+|260–360|3085|3158|
+|360–480|5351|5434|
+|480–620|5911|6760|
+
+The earlier stride-two method (both axes, multiply by four) gives
+3020 vs 3056 in the second band, previously 120 in the historical
+viewer run. Do not mix that estimate with exact counts. Counts alone
+do not establish positional agreement. Near water still has 14.4%
+excess bright pixels. Check the reflected sky and near normal variance
+before touching Bloom. Phase 1 six-frame regression has not been rerun.
+
+Three native reviewers checked the archive, clock/matrices and scoring.
+Codex rebuilt bake/render, ran the A/B and replayed both GPU paths.
+Render tests: 208 passed, 4 ignored. External providers were excluded
+from these private inputs. Quota telemetry unavailable.
