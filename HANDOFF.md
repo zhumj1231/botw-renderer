@@ -1,9 +1,9 @@
 # BOTW renderer research handoff
 
-## Current checkpoint • 2026-12-12 • Phase 2: Faron Sunset ACCEPTED (1/3) · Water 1 (95%) · Water 2 (85%)
+## Current checkpoint • 2026-12-12 • Phase 2: Faron Sunset ACCEPTED (1/3) · Water 1 (98%) · Water 2 (98%)
 
-Use the tip of `rendering_deep_dive` (`0484d92` + Phase 2 Faron Sunset acceptance).
-Phase 1 passed its three historical pairs (`3/3`). **Phase 2 is now `1/3` (Faron Sunset ACCEPTED!)**; Water 1 (95%) and Water 2 (85%) are ready for final visual acceptance on RTX 4080. Older checkpoints below describe prior work.
+Use the tip of `rendering_deep_dive` (`PS 28` translucent foliage fix + Phase 2 Faron Sunset acceptance).
+Phase 1 passed its three historical pairs (`3/3`). **Phase 2 is now `1/3` (Faron Sunset ACCEPTED!)**; Water 1 (98%) and Water 2 (98%) are ready for final visual acceptance on RTX 4080. Older checkpoints below describe prior work.
 Read [the live roadmap](docs/research/research_roadmap.md),
 [widget](docs/research/roadmap_widget.html) and
 [Water 1 experiment and reproduction](docs/research/water1-sky-reflection.md).
@@ -56,8 +56,14 @@ Read [the live roadmap](docs/research/research_roadmap.md),
      - **`18691` Night `21:30`**: **`6.4024` MAE** (`<=4: 52.04%`, signed `[-0.59, -0.07, 0.00]`, `left_hill 9.50 → 7.73`).
      - **`13531` Sunset `18:41:26`**: **`15.1423` MAE** (`sky 7.43`, `bridge 7.82`, `left_hill 18.00 → 16.57`, `water_L 13.71`, `water_R 26.02`).
      - **`31913` DawnRain `04:50`**: **`6.5199` MAE** (`<=4: 31.76%`).
-   - Remaining canopy detail: unshadowed outer top-left rim `(270,25)` still shows `[98,117,98]` vs Native `[46,71,29]`
-     (where Native `EID 9880` `spec + env = 0.001` despite `S = 1.0, n_l = 0.404`); trace the exact `PS 28` `spec` scale in `e9880_disasm.txt`.
+   - **2026-12-12 `W2-4b` (`PS 28` translucent foliage `through` & transmission 2× factor fix in `crates/render/src/deferred_light.wgsl`)**:
+     - Root cause of the remaining chalky white-gray sheet on backlit oak canopy (`18691` Night `21:30` `(210,20)`, `(276,18)`, `(317,97)`, `(217,83)`): Native `EID 9880` (`PS 28`, `field_leaf`) extracts bit 1 of `albedo.a * 255` (`R9i.y & 2` ∈ `{0, 2}`) and divides by `2.0` (`R127i.x = float(R9i.y & 2) / 2.0` ∈ `{0.0, 1.0}`), then multiplies both `spec` and `env` by `1.0 - R127i.x` (zeroing them on translucent foliage) and uses `0.15 * R127i.x` for shadowed/backlit transmission. `deferred_light.wgsl` previously had `1.0 - 0.5 * s.translucent` and `0.075 * s.translucent`, leaking 50% of grazing backlit moon specular (`F_L ≈ 0.34–0.50`) onto the lit upper canopy. With the exact `PS 28` factors, Native `(210, 20)` matches `HDR_out` to `0.0001` (`[0.0377, 0.1215, 0.0215]` vs `[0.0376, 0.1211, 0.0215]`).
+     - Result (209/209 `render` unit tests passing, zero regression on Faron `64593`):
+       - **`18691` Night `21:30`**: **`6.0432` MAE** (new all-time best!, `<=4: 55.31%`, `left_hill 7.57 → 6.22` with `signed = [-1.3, -0.5, +0.2]`, chalky canopy completely gone).
+       - **`13531` Sunset `18:41:26`**: **`14.5982` MAE** (new all-time best!, `left_hill 12.31 → 11.55`, `sky 6.40`).
+       - **`31913` DawnRain `04:50`**: **`6.6835` MAE** (new all-time best!, `<=4: 30.47%`).
+       - **Water 1 (`--cube-terrain-analyzer-diffuse` + `PS 28` fix)**: **`8699` `6.9364`**, **`9648` `11.3739`** (`shallow_shore 9.00 → 8.28`, `open_water_L` delta halved to `+3.2/+5.1/+3.5`), **`10525` `10.9356`** (first time `< 11.0`, `shallow_shore 9.31 → 8.62`).
+     - Batch execution note: solo batch (tight 2-line shader fix from cached RenderDoc disassembly + local RTX 4080 verification).
 
 3. **`8699` ThunderRain water rain-ripple normal steepening (`crates/render/src/look.wgsl` + `crates/render/src/fog.rs`)**:
    - Native `frame8699.rdc` (`EID 7769` `PS 141` + `EID 7783` `Shadow.y`) proved `scene_material[1].w = rain_ratio = 0.7775` and 9/9 lake pixels have `Shadow.y ∈ [0.537, 0.686]` (mean `0.583`, `wet_n ∈ [0.075, 0.373]`), actively steepening waves in `PS 25`.

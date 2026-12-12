@@ -652,9 +652,11 @@ fn field_compose_component(pbr: PbrInput, s: FieldSurface, frame: Frame, light: 
     let G = 1.0 / ((kg + c * (1.0 - kg)) * (kg + n_l * (1.0 - kg)));
     let F0 = mix(vec3<f32>(0.04), s.albedo, m);
     let F_L = F0 + (1.0 - F0) * pow(1.0 - l_h, 5.0);
-    // The foliage's sheen and reflection are weaker where light passes
-    // through, its reflection by a quarter anyway.
-    let through = 1.0 - 0.5 * s.translucent;
+    // Native `field_leaf` PS 28 extracts bit 1 of `albedo.a * 255` (`R9i.y & 2`,
+    // which is 0 or 2) and divides by 2.0 -> 0.0 or 1.0, multiplying both direct
+    // specular and cube-map reflection by `1.0 - translucent` (zeroing them on
+    // translucent foliage; opaque foliage keeps 0.75 of env reflection).
+    let through = 1.0 - s.translucent;
     // PS 32/28 use uking_dynamic_cloud_ratio for direct specular.
     let clear_sky_share = saturate(1.0 - overcast);
     let spec = C * F_L * (D * G * 0.25 * S * n_l) * through * clear_sky_share;
@@ -676,12 +678,12 @@ fn field_compose_component(pbr: PbrInput, s: FieldSurface, frame: Frame, light: 
     let n_l_signed = dot(N, to_light);
     let rim = 1.0 + saturate(0.029 * frame.fovy * e) * s.flag * 2.0 * n_l_signed * n_l_signed;
 
-    // The direct light; the foliage's keeps 7.5 % in shadow and from behind
-    // where light passes through, and fades on the far side when the sky
-    // above is hidden.
+    // The direct light; native PS 28 (`field_leaf`) keeps 15 % (`0.15 *
+    // (float(R9i.y & 2) / 2.0)`) in shadow and from behind where light passes
+    // through, and fades on the far side when the sky above is hidden.
     var direct = S * n_l;
     if s.leaf > 0.5 {
-        direct = (direct + 0.075 * s.translucent * (1.0 - direct)) * saturate(n_l + 0.5 + 0.5 * vis);
+        direct = (direct + 0.15 * s.translucent * (1.0 - direct)) * saturate(n_l + 0.5 + 0.5 * vis);
     }
     switch component {
         case 2u: { return s.albedo * (C * direct * (1.0 - m) * rim); }
