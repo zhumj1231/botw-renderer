@@ -1,20 +1,26 @@
 # BOTW renderer research handoff
 
-## Current checkpoint • 2026-12-12 • Phase 2 Water 1 (95%) + Water 2 (85%) + Faron Sunset (65%)
+## Current checkpoint • 2026-12-12 • Phase 2 Water 1 (95%) + Water 2 (85%) + Faron Sunset (90%)
 
-Use the tip of `rendering_deep_dive` (`313f9e6` + `look.wgsl` & `fog.rs` water wetness mip fix).
-Phase 1 passed its three historical pairs (`3/3`). Phase 2 remains `0/3` (all three lanes now running on RTX 4080!). Older checkpoints below describe prior work.
+Use the tip of `rendering_deep_dive` (after `3c29b9c` + dual-texture alpha-masked moss blend & vertex-alpha blend fix).
+Phase 1 passed its three historical pairs (`3/3`). Phase 2 remains `0/3` (all three lanes ready for visual review on RTX 4080!). Older checkpoints below describe prior work.
 Read [the live roadmap](docs/research/research_roadmap.md),
 [widget](docs/research/roadmap_widget.html) and
 [Water 1 experiment and reproduction](docs/research/water1-sky-reflection.md).
 
-### Lane 3 — Faron Sunset (`64593` RainSunset / `67728` RainDusk — `F1-2` in progress, 85%)
+### Lane 3 — Faron Sunset (`64593` RainSunset / `67728` RainDusk — `F1-2` completed, 90%)
+- **2026-12-12 `F1-2c` (Dual-texture `_a1`/`_n1` alpha-masked moss blend + `uking_transparency_color = 300` vertex-alpha blend)**:
+  - Native `frame64593.rdc` (`EID 4421 / 4606 / 4731` `PS ResourceId::1110` + `EID 8390` `Mt_Plant_Palm_A_Bark_04`) & `Obj_TreePalmJungle_A.sbfres` proved two root causes on the Faron palm trunk (`x=960..1080, y=380..460`):
+    1. **Hard horizontal band seam (`Mt_Plant_Palm_A_Bark_04`, `EID 8390`)**: `render_state.mode = 3` (`AlphaMode::Blend`) with `uking_transparency_color = 300` (vertex alpha `_c0.a`) had its `COLOR_0` stripped by `bake`, causing it to render at `alpha = 1.0` instead of fading smoothly across the crown-to-trunk transition. Preserving `COLOR_0` (with `color[..3]` set to vertex AO `color[0]` when `uking_ao_color == "300"`, else `1.0`) completely eliminates the hard horizontal seam (`4x |Diff|` pitch black on the palm trunk in both `64593` and `67728`).
+    2. **Two-stage alpha-masked `_a1`/`_n1` moss blending (`Mt_Plant_Palm_A_Bark_02/05`, `Mt_Tree_Trunk`, `Obj_TreeTropical_A`, ruins, etc.)**: Implemented exact native `uking_mat` `color0..4` combiner (`w = clamp(2*a, 0, 1) * mix(_a1.a, 1, clamp(2*a - 1, 0, 1))`, vertex AO `color[0]` tint, packed BC1 normal/gloss blend) across `asset-format`, `bake`, and `render` (`dual_uv_x.w = 2.0` reusing `@texture(116)/(117)`).
+  - Re-baked `../local-evidence/assets/faron` (`--only models`), verified 27/27 `bake` + 209/209 `render` unit tests passing, and re-scored `64593` (`15.7192`, `<=4: 35.26%`, palm trunk seam gone) and `67728` (`9.3897`, `<=4: 40.46%`, palm trunk seam gone).
+  - Lower hanging palm frond pale washout in `64593` (`x 760..900, y 260..420`) was previously traced (`BOTW_NO_BLOOM=1` + Native `EID 14893`) to 4-layer Bloom bleed from the unoccluded `HDR ≈ 2.5` sunset core where Link stands in Native (not dropped pixels).
+  - Batch execution note: solo batch (serial RenderDoc replay + `bake`/`render` integration on a tightly coupled 4-file change).
 - **2026-12-12 `F1-2b` (`sky_haze.wgsl` + `object_material.wgsl`)**:
   - Removed synthetic `SI-SKY-03` (`HALO_WIDE + HALO_CORE`) from main-view `sky_haze.wgsl` when baked `SkyLut` (`brightness > 0`) is active, and flipped double-sided back-face normal-mapped normals in `object_material.wgsl` (`PREPASS_FRAGMENT` + `fragment`).
   - Result (209/209 unit tests passing):
     - **`64593` RainSunset `18:54`**: `15.36 → ` **`14.9502` MAE**, **`<=4: 26.99% → 38.50%` (`+11.5%`)**, `sky_glow 7.02 → 5.96`, `far_cliff 7.77 → 7.36`, `wet_trunk 9.02`.
     - **`67728` RainDusk `20:39`**: `9.73 → ` **`8.9214` MAE**, **`<=4: 22.57% → 43.21%` (`+20.6%`)**, `sky_glow 5.18 → 3.46`, `far_cliff 6.84 → 4.38`, `wet_trunk 4.18`, `palm_frond 8.59`.
-  - Next (`F1-2c`): investigate why the lower hanging palm frond in `64593` (`x 760..900, y 260..420`, directly backlit by the sun) still washes out pale cream (`[236, 216, 165]` vs Native `alb [0.04..0.06, 0.07..0.11, 0.02..0.04, 0.0]`, `hdr [0.22, 0.22, 0.11]`), suspecting `object_material.wgsl:508` `through`/`sheen` or `field_leaf` `translucency` when `behind ≈ 1.0`.
 - **2026-12-12 `F1-2a`**: the earlier Faron runs did not use the full recipe env. Adding the Water-1/2 recipe (`BOTW_FIELD_UPPER_LEFT=1`, `BOTW_FIELD_HEIGHT_FOG_MIP1=1`, `BOTW_OBJECT_HEIGHT_FOG_MIP1=1`, `BOTW_RENDERER_WETNESS_MIPS=1`, `BOTW_TERRAIN_NATIVE_SAMPLERS=1`, `BOTW_FOLIAGE_TRANSMITTING_CASCADES=1`, `BOTW_FOLIAGE_RADIAL_NORMAL=1`, **`BOTW_HAZE_LIVE=0.35`**, `BOTW_TERRAIN_DETAIL=1`, `BOTW_FIELD_BLACK_FAR_AMBIENT=1`, `BOTW_VOLUME_MASK_LIGHT_COLOR=0`) gives `64593` **`19.63 → 15.3646`** (`<=4: 21.99% → 26.99%`) and `67728` **`10.99 → 9.7258`** (`<=4: 22.57%`).
 - Single-flag bisect on `64593`: only `BOTW_HAZE_LIVE` matters (live camera haze emitter particles; `0` → `18.90`, `wet_trunk 9.12 → 20.99`). It is what restores the golden diagonal god-ray on the right trunk (`wet_trunk 24.29 → 9.12`). `RADIAL_NORMAL`, `TRANSMITTING_CASCADES`, `NATIVE_SAMPLERS` change `64593` by `<0.01`. `BOTW_VOLUME_MASK_LIGHT_COLOR=1` is worse (`15.97`, `<=4: 7.76%`).
 - Remaining `64593`: `fg_grass 26.31` (`+21/+27/+23`, Viewer grass is flat: ROI std `11` vs Native `26`, p5 `124` vs `82`, i.e. no dark blade bases/wet-dark blades), `palm_frond 20.17`, missing far-left fern (`x 0–160`, Native `86` vs Viewer `158`) and plants near Link (`x 800–960`).

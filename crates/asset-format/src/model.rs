@@ -163,6 +163,11 @@ pub struct MaterialInfo {
     /// Vertex RGB tints albedo and vertex alpha weights the first sample.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dual_uv_srt: Option<TextureSrt>,
+    /// When set alongside `dual_uv_srt`, blends distinct `_a1`/`_n1` textures
+    /// (`textures.albedo_blend`/`normal_blend`) using the native two-stage
+    /// alpha-masked combiner (`color0..4` on `Obj_TreePalmJungle_A` etc.).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dual_uv_alpha_mask: bool,
     /// GX2 sampler words shared by the four dual-UV sample sites.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dual_uv_sampler: Option<[u32; 3]>,
@@ -397,6 +402,12 @@ pub struct MaterialTextures {
     pub albedo: Option<String>,
     pub normal: Option<String>,
     pub gloss: Option<String>,
+    /// Secondary albedo (`_a1`, e.g. `CmnTex_Plant_Moss_A_Alb`) for alpha-masked dual-UV blending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub albedo_blend: Option<String>,
+    /// Secondary packed normal/gloss (`_n1`, e.g. `CmnTex_Plant_Moss_A_Nrm.normal-gloss`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_blend: Option<String>,
     pub translucency: Option<String>,
     pub metal_roughness: Option<String>,
     pub emissive: Option<String>,

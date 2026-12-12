@@ -304,6 +304,13 @@ fn second_uv(uv: vec2<f32>, object: ObjectParams) -> vec2<f32> {
     let p = vec3(uv, 1.0);
     return vec2(dot(object.dual_uv_x.xyz, p), dot(object.dual_uv_y.xyz, p));
 }
+
+// Native two-stage alpha-masked moss blend (`frame64593.rdc` EID 4421 / `uking_mat` color0..2).
+fn dual_uv_alpha_weight(v_alpha: f32, tex_alpha: f32) -> f32 {
+    let c0 = clamp((v_alpha - 0.5) * 2.0, 0.0, 1.0);
+    let c1 = clamp(v_alpha * 2.0, 0.0, 1.0);
+    return c1 * mix(tex_alpha, 1.0, c0);
+}
 #endif
 
 fn decode_material_cmb(texel: vec2<f32>) -> vec3<f32> {
@@ -368,7 +375,22 @@ fn object_normal_gloss(
         return vec4(normalize(normal), gloss);
     }
 #ifdef VERTEX_COLORS
-    if object.dual_uv_x.w > 0.5 {
+    if object.dual_uv_x.w > 1.5 {
+#ifndef BINDLESS
+        let a = textureSampleGrad(normal_texture, normal_sampler, in.uv, dx, dy);
+        let b = textureSampleGrad(terrain_blend_normal, normal_sampler, uv, dx2, dy2);
+        let a1_alpha = textureSampleGrad(terrain_blend_albedo, normal_sampler, uv, dx2, dy2).a;
+        let w = dual_uv_alpha_weight(in.color.a, a1_alpha);
+        let n0 = (255.0 * a.rg - vec2(128.0)) / 127.0;
+        let n1 = (255.0 * b.rg - vec2(128.0)) / 127.0;
+        let t0 = vec3(n0, sqrt(1.0 - saturate(dot(n0, n0))));
+        let t1 = vec3(n1, sqrt(1.0 - saturate(dot(n1, n1))));
+        let tangent_normal = normalize(mix(t0, t1, w));
+        let normal = calculate_tbn_mikktspace(world_normal, in.world_tangent) * tangent_normal;
+        let gloss = select(-1.0, mix(a.b, b.b, w), object.dual_uv_y.w > 0.5);
+        return vec4(normal, gloss);
+#endif
+    } else if object.dual_uv_x.w > 0.5 {
         let a = textureSampleGrad(normal_texture, normal_sampler, in.uv, dx, dy);
         let b = textureSampleGrad(normal_texture, normal_sampler, uv, dx2, dy2);
         let n0 = (255.0 * a.rg - vec2(128.0)) / 127.0;
@@ -588,7 +610,16 @@ fn fragment(
     let mip = exp2(view.mip_bias);
     let dx = dpdx(uv2) * mip;
     let dy = dpdy(uv2) * mip;
-    if params.dual_uv_x.w > 0.5 {
+    if params.dual_uv_x.w > 1.5 {
+#ifndef BINDLESS
+        let a1 = textureSampleGrad(terrain_blend_albedo, pbr_bindings::base_color_sampler, uv2, dx, dy);
+        let w = dual_uv_alpha_weight(in.color.a, a1.a);
+        pbr_input.material.base_color = vec4(
+            mix(pbr_input.material.base_color.rgb, a1.rgb * in.color.rgb, w),
+            pbr_input.material.base_color.a,
+        );
+#endif
+    } else if params.dual_uv_x.w > 0.5 {
 #ifdef BINDLESS
         let albedo_texture = bindless_textures_2d[material_indices[slot].base_color_texture];
         let albedo_sampler = bindless_samplers_filtering[material_indices[slot].base_color_sampler];

@@ -407,6 +407,10 @@ fn bake_model(
         if !skinned && info.wind_intensity.is_some() {
             mesh.wind_weights = mesh.colors.iter().map(|color| [1.0 - color[3]]).collect();
         }
+        let vtx_alpha_blend = !skinned
+            && info.xlu.is_none()
+            && info.render_state.mode == 3
+            && material.shader_option("uking_transparency_color") == Some("300");
         if info.terrain_albedo_blend_layer.is_some() {
             let authored_cliff_tint = model.name == "FldObj_CliffSnowLargeWall_D_02"
                 && shape.name == "cliffA006__Mt_Cliff2"
@@ -417,9 +421,21 @@ fn bake_model(
                 let tint = if authored_cliff_tint { color[0] } else { 1.0 };
                 color[..3].fill(tint);
             }
+        } else if info.dual_uv_alpha_mask || vtx_alpha_blend {
+            let vtx_ao = material.shader_option("uking_ao_color") == Some("300");
+            for color in &mut mesh.colors {
+                // Native EID 4421 / EID 8390 (`uking_ao_color = 300`) multiplies
+                // albedo RGB by vertex color R (`_c0.r`), while `_c0.a` drives
+                // either the two-stage moss blend or alpha-blend transparency.
+                let tint = if vtx_ao { color[0] } else { 1.0 };
+                color[..3].fill(tint);
+            }
         }
         if info.xlu.is_none() {
-            if info.dual_uv_srt.is_none() && info.terrain_albedo_blend_layer.is_none() {
+            if info.dual_uv_srt.is_none()
+                && info.terrain_albedo_blend_layer.is_none()
+                && !vtx_alpha_blend
+            {
                 mesh.colors.clear();
             }
             if !skinned && !info.second_uv.any() && info.terrain_albedo_blend_layer.is_none() {
@@ -892,6 +908,12 @@ fn bake_material(
         return Ok(info);
     }
     let dual_uv = if skinned { None } else { dual_uv_srt(material) };
+    let dual_moss = if skinned || dual_uv.is_some() {
+        None
+    } else {
+        dual_texture_moss_srt(material)
+    };
+    let dual_active = dual_uv.is_some() || dual_moss.is_some();
     let albedo = material.sampler_texture("_a0").map(str::to_owned);
     let mask = material.sampler_texture("_ms0").map(str::to_owned);
     if let Some(a) = &albedo {
@@ -906,7 +928,7 @@ fn bake_material(
                 None => game_texture(&image),
             }
         })?;
-        if !skinned && dual_uv.is_none() && mask.is_none() && info.textures.albedo.is_some() {
+        if !skinned && !dual_active && mask.is_none() && info.textures.albedo.is_some() {
             info.albedo_sampler = sampler_words(material, "_a0");
         }
     }
@@ -918,7 +940,7 @@ fn bake_material(
             && std::env::var_os("BOTW_BAKE_PACKED_OBJECT_NORMAL").as_deref() == Some("1".as_ref());
         info.textures.normal = match find_texture(n) {
             Some(image)
-                if (dual_uv.is_some() || preserve_ordinary_gloss)
+                if (dual_active || preserve_ordinary_gloss)
                     && info.textures.albedo.is_some()
                     && image.format == (gx2::Format::Bc1 { srgb: false })
                     && image.component_select[..3] == [0, 1, 2]
@@ -936,7 +958,7 @@ fn bake_material(
             Some(image) => textures.get(&format!("{n}.nrm"), || normal_map_texture(&image))?,
             None => None,
         };
-        if !skinned && dual_uv.is_none() && info.textures.normal.is_some() {
+        if !skinned && !dual_active && info.textures.normal.is_some() {
             info.normal_sampler = sampler_words(material, "_n0");
         }
     }
@@ -952,7 +974,32 @@ fn bake_material(
             gloss_map_texture(&find_texture(n)?)
         })?;
     }
-    if info.textures.albedo.is_some()
+    if let Some((srt, a1, n1)) = dual_moss
+        && info.textures.albedo.is_some()
+        && info.textures.normal.is_some()
+        && info.textures.gloss.is_some()
+    {
+        let albedo_blend = textures.get(&a1, || game_texture(&find_texture(&a1)?))?;
+        let normal_blend = match find_texture(&n1) {
+            Some(image)
+                if image.format == (gx2::Format::Bc1 { srgb: false })
+                    && image.component_select[..3] == [0, 1, 2]
+                    && image.layers == 1
+                    && image.width.is_multiple_of(4)
+                    && image.height.is_multiple_of(4) =>
+            {
+                textures.get(&format!("{n1}.normal-gloss"), || game_texture(&image))?
+            }
+            _ => None,
+        };
+        if albedo_blend.is_some() && normal_blend.is_some() {
+            info.textures.albedo_blend = albedo_blend;
+            info.textures.normal_blend = normal_blend;
+            info.dual_uv_srt = Some(srt);
+            info.dual_uv_alpha_mask = true;
+            info.dual_uv_sampler = dual_uv_sampler(material);
+        }
+    } else if info.textures.albedo.is_some()
         && info.textures.normal.is_some()
         && info.textures.gloss.is_some()
     {
@@ -1123,6 +1170,113 @@ fn dual_uv_srt(material: &Material) -> Option<TextureSrt> {
         rotation,
         translation: [tx, ty],
     })
+}
+
+/// Distinct-texture alpha-masked dual-UV blend traced in Wii U Faron
+/// `frame64593.rdc` EID 4421 / 4606 / 4731 (`Obj_TreePalmJungle_A` bark + moss):
+/// `color0..2` builds `w = clamp(2*a, 0, 1) * mix(_a1.a, 1, clamp(2*a - 1, 0, 1))`
+/// and `color3..4` + `normalmap2` lerp `_a0/_n0` (UV0) toward `_a1/_n1` (UV0 * SRT).
+fn dual_texture_moss_srt(material: &Material) -> Option<(TextureSrt, String, String)> {
+    if material.shading_model != "uking_mat"
+        || material.render_state.mode != 1
+        || material.render_state.alpha_test.is_some()
+        || material.sampler_texture("_ms0").is_some()
+    {
+        return None;
+    }
+    let opt = |key| material.shader_option(key);
+    let srt_name = match opt("uking_texcoord1_srt")? {
+        "0" => "tex_srt0",
+        "1" => "tex_srt1",
+        _ => return None,
+    };
+    let required = [
+        ("uking_texcoord0_mapping", "0"),
+        ("uking_texcoord0_srt", "-1"),
+        ("uking_texcoord0_offset_srt", "-1"),
+        ("uking_texcoord1_mapping", "0"),
+        ("uking_texcoord1_offset_srt", "-1"),
+        ("uking_texture0_texcoord", "0"),
+        ("uking_texture1_texcoord", "0"),
+        ("uking_texture2_texcoord", "1"),
+        ("uking_texture3_texcoord", "1"),
+        ("uking_enable_calc_color0", "1"),
+        ("uking_enable_calc_color1", "1"),
+        ("uking_enable_calc_color2", "1"),
+        ("uking_enable_calc_color3", "1"),
+        ("uking_enable_calc_color4", "1"),
+        ("uking_albedo_color", "203"),
+        ("uking_color0_calc_type", "5"),
+        ("uking_color0_A", "300"),
+        ("uking_color0_A_channel", "40"),
+        ("uking_color0_B", "401"),
+        ("uking_color0_B_channel", "2"),
+        ("uking_color0_C", "403"),
+        ("uking_color0_clamp01", "1"),
+        ("uking_color1_calc_type", "5"),
+        ("uking_color1_A", "300"),
+        ("uking_color1_A_channel", "40"),
+        ("uking_color1_B", "400"),
+        ("uking_color1_C", "403"),
+        ("uking_color1_clamp01", "1"),
+        ("uking_color2_calc_type", "12"),
+        ("uking_color2_A", "402"),
+        ("uking_color2_B", "2"),
+        ("uking_color2_B_channel", "40"),
+        ("uking_color2_C", "200"),
+        ("uking_color2_C_channel", "41"),
+        ("uking_color2_D", "201"),
+        ("uking_color2_D_channel", "40"),
+        ("uking_color3_calc_type", "4"),
+        ("uking_color3_A", "0"),
+        ("uking_color3_A_channel", "0"),
+        ("uking_color3_B", "2"),
+        ("uking_color3_B_channel", "0"),
+        ("uking_color3_C", "202"),
+        ("uking_color3_C_channel", "40"),
+        ("uking_color4_calc_type", "4"),
+        ("uking_color4_A", "1"),
+        ("uking_color4_A_channel", "30"),
+        ("uking_color4_B", "3"),
+        ("uking_color4_B_channel", "30"),
+        ("uking_color4_C", "202"),
+        ("uking_color4_C_channel", "40"),
+        ("uking_grossy_color", "402"),
+        ("uking_enable_normalmap2", "1"),
+        ("uking_normal_color", "1"),
+        ("uking_normal_color2", "3"),
+        ("uking_normalmap_blend_ratio", "202"),
+        ("uking_normalmap_blend_channel", "40"),
+        ("uking_normalmap_blend_method", "0"),
+    ];
+    let (s0, _) = material.slot_texture(0)?;
+    let (s1, _) = material.slot_texture(1)?;
+    let (s2, a1) = material.slot_texture(2)?;
+    let (s3, n1) = material.slot_texture(3)?;
+    if s0 != "_a0"
+        || s1 != "_n0"
+        || s2 != "_a1"
+        || s3 != "_n1"
+        || !required.iter().all(|(key, value)| opt(key) == Some(*value))
+    {
+        return None;
+    }
+    let &[mode, sx, sy, rotation, tx, ty] = material.shader_param(srt_name)? else {
+        return None;
+    };
+    if !matches!(mode, 0.0 | 1.0 | 2.0) {
+        return None;
+    }
+    Some((
+        TextureSrt {
+            mode: mode as u32,
+            scale: [sx, sy],
+            rotation,
+            translation: [tx, ty],
+        },
+        a1.to_owned(),
+        n1.to_owned(),
+    ))
 }
 
 fn sampler_words(material: &Material, name: &str) -> Option<[u32; 3]> {

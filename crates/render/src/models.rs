@@ -547,6 +547,7 @@ struct CpuMaterial {
     double_sided: bool,
     uv_transform: bevy::math::Affine2,
     dual_uv_matrix: Option<[f32; 6]>,
+    dual_uv_alpha_mask: bool,
     wind_intensity: f32,
     casts_shadows: bool,
     /// Drawn into the environment's cube map (`cubemap.rs`).
@@ -691,7 +692,15 @@ impl CpuFolder {
                 && m.normal.is_some()
                 && m.gloss_map.is_some()
             {
-                extension.dual_uv_x = Vec4::new(a, c, x, 1.0);
+                let mode = if m.dual_uv_alpha_mask
+                    && m.terrain_albedo_blend.is_some()
+                    && m.terrain_normal_blend.is_some()
+                {
+                    2.0
+                } else {
+                    1.0
+                };
+                extension.dual_uv_x = Vec4::new(a, c, x, mode);
                 // The bake aliases both roles when it preserves the BC1 normal/gloss map.
                 let shared_normal_gloss = if m.normal == m.gloss_map { 1.0 } else { 0.0 };
                 extension.dual_uv_y = Vec4::new(b, d, y, shared_normal_gloss);
@@ -807,19 +816,30 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&TerrainTextures>) 
                     && model.shapes.iter().filter(|shape| shape.material as usize == material_slot)
                         .all(|shape| !shape.colors.is_empty() && !shape.uvs1.is_empty())
             });
-            let mut albedo_layer = |layer| {
-                *layer_cache.entry(layer).or_insert_with(|| {
-                    let image = texture_layer_image(terrain?.albedo.as_ref()?, layer)?;
-                    folder.images.push(image);
-                    Some(folder.images.len() - 1)
-                })
-            };
-            let secondary_albedo = terrain_albedo_blend.and_then(&mut albedo_layer);
-            let albedo = match info.terrain_layer {
-                Some(layer) => albedo_layer(layer),
-                None => texture(
+            let (albedo, secondary_albedo) = if info.dual_uv_alpha_mask {
+                let a0 = texture(
                     dir, &textures.albedo, albedo_sampler, &mut image_cache, &mut folder.images,
-                ),
+                );
+                let a1 = texture(
+                    dir, &textures.albedo_blend, albedo_sampler, &mut image_cache, &mut folder.images,
+                );
+                (a0, a1)
+            } else {
+                let mut albedo_layer = |layer| {
+                    *layer_cache.entry(layer).or_insert_with(|| {
+                        let image = texture_layer_image(terrain?.albedo.as_ref()?, layer)?;
+                        folder.images.push(image);
+                        Some(folder.images.len() - 1)
+                    })
+                };
+                let sec = terrain_albedo_blend.and_then(&mut albedo_layer);
+                let pri = match info.terrain_layer {
+                    Some(layer) => albedo_layer(layer),
+                    None => texture(
+                        dir, &textures.albedo, albedo_sampler, &mut image_cache, &mut folder.images,
+                    ),
+                };
+                (pri, sec)
             };
             let normal = texture(
                 dir, &textures.normal, normal_sampler, &mut image_cache, &mut folder.images,
@@ -835,9 +855,15 @@ fn load_folder(dir: &Path, units: &[String], terrain: Option<&TerrainTextures>) 
                 })
             };
             let terrain_normal_gloss = info.terrain_normal_layer.and_then(&mut normal_layer);
-            let terrain_normal_blend = info.terrain_normal_blend_layer.filter(|_| {
-                terrain_normal_gloss.is_some() && secondary_albedo.is_some() && albedo.is_some()
-            }).and_then(normal_layer);
+            let terrain_normal_blend = if info.dual_uv_alpha_mask {
+                texture(
+                    dir, &textures.normal_blend, normal_sampler, &mut image_cache, &mut folder.images,
+                )
+            } else {
+                info.terrain_normal_blend_layer.filter(|_| {
+                    terrain_normal_gloss.is_some() && secondary_albedo.is_some() && albedo.is_some()
+                }).and_then(normal_layer)
+            };
             let mut map =
                 |name: &Option<String>| texture(dir, name, None, &mut image_cache, &mut folder.images);
             let mut cpu = cpu_material(info, albedo);
@@ -1063,6 +1089,7 @@ fn cpu_material(info: &MaterialInfo, albedo: Option<usize>) -> CpuMaterial {
             srt.matrix_from_sin_cos(srt.rotation.sin_cos())
                 .filter(|m| m.iter().all(|v| v.is_finite()))
         }),
+        dual_uv_alpha_mask: info.dual_uv_alpha_mask,
         casts_shadows: info.casts_shadows,
         in_cube_map: info.in_cube_map,
         look: info.look.into(),

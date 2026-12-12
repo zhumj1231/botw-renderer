@@ -173,8 +173,12 @@ impl From<&ObjectShading> for ObjectParams {
             dual_uv_x: shading.dual_uv_x,
             dual_uv_y: shading.dual_uv_y,
             wind_intensity: shading.wind_intensity,
-            terrain_albedo_blend: u32::from(shading.terrain_albedo_blend.is_some()),
-            terrain_normal_blend: u32::from(shading.terrain_normal_blend.is_some()),
+            terrain_albedo_blend: u32::from(
+                shading.terrain_albedo_blend.is_some() && shading.dual_uv_x.w <= 1.5,
+            ),
+            terrain_normal_blend: u32::from(
+                shading.terrain_normal_blend.is_some() && shading.dual_uv_x.w <= 1.5,
+            ),
         }
     }
 }
