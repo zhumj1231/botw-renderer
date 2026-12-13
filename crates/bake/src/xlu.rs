@@ -59,6 +59,13 @@ pub fn kind(material: &Material) -> XluKind {
                 XluKind::Glass
             }
         }
+        "0" | ""
+            if option("uking_material_attribute") == "10"
+                && option("uking_enable_emission") == "1"
+                && option("uking_emission_color") == "206" =>
+        {
+            XluKind::Lava
+        }
         _ => XluKind::None,
     }
 }
@@ -72,6 +79,7 @@ fn samplers(kind: XluKind) -> &'static [&'static str] {
         // `_v0`: the vertex shader's height texture.
         XluKind::Waterfall | XluKind::WaterfallSquaredAlpha => &["_a0", "_s0", "_n0", "_e0", "_v0"],
         XluKind::WaterfallMixed => &["_a0", "_s0", "_n0", "_e0"],
+        XluKind::Lava => &["_a0", "_s0", "_n0", "_e0"],
     }
 }
 
@@ -97,10 +105,12 @@ pub fn look(
         kind,
         ..Default::default()
     };
+    let tc_base = usize::from(kind == XluKind::Lava);
     for (i, texcoord) in look.texcoords.iter_mut().enumerate() {
+        let src = i + tc_base;
         *texcoord = XluTexCoord {
-            mapping: option(&format!("uking_texcoord{i}_mapping")).unwrap_or(0) as u32,
-            srt: option(&format!("uking_texcoord{i}_srt")).unwrap_or(-1),
+            mapping: option(&format!("uking_texcoord{src}_mapping")).unwrap_or(0) as u32,
+            srt: option(&format!("uking_texcoord{src}_srt")).unwrap_or(-1),
         };
     }
     for (i, color) in look.const_color.iter_mut().enumerate() {
@@ -113,6 +123,11 @@ pub fn look(
             .first()
             .copied()
             .unwrap_or(0.0);
+    }
+    // `Mt_Lava_C*` uses constant 402 instead of depth-diff 500 in `color0_A`,
+    // disabling shore-edge crust cooling (`edge_cool = 0`).
+    if kind == XluKind::Lava && option("uking_color0_A") != Some(500) {
+        look.const_value[5] = 1.0e6;
     }
     for (i, scale) in look.indirect_scale.iter_mut().enumerate() {
         for (c, v) in scale.iter_mut().zip(param(&format!("indirect_scale{i}"))) {
@@ -450,5 +465,13 @@ mod tests {
             XluKind::None
         );
         assert_eq!(kind(&material(&water)), XluKind::None);
+        assert_eq!(
+            with(&[
+                ("uking_material_attribute", "10"),
+                ("uking_enable_emission", "1"),
+                ("uking_emission_color", "206"),
+            ]),
+            XluKind::Lava
+        );
     }
 }

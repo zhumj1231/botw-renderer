@@ -46,6 +46,11 @@ pub enum XluKind {
     /// on the mesh's second UV set, opacity from the colour's alpha and
     /// the vertex red; no height push.
     WaterfallMixed,
+    /// Death Mountain lava (`Mt_LavaFall`, `Mt_Lava_C*`, `uking_material_attribute` 10,
+    /// `uking_enable_emission` 1, `uking_emission_color` 206): indirect-distorted
+    /// 16×64 color-ramp LUT (`_a0`) + Fresnel rim glow + depth-cooled crust mask (`_e0`)
+    /// emitting directly into scene HDR (`const_value3 = 12.0`).
+    Lava,
 }
 
 /// How a texture coordinate set is made in the vertex shader

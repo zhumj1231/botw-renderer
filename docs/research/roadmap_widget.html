@@ -138,35 +138,38 @@
 </head>
 <body>
   <div class="hdr">
-    <div class="title">BotW Wii U 渲染等价研究 · Phase 2 新三组野外对拍（水体 × 2 + 雨林落日）</div>
-    <div class="badge">✓ Phase 2 3/3 全部目检验收通过！Water 1 · Water 2 · Faron Sunset 圆满收官</div>
+    <div class="title">BotW Wii U 渲染等价研究 · Phase 3 极端子系统（火山岩浆 · 沙漠 · 半室内）</div>
+    <div class="badge">▶ Phase 3 启动：V1-1 正在烘焙死亡之山 (remainsfire) 资产</div>
   </div>
 
   <div class="p1-strip">
-    <div><strong>✓ Phase 1 全部验收通过 (3/3)</strong> · 水体 ISA (`PS 24/140/25/141`) + 地形 `program9` detail (`e7c5d83`) 已合入</div>
+    <div><strong>✓ Phase 1 (3/3) + Phase 2 (3/3) 共 6 组 14 帧全部通过</strong> · 7 项原生默认开关已收拢 · 12 阶段 GPU 耗时画像完成</div>
     <div class="p1-pills">
-      <span class="pill">Snow 3.15 / 4.60 ✓</span>
-      <span class="pill">Tarrey 5.13 / 7.13 ✓</span>
-      <span class="pill">Hillside 8.64 / 6.91 ✓</span>
+      <span class="pill">Snow ✓</span>
+      <span class="pill">Tarrey ✓</span>
+      <span class="pill">Hillside ✓</span>
+      <span class="pill">Faron ✓</span>
+      <span class="pill">Water 1 ✓</span>
+      <span class="pill">Water 2 ✓</span>
     </div>
   </div>
 
   <div class="bars">
     <div class="bar-card">
-      <div class="bar-top"><strong>Water 1 (8699/9648/10525)</strong><span>100% ✓</span></div>
-      <div class="track"><div class="fill w1" style="width:100%"></div></div>
+      <div class="bar-top"><strong>Volcano Lava (8554/27761/35432)</strong><span>60%</span></div>
+      <div class="track"><div class="fill faron" style="width:60%"></div></div>
     </div>
     <div class="bar-card">
-      <div class="bar-top"><strong>Water 2 (13531/18691/31913)</strong><span>100% ✓</span></div>
-      <div class="track"><div class="fill w2" style="width:100%"></div></div>
+      <div class="bar-top"><strong>Gerudo Desert (6帧已归档)</strong><span>15%</span></div>
+      <div class="track"><div class="fill w1" style="width:15%"></div></div>
     </div>
     <div class="bar-card">
-      <div class="bar-top"><strong>Faron Sunset (64593/67728)</strong><span>100% ✓</span></div>
-      <div class="track"><div class="fill faron" style="width:100%"></div></div>
+      <div class="bar-top"><strong>Shelter / Forest (待抓帧)</strong><span>0%</span></div>
+      <div class="track"><div class="fill w2" style="width:0%"></div></div>
     </div>
     <div class="bar-card">
-      <div class="bar-top"><strong>Phase 2 总体 (3/3)</strong><span>100% ✓</span></div>
-      <div class="track"><div class="fill total" style="width:100%"></div></div>
+      <div class="bar-top"><strong>Phase 3 总体 (0/3)</strong><span>25%</span></div>
+      <div class="track"><div class="fill total" style="width:25%"></div></div>
     </div>
   </div>
 
@@ -184,138 +187,138 @@
         </marker>
       </defs>
 
-      <!-- Lane 1: Water 1 -->
-      <rect x="8" y="10" width="864" height="122" rx="8" fill="#0f1b2e" stroke="#0ea5e9" stroke-opacity="0.45"/>
-      <text x="20" y="30" fill="#7dd3fc" font-size="11.5" font-weight="700">主线 P2-A · Water 1（8699 雷雨 / 9648 晴 / 10525 黄昏 · 海利亚湖东岸高机位）— 当前主线</text>
+      <!-- Lane 1: Volcano Lava -->
+      <rect x="8" y="10" width="864" height="122" rx="8" fill="#1c120d" stroke="#f97316" stroke-opacity="0.5"/>
+      <text x="20" y="30" fill="#fdba74" font-size="11.5" font-weight="700">主线 P3-A · Volcano Lava（8554 日 07:25 / 27761 暮 18:05 / 35432 夜 22:21 · 死亡之山岩浆瀑布与高 HDR Bloom）— 当前主线</text>
 
       <line x1="152" y1="82" x2="174" y2="82" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-ok)"/>
       <line x1="312" y1="82" x2="334" y2="82" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-ok)"/>
-      <line x1="484" y1="82" x2="506" y2="82" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-now)"/>
-      <line x1="656" y1="82" x2="678" y2="82" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+      <line x1="504" y1="82" x2="526" y2="82" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-ok)"/>
+      <line x1="676" y1="82" x2="698" y2="82" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-now)"/>
       <line x1="766" y1="82" x2="778" y2="82" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
 
       <g transform="translate(20,44)">
         <rect width="132" height="76" rx="8" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="9" y="20" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ W1-0 · 相机与烘焙</text>
-        <text x="9" y="37" fill="#d1fae5" font-size="9.5">lake_hylia 1500m</text>
-        <text x="9" y="52" fill="#a7f3d0" font-size="9.5">376.5, 94.7, 2831.0</text>
-        <text x="9" y="66" fill="#6ee7b7" font-size="9">3份 cloud-state 导出</text>
+        <text x="9" y="20" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ V1-0 · 相机与烘焙</text>
+        <text x="9" y="37" fill="#d1fae5" font-size="9.5">remainsfire 1200m</text>
+        <text x="9" y="52" fill="#a7f3d0" font-size="9.5">0.0000 机位漂移</text>
+        <text x="9" y="66" fill="#6ee7b7" font-size="9">07:25 / 18:05 / 22:21</text>
       </g>
 
       <g transform="translate(178,44)">
         <rect width="134" height="76" rx="8" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="9" y="20" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ W1-1 · 首版基线</text>
-        <text x="9" y="37" fill="#d1fae5" font-size="9.5">8699 雷雨: 12.09</text>
-        <text x="9" y="52" fill="#a7f3d0" font-size="9.5">9648 晴: 20.32</text>
-        <text x="9" y="66" fill="#6ee7b7" font-size="9">10525 黄昏: 17.10</text>
+        <text x="9" y="20" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ V1-1 · 首版基线</text>
+        <text x="9" y="37" fill="#d1fae5" font-size="9.5">8554 日: 31.85</text>
+        <text x="9" y="52" fill="#a7f3d0" font-size="9.5">27761 暮: 28.02</text>
+        <text x="9" y="66" fill="#6ee7b7" font-size="9">35432 夜: 44.77 (暗壳)</text>
       </g>
 
       <g transform="translate(338,44)">
-        <rect width="146" height="76" rx="8" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="9" y="20" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ W1-2 · 时刻与雷雨</text>
-        <text x="9" y="37" fill="#d1fae5" font-size="9.5">精确时刻 16:32/17:01</text>
-        <text x="9" y="52" fill="#a7f3d0" font-size="9.5">thunderrain+nofb: 10.14</text>
-        <text x="9" y="66" fill="#6ee7b7" font-size="9">锁定湿度为高杠杆项</text>
+        <rect width="166" height="76" rx="8" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
+        <text x="9" y="20" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ V1-2 · XluKind::Lava</text>
+        <text x="9" y="37" fill="#d1fae5" font-size="9.5">8554: 22.45 · 27761: 21.24</text>
+        <text x="9" y="52" fill="#a7f3d0" font-size="9.5">35432: 44.77→24.31 (-20.5)</text>
+        <text x="9" y="66" fill="#6ee7b7" font-size="9">16×64 LUT + 深度结壳×12</text>
       </g>
 
-      <g transform="translate(510,44)">
-        <rect width="146" height="76" rx="8" fill="#064e3b" stroke="#10b981" stroke-width="1.6"/>
-        <text x="9" y="20" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ W1-3 · 水体逐pass审计</text>
-        <text x="9" y="37" fill="#d1fae5" font-size="9.5">Look 16.w: 31.7/31.5/27.9</text>
-        <text x="9" y="52" fill="#a7f3d0" font-size="9.5">8699: 9.51 / 9648: 20.36</text>
-        <text x="9" y="66" fill="#6ee7b7" font-size="9">定位透射过亮+glint尖峰</text>
+      <g transform="translate(530,44)">
+        <rect width="146" height="76" rx="8" fill="#451a03" stroke="#f59e0b" stroke-width="2"/>
+        <text x="9" y="20" fill="#fde68a" font-size="10.5" font-weight="700">▶ V1-3 · 辉光与热浪</text>
+        <text x="9" y="37" fill="#fef3c7" font-size="9.5">已定位 E9835 烟雾(+0.038R)</text>
+        <text x="9" y="52" fill="#fcd34d" font-size="9.5">Cubemap -Y 暖光 / 池缝</text>
+        <text x="9" y="66" fill="#fbbf24" font-size="9">鲁达尼亚 delete-flag</text>
       </g>
 
-      <g transform="translate(682,44)">
-        <rect width="84" height="76" rx="8" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="8" y="22" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ W1-4</text>
-        <text x="8" y="40" fill="#d1fae5" font-size="9.5">8699 6.98</text>
-        <text x="8" y="56" fill="#6ee7b7" font-size="9">10525 10.93</text>
+      <g transform="translate(702,44)">
+        <rect width="64" height="76" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
+        <text x="8" y="26" fill="#cbd5e1" font-size="10" font-weight="700">○ V1-4</text>
+        <text x="8" y="44" fill="#94a3b8" font-size="9">3帧收口</text>
+        <text x="8" y="58" fill="#64748b" font-size="9">复验</text>
       </g>
 
       <g transform="translate(782,44)">
-        <rect width="80" height="76" rx="8" fill="#064e3b" stroke="#10b981" stroke-width="1.8"/>
-        <text x="9" y="26" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ P2 2/3</text>
-        <text x="9" y="44" fill="#d1fae5" font-size="9.5">Water 1</text>
-        <text x="9" y="60" fill="#6ee7b7" font-size="9">目检通过</text>
+        <rect width="80" height="76" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-dasharray="4 3" stroke-width="1.6"/>
+        <text x="9" y="26" fill="#7dd3fc" font-size="10.5" font-weight="700">◎ P3 1/3</text>
+        <text x="9" y="44" fill="#cbd5e1" font-size="9.5">Volcano</text>
+        <text x="9" y="60" fill="#94a3b8" font-size="9">视觉验收</text>
       </g>
 
-      <!-- Lane 2: Water 2 -->
-      <rect x="8" y="144" width="864" height="102" rx="8" fill="#12172b" stroke="#6366f1" stroke-opacity="0.4"/>
-      <text x="20" y="164" fill="#a5b4fc" font-size="11.5" font-weight="700">主线 P2-B · Water 2（13531 晚霞 / 18691 夜 / 31913 黎明暴雨 · 海利亚大桥掠射反射与涉水折射）</text>
+      <!-- Lane 2: Gerudo Desert -->
+      <rect x="8" y="144" width="864" height="102" rx="8" fill="#1b1610" stroke="#eab308" stroke-opacity="0.4"/>
+      <text x="20" y="164" fill="#fde047" font-size="11.5" font-weight="700">主线 P3-B · Gerudo Desert（desert1: 50622 黎明 / 56238 晨雾 / 64666 正午热浪 · desert2: 75536 / 79606 / 85164）</text>
 
       <line x1="170" y1="204" x2="196" y2="204" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-ok)"/>
-      <line x1="362" y1="204" x2="388" y2="204" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-ok)"/>
-      <line x1="564" y1="204" x2="590" y2="204" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-now)"/>
+      <line x1="362" y1="204" x2="388" y2="204" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+      <line x1="564" y1="204" x2="590" y2="204" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
       <line x1="756" y1="204" x2="778" y2="204" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
 
       <g transform="translate(20,176)">
         <rect width="150" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ W2-0 · 相机与参数</text>
-        <text x="8" y="35" fill="#d1fae5" font-size="9.5">lake_hylia + SRT相位</text>
-        <text x="8" y="48" fill="#6ee7b7" font-size="9">湿度 4.1/8.1/23.7%</text>
+        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ D1-0 · 抓帧与分拣</text>
+        <text x="8" y="35" fill="#d1fae5" font-size="9.5">desert1 (3) + desert2 (3)</text>
+        <text x="8" y="48" fill="#6ee7b7" font-size="9">含 64666 热浪海市蜃楼</text>
       </g>
       <g transform="translate(200,176)">
-        <rect width="162" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ W2-1/2 · 精确基线</text>
-        <text x="8" y="35" fill="#d1fae5" font-size="9.5">13531: 20.1→15.95</text>
-        <text x="8" y="48" fill="#6ee7b7" font-size="9">18691: 7.61 · 31913: 6.52</text>
+        <rect width="162" height="56" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
+        <text x="8" y="19" fill="#cbd5e1" font-size="10.5" font-weight="700">○ D1-1 · 相机与基线</text>
+        <text x="8" y="35" fill="#94a3b8" font-size="9.5">烘焙格鲁德沙漠区块</text>
+        <text x="8" y="48" fill="#64748b" font-size="9">沙丘波纹 + 强雾效基线</text>
       </g>
       <g transform="translate(392,176)">
-        <rect width="172" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ W2-3 · 夜/雨双帧收口</text>
-        <text x="8" y="35" fill="#d1fae5" font-size="9.5">18691 去nofb: 6.62 (53%)</text>
-        <text x="8" y="48" fill="#6ee7b7" font-size="9">31913 雨: 6.52 (32%)</text>
+        <rect width="172" height="56" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
+        <text x="8" y="19" fill="#cbd5e1" font-size="10.5" font-weight="700">○ D1-2 · 热浪扭曲审计</text>
+        <text x="8" y="35" fill="#94a3b8" font-size="9.5">64666 Heat Haze 屏幕后处理</text>
+        <text x="8" y="48" fill="#64748b" font-size="9">远景空气折射波浪复现</text>
       </g>
       <g transform="translate(594,176)">
-        <rect width="162" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ W2-4 · PS28 树冠修复</text>
-        <text x="8" y="35" fill="#d1fae5" font-size="9.5">18691: 6.04 (55%) · 13531: 14.60</text>
-        <text x="8" y="48" fill="#6ee7b7" font-size="9">31913: 6.68 · 待最终目检</text>
+        <rect width="162" height="56" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
+        <text x="8" y="19" fill="#cbd5e1" font-size="10.5" font-weight="700">○ D1-3 · 日夜收口</text>
+        <text x="8" y="35" fill="#94a3b8" font-size="9.5">desert1/2 6帧全段验证</text>
+        <text x="8" y="48" fill="#64748b" font-size="9">强逆光 + 沙漠月夜</text>
       </g>
       <g transform="translate(782,176)">
-        <rect width="80" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.8"/>
-        <text x="9" y="25" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ P2 3/3</text>
-        <text x="9" y="42" fill="#6ee7b7" font-size="9">Water 2 通过</text>
+        <rect width="80" height="56" rx="7" fill="#1e293b" stroke="#38bdf8" stroke-dasharray="4 3" stroke-width="1.6"/>
+        <text x="9" y="25" fill="#7dd3fc" font-size="10.5" font-weight="700">◎ P3 2/3</text>
+        <text x="9" y="42" fill="#94a3b8" font-size="9">Desert 验收</text>
       </g>
 
-      <!-- Lane 3: Faron Sunset -->
-      <rect x="8" y="258" width="864" height="102" rx="8" fill="#1b1610" stroke="#f59e0b" stroke-opacity="0.35"/>
-      <text x="20" y="278" fill="#fcd34d" font-size="11.5" font-weight="700">主线 P2-C · Faron Sunset（64593 雨中日落 / 67728 雨中暮色 · 热带雨林气候 + 强逆光 Bloom + 树干雨痕）</text>
+      <!-- Lane 3: Shelter / Forest -->
+      <rect x="8" y="258" width="864" height="102" rx="8" fill="#0f1b16" stroke="#10b981" stroke-opacity="0.35"/>
+      <text x="20" y="278" fill="#6ee7b7" font-size="11.5" font-weight="700">主线 P3-C · Shelter / Korok Forest（待抓帧 · 室内外避雨遮蔽、林间体积雾与局部点光源）</text>
 
-      <line x1="170" y1="318" x2="196" y2="318" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-ok)"/>
-      <line x1="362" y1="318" x2="388" y2="318" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-now)"/>
+      <line x1="170" y1="318" x2="196" y2="318" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+      <line x1="362" y1="318" x2="388" y2="318" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
       <line x1="564" y1="318" x2="590" y2="318" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
       <line x1="756" y1="318" x2="778" y2="318" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
 
       <g transform="translate(20,290)">
-        <rect width="150" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ F1-0 · 相机与烘焙</text>
-        <text x="8" y="35" fill="#d1fae5" font-size="9.5">tower14 1200m (135s)</text>
-        <text x="8" y="48" fill="#6ee7b7" font-size="9">18:54/20:39 · 湿度36/43%</text>
+        <rect width="150" height="56" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
+        <text x="8" y="19" fill="#cbd5e1" font-size="10.5" font-weight="700">○ S1-0 · 抓帧与选点</text>
+        <text x="8" y="35" fill="#94a3b8" font-size="9.5">驿站檐下 / 迷雾森林</text>
+        <text x="8" y="48" fill="#64748b" font-size="9">晴雨/篝火点光对照</text>
       </g>
       <g transform="translate(200,290)">
-        <rect width="162" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ F1-1 · 太阳雨基线</text>
-        <text x="8" y="35" fill="#d1fae5" font-size="9.5">锁定 blueskyrain!</text>
-        <text x="8" y="48" fill="#6ee7b7" font-size="9">64593: 19.63 · 67728: 11.00</text>
+        <rect width="162" height="56" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
+        <text x="8" y="19" fill="#cbd5e1" font-size="10.5" font-weight="700">○ S1-1 · 避雨遮蔽与基线</text>
+        <text x="8" y="35" fill="#94a3b8" font-size="9.5">屋檐干湿分界 / 遮蔽图</text>
+        <text x="8" y="48" fill="#64748b" font-size="9">体积雾与点光源基线</text>
       </g>
       <g transform="translate(392,290)">
-        <rect width="172" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ F1-2 · 光晕/苔藓/叶背</text>
-        <text x="8" y="35" fill="#d1fae5" font-size="9.5">棕榈叶泛白 &amp; 接缝全消</text>
-        <text x="8" y="48" fill="#6ee7b7" font-size="9">67728: 8.83 · trunk 3.72</text>
+        <rect width="172" height="56" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
+        <text x="8" y="19" fill="#cbd5e1" font-size="10.5" font-weight="700">○ S1-2 · 局部光照与雾</text>
+        <text x="8" y="35" fill="#94a3b8" font-size="9.5">LocalLight / 迷雾透射</text>
+        <text x="8" y="48" fill="#64748b" font-size="9">室内外过渡对齐</text>
       </g>
       <g transform="translate(594,290)">
-        <rect width="162" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ F1-3 · 收口复验</text>
-        <text x="8" y="35" fill="#d1fae5" font-size="9.5">64593/67728 双帧通过</text>
-        <text x="8" y="48" fill="#6ee7b7" font-size="9">209/209 单测零回归</text>
+        <rect width="162" height="56" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
+        <text x="8" y="19" fill="#cbd5e1" font-size="10.5" font-weight="700">○ S1-3 · 收口与文档</text>
+        <text x="8" y="35" fill="#94a3b8" font-size="9.5">Phase 3 总结 + Web Lab</text>
+        <text x="8" y="48" fill="#64748b" font-size="9">全回归单测验证</text>
       </g>
       <g transform="translate(782,290)">
-        <rect width="80" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="2"/>
-        <text x="9" y="25" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ P2 1/3</text>
-        <text x="9" y="42" fill="#6ee7b7" font-size="9">Faron 通过</text>
+        <rect width="80" height="56" rx="7" fill="#1e293b" stroke="#38bdf8" stroke-dasharray="4 3" stroke-width="1.6"/>
+        <text x="9" y="25" fill="#7dd3fc" font-size="10.5" font-weight="700">◎ P3 3/3</text>
+        <text x="9" y="42" fill="#94a3b8" font-size="9">全段收官</text>
       </g>
     </svg>
   </div>

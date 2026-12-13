@@ -33,8 +33,9 @@
     forward_io::{Vertex, VertexOutput, FragmentOutput},
     pbr_functions::main_pass_post_lighting_processing,
 }
-#import botw::look::{read_look_at, authored_height_fog_look, sky_cover, water_wetness_at}
+#import botw::look::{read_look_at, authored_height_fog_look, sky_cover, water_wetness_at, apply_haze}
 #import botw::clouds::CloudParams
+#import botw::deferred_light::cube_at
 #import botw::field_water::{WaterPixel, field_water, scene_behind, scene_distance, unpack_normal}
 
 // `ModelWaterParams::kind` (asset_format::xlu::XluKind).
@@ -45,6 +46,7 @@ const REFRACTING_GLASS: u32 = 4u;
 const WATERFALL: u32 = 5u;
 const WATERFALL_SQUARED_ALPHA: u32 = 6u;
 const WATERFALL_MIXED: u32 = 7u;
+const LAVA: u32 = 8u;
 
 struct ModelWaterParams {
     // x: the family (constants above), y: unused, z: the glint's weather
@@ -253,6 +255,40 @@ fn fragment(
     let sample_n0_1 = n0(tc1);
     let sample_e0_1 = e0(tc1);
     let sample_t0 = t0(tc1);
+
+    if kind == LAVA {
+        // Native Death Mountain lava (frame35432 EID 8748 / 8751, Mt_LavaFall / Mt_Lava_C*):
+        // indirect-distorted 16x64 ramp LUT (_a0), Fresnel rim glow, depth-cooled crust mask (_e0),
+        // emitting directly into scene HDR (const_value3 = 12.0).
+        let tc2 = texcoord(2u, uv, uv_b, world);
+        let nrm_ind = sample_s0_1.xy;
+        let ind0 = n0(tc0 + nrm_ind * indirect(1u)).xy;
+        let ind1 = n0(tc3).xy;
+        let ramp = a0(ind0 * indirect(2u) + ind1 * indirect(3u)).rgb;
+        let emm = e0(tc2 + nrm_ind * indirect(4u)).rgb;
+        let n_ts = unpack_normal(s0(tc3).xy);
+        let world_n = normalize(to_world(vec3(n_ts, sqrt(1.0 - saturate(dot(n_ts, n_ts)))), normal, tangent));
+        let depth_behind = max(view_position.z + scene_distance(straight), 0.0);
+        let edge_d = value(5u) + depth_behind;
+        let edge_cool = (1.0 - saturate(params.color[3].rgb * edge_d)) * 4.0;
+        let vtx_cool = value(4u) * (1.0 - vertex_color.r);
+        let crust_weight = vec3(value(2u)) + edge_cool + vec3(vtx_cool);
+        let base_col = ramp * params.color[2].rgb;
+        let fresnel = clamped_pow(saturate(1.0 + dot(to_pixel, world_n)), value(6u));
+        let col = base_col + fresnel * params.color[1].rgb;
+        let mask_val = emm + value(1u) * col.r;
+        let crust = saturate(crust_weight * mask_val);
+        let emission = value(3u) * col * (1.0 - crust);
+        let crust_albedo = emm * params.color[4].rgb;
+        let look = authored_height_fog_look(look_texture, read_look_at(look_texture, world), world);
+        let through = apply_haze(look, vec3<f32>(1.0), world, to_pixel)
+            - apply_haze(look, vec3<f32>(0.0), world, to_pixel);
+        let lit = crust_albedo * cube_at(world_n, 3.0) + emission * through;
+        let color = apply_haze(look, lit, world, to_pixel);
+        var out: FragmentOutput;
+        out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(color, 1.0));
+        return out;
+    }
 
     var pixel: WaterPixel;
     // The vertex alpha the blended programs mix their outputs by (1: none).

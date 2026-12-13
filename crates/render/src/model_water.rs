@@ -108,6 +108,7 @@ impl ModelWaterParams {
             XluKind::Waterfall => 5.0,
             XluKind::WaterfallSquaredAlpha => 6.0,
             XluKind::WaterfallMixed => 7.0,
+            XluKind::Lava => 8.0,
         };
         let mut params = Self {
             surface: Vec4::new(kind, 0.0, 1.0, 1.0),

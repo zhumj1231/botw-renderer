@@ -833,9 +833,20 @@ fn spawn_object(
                         object.spawn((
                             Mesh3d((*mesh).clone()),
                             MeshMaterial3d(water.clone()),
-                            visible,
+                            visible.clone(),
                             NotShadowCaster,
                         ));
+                        if part.in_cube_map
+                            && let Some(cube) = &part.cube_material
+                        {
+                            object.spawn((
+                                Mesh3d((*mesh).clone()),
+                                MeshMaterial3d(cube.clone()),
+                                visible,
+                                NotShadowCaster,
+                                RenderLayers::layer(crate::cubemap::CUBE_LAYER),
+                            ));
+                        }
                         continue;
                     }
                     let mut lod = object.spawn((
