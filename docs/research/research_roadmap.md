@@ -179,7 +179,16 @@
     - 复用 `shelter` 资产完成 `thunder-t1-1` 双帧几何对齐基线（`--freeze-animation` 无闪光态 MAE `80.23 / 74.61`）。
     - RenderDoc 实证闪电峰值定向光：`176464`（左劈）`[6.56, 9.46, 14.35]`（`14.51×`）、`177360`（右劈）`[7.53, 10.86, 16.47]`（`16.65×`），两帧共享精确蓝白电光色度 **`[0.452, 0.652, 0.989]`** 与固定 **`30.96°` 仰角**（`y = -0.5145`），`rain_ratio = 0.8`、`air_moisture = 30.0%`。
     - 新增 `--lightning-flash` / `--lightning-strike` 后，`thunder-t1-2` / `t1-3` MAE 从 `80.23 / 74.61` 降至 **`36.42 / 36.13`**（地形湿滑高光与投影方向已对齐），**但视觉未通过**：① **闪电本体**：`Lightning_1` 在当前 `particles.wgsl` 仅呈暗淡青色虚线点，缺失原生炽白-淡蓝分支闪电树与雷云亮晕（`SI-EFX-37`）；② **雷暴低空雨雾全缺**：原生贴地/山脊/神庙底部大量半透明雨雾水汽粒子未渲染（`SI-WTH-22` / `SI-WLD-06`）；③ 激活态神庙蓝光属运行时存档材质动画，夜空星空未随 `flash` 隐藏。
-  - [ ] **▶ Phase 3 收尾**：`Desert` ✓ / `Shelter` ✓ / `KorokForest` ✓ 已验收；`Fire` / `Thunder` 机制与常数已实证、粒子与雨雾视觉缺口已明确登记；当前收口 **`Volcano V1-3`**。
+  - [ ] **▶ Phase 3 收尾**：`Desert` ✓ / `Shelter` ✓ / `KorokForest` ✓ 已验收；`Volcano` 完成 `volcano-v1-8`（`20.72 / 19.64 / 22.03`）；`Fire` / `Thunder` / 火山半分辨率热烟雾统一立项至 **Phase 4 粒子专题**。
+
+### ★ Phase 4（立项）：半分辨率粒子管线与自定义粒子着色器专题
+- [ ] **P4-1 · 半分辨率 `640×360` 粒子缓冲与上采样合成（`SI-EFX-38`）**：
+  - 在 Bevy render graph 新增独立的 `640×360 R16G16B16A16_FLOAT` 半分辨率粒子目标，按原版 `draw_path = 7/8` 分流高填充率粒子并做双线性/深度感知上采样合成进主 HDR 过 Bloom。
+  - **预期收益**：解决火山火星边缘偏硬（`EnvFireArea_Lv2` `Fast`）、火山热烟雾 `EnvFireArea_Lv2` `Fire`（`EID 9835`）覆盖与 Bloom 光晕、以及火焰/雷暴雨雾柔和过渡。
+- [ ] **P4-2 · `SI-EFX-37` 自定义粒子着色器解码（`eft-shaders.md` Open #7）**：
+  - 解码 `Chemical_Fire_Grass`（`custom_shader 3, F1=0x8040`, `pixel_program 205b77ad...`）的双路噪声 UV 扭曲与 Alpha 侵蚀溶解，补齐明黄-亮橙舌状火焰；
+  - 解码 `Lightning_1..6`（`pixel_program 48422263...`）与 `SkyLightning` 的分支闪电树与雷云亮晕；
+  - 解码雷暴低空雨雾（`thunder/176464` 黄圈贴地水雾 / `FieldHaze` 激活条件 `SI-WTH-22`）。
 
 ## 仓库渲染器 vs. Wii U 原版已知架构差异清单
 
@@ -192,4 +201,5 @@
 | **`SI-SKY-11` / 云与天气历史状态** | 连续运行态：`wiiu-cloud-state` 实时云团位置、云影相位、`rain_ratio` 渐变过渡（如 `205282 = 0.725`）、雨后 Bloom 历史 | 单帧快照：默认云团与云影偏移、离散天气档位（`bluesky`/`rain`/`heavyrain` 等） | 晴空云量分布、山脚云影位置、雨天过渡态雾浓淡与原版单帧快照可能不同（如 `56238`/`79606`/`194151`/`205282`） |
 | **`SI-VOL-03` · 室内体积遮罩 (`uking_inner_material`)** | `InsideMat__Mt_Inside` 等网格写入室内遮罩通道驱动 `hemi_inner` / 室内雾隔离 | `bake` 已过滤 `uking_inner_material = 1` 避免封死门窗，但尚未实现独立室内遮罩 pass | 半室内极暗角落的 `hemi_inner` / 室内雾与原版仍有轻微差异 |
 | **`SI-WLD-06` · 运行时动态对象与随机粒子** | 含 Link、动态 NPC/动物/敌人、随机飘散的 `FieldHaze_Plus`/火山烟雾粒子、远距超烘焙半径山体 | 静态场景烘焙（`--radius 1200–1500 m`），默认不含 Link 与随机风吹粒子 | 抓帧边缘超半径远山（如 `50622` 极右山脊）、火山夜峰烟雾暖晕（`35432 E9835`）、雷暴贴地雨雾粒子（`176464`）、焦草与神庙激活态蓝光与原版存在内容差异 |
-| **`SI-EFX-37` · 火焰与闪电自定义粒子着色器** | `Chemical_Fire_Grass`（`custom_shader 3, F1=0x8040`）用双路噪声 UV 扭曲 + Alpha 侵蚀溶解输出 `[3.34, 0.43, 0.11]` HDR 舌状火焰；`Lightning_1..6` 绘制炽白-淡蓝分支闪电树与雷云亮晕 | `particles.wgsl` 仅补齐 `F1 & 0x40` 跳过漫反射光分支，未解码 `0x8040` 侵蚀溶解与闪电束着色/混合路径 | `--fire-probe` 火焰呈锐角三角形轮廓、`--lightning-strike` 仅呈暗淡青色虚线点，`fire/112649` 与 `thunder/176464/177360` 视觉未通过等价验收 |
+| **`SI-EFX-37` · 火焰与闪电自定义粒子着色器** | `Chemical_Fire_Grass`（`custom_shader 3, F1=0x8040`）用双路噪声 UV 扭曲 + Alpha 侵蚀溶解输出 `[3.34, 0.43, 0.11]` HDR 舌状火焰；`Lightning_1..6` 绘制炽白-淡蓝分支闪电树与雷云亮晕 | `particles.wgsl` 仅补齐 `F1 & 0x240` 跳过漫反射光分支，未解码 `0x8040` 侵蚀溶解与闪电束着色/混合路径 | `--fire-probe` 火焰呈锐角三角形轮廓、`--lightning-strike` 仅呈暗淡青色虚线点，`fire/112649` 与 `thunder/176464/177360` 视觉未通过等价验收（归入 Phase 4） |
+| **`SI-EFX-38` · 半分辨率 `640×360` 粒子缓冲与上采样合成** | `draw_path = 7/8` 高填充率粒子（火焰 `EID 11817`、火山烟雾/火星 `EID 9835`、雷暴雨雾）先画进 `640×360` 半分辨率 HDR 缓冲再双线性上采样合成过 Bloom | 全分辨率 `1280×720` 直画所有粒子，无独立半分辨率粒子缓冲与合成 pass | 火山火星边缘偏硬、火山热烟雾 `EnvFireArea_Lv2 Fire` 暖红柔晕弱于原版 `35432`（`rock_peak` 仍差 ~18 R；归入 Phase 4） |

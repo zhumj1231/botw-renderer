@@ -1,6 +1,22 @@
 # BOTW renderer research handoff
 
-## Current checkpoint • 2026-12-12 • **Phase 2 ALL ACCEPTED (`3/3`)!** · Water 1 (`3/3`) · Water 2 (`3/3`) · Faron Sunset (`3/3`)
+## Current checkpoint • 2026-12-13 • **Phase 3 Core Done (`Desert ✓` · `Shelter ✓` · `KorokForest ✓` · `Volcano v1-8` · `Fire/Thunder` gaps logged → Phase 4)**
+
+Use the tip of `rendering_deep_dive` (9 local commits ahead of `4095759`, `render` 211/211 + `bake` 28/28 + `botw-formats` 20/20 unit tests passing):
+- **Phase 3 Accepted Suites**:
+  - **Gerudo Desert** (`desert1` 3 frames + `desert2` 3 frames + native `postfx/heat_haze.{rs,wgsl}` Heat Haze Mirage): **✓ ACCEPTED**.
+  - **Shelter** (`riversidehatago` 4 frames `194151 / 205282 / 211667 / 221507`, `FOV = 55°`, `uking_inner_material == "1"` indoor mask filter + generalized `_Po_`/`_Li_` point-light locator bake): **`11.59 / 11.10 / 11.48 / 9.45` MAE — ✓ ACCEPTED**.
+  - **KorokForest** (`cokiri` 3 frames `122257 / 125149 / 127821`, full-game `DifUse` fixed light direction `palette_set_light_dirs` wired in `asset-format`/`botw-formats`/`daynight.rs`): **`14.05 / 10.70 / 12.35` MAE — ✓ ACCEPTED**.
+- **Volcano (`remainsfire` `8554 / 27761 / 35432`, `volcano-v1-8`)**:
+  - Native `XluKind::Lava` shader (`model_water.wgsl`), opaque emissive cubemap proxy for `XluKind::Lava` (`models.rs`), `EldinClimateLv1/2 → "濃度:火粉"` + `EnvFireArea_*` warmup (`elink.rs`), and `particles.wgsl` `F1 & 0x240` emissive fire/sparks skip diffuse light: **`20.72 / 19.64 / 22.03` MAE** (`35432 <=4: 12.58%`, `rock_peak 14.69`).
+  - Remaining gaps explicitly logged for **Phase 4**: half-res `640×360` particle buffer (`SI-EFX-38` — sharper ember edges & weaker `EnvFireArea_Lv2 Fire` smoke veil on `35432` peak), `lava_pool` `x=780` seam, `RemainsFire` runtime quest visibility (`SI-WLD-06`).
+- **Fire (`dungeon102` `112649 / 112780`) & Thunder (`riversidehatago` `176464 / 177360`) — Mechanisms Verified, Visual Gaps Logged for Phase 4 (`SI-EFX-37` / `SI-EFX-38`)**:
+  - Added `--fire-probe`, `--lightning-flash`, `--lightning-strike` debug triggers (`thunder` MAE `80.23/74.61 → 36.42/36.13`; `fire 112649` `13.99 → 13.64`).
+  - Explicitly marked **not visually passed**: `Chemical_Fire_Grass` (`0x8040`) noise UV erosion, `Lightning_1..6` branching bolt rendering, and thunderstorm low-altitude rain mist (`FieldHaze`) are queued in **Phase 4**.
+
+Older checkpoints below describe prior work.
+
+## Prior checkpoint • 2026-12-12 • **Phase 2 ALL ACCEPTED (`3/3`)!** · Water 1 (`3/3`) · Water 2 (`3/3`) · Faron Sunset (`3/3`)
 
 Use the tip of `rendering_deep_dive` (`b44fc32` + Phase 2 `3/3` acceptance).
 Phase 1 passed its three historical pairs (`3/3`). **Phase 2 has now passed all three new field suites (`3/3` — Faron Sunset + Water 1 + Water 2 all visually accepted on RTX 4080!)** with 209/209 `render` unit tests passing.
