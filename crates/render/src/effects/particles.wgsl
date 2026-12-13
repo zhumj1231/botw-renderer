@@ -1195,9 +1195,10 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
     // its sky up and down by the height on screen (the game takes it per
     // vertex), then the scene's fog.
     // Emitters with F1 & 0x40 (Chemical_Fire, Chemical_Fire_Grass, Fire_Loop, ...)
-    // are self-illuminated HDR fire/emissive emitters and skip scene diffuse lighting.
+    // or F1 & 0x200 (EnvFireArea_Lv1/Lv2 volcanic sparks, CylinderLight, Star)
+    // are self-illuminated HDR emissive emitters and skip scene diffuse lighting.
     if draw.shape.y == 3u {
-        if (dyn.count.w & 0x40u) == 0u {
+        if (dyn.count.w & 0x240u) == 0u {
             var light = custom_light(in);
             // F1 & 0x1: plus the cube map's light along the normal,
             // `cus1[0x01C]·reserved[0x004]·cube(N, cus1[0x010])` (both cus1
