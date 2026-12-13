@@ -331,6 +331,16 @@ fn update_global_properties(
     if let Some(strength) = haze.0 {
         g.set("濃度:VFog", PropertyValue::Float(strength));
     }
+    if let Some(climate) = &climate {
+        let sparks = match climate.current {
+            13 => 0.5, // EldinClimateLv1
+            14 => 1.0, // EldinClimateLv2
+            _ => 0.0,
+        };
+        if sparks > 0.0 {
+            g.set("濃度:火粉", PropertyValue::Float(sparks));
+        }
+    }
     for name in [
         "濃度:砂嵐",
         "濃度:胞子",
@@ -681,7 +691,8 @@ impl Io<'_, '_, '_> {
             if self.user_name == "Camera" && file == asset_format::effects::RESIDENT {
                 match asset.set.as_ref() {
                     "FieldRain01" | "FieldRain01BlueSky" | "FieldRain02a"
-                    | "FieldRain02b" | "FieldSnow" | "FieldSnowHeavy" => {
+                    | "FieldRain02b" | "FieldSnow" | "FieldSnowHeavy"
+                    | "EnvFireArea_Lv1" | "EnvFireArea_Lv2" | "EnvFireArea_Lv2_Sub" => {
                         entity.insert(CameraWeatherEffect::Precipitation);
                     }
                     "VolumeMaskAdd01test" | "VolumeMaskFog01" => {
