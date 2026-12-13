@@ -48,6 +48,7 @@ use crate::{clouds::reduced::ReducedFrame, volume_mask::VolumeMaskTextures};
 pub(crate) mod haze_field;
 pub(crate) mod haze_live;
 mod haze_raster;
+mod heat_haze;
 mod overlay;
 
 const SHADER: Handle<Shader> = uuid_handle!("5b0e8c3a-2f47-4d19-9a6e-71c4d2e8b035");
@@ -81,9 +82,11 @@ impl Plugin for PostFxPlugin {
         load_internal_asset!(app, SHADER, "postfx.wgsl", Shader::from_wgsl);
         overlay::register_shader(app);
         haze_raster::register_shader(app);
+        heat_haze::register_shader(app);
         app.insert_resource(ToneChoice::from_env())
             .add_plugins((
                 ExtractComponentPlugin::<PostFx>::default(),
+                ExtractComponentPlugin::<heat_haze::HeatHazeParams>::default(),
                 UniformComponentPlugin::<PostFx>::default(),
             ))
             .add_systems(PostUpdate, update_postfx);
@@ -93,6 +96,7 @@ impl Plugin for PostFxPlugin {
         render_app
             .add_systems(RenderStartup, overlay::init)
             .add_systems(RenderStartup, haze_live::init)
+            .add_systems(RenderStartup, heat_haze::init)
             .add_systems(RenderStartup, init_pipelines)
             .add_systems(
                 Render,
@@ -265,15 +269,29 @@ impl PostFx {
 fn update_postfx(
     sky: Option<Res<Sky>>,
     environment: Option<Res<Environment>>,
+    climate: Option<Res<crate::climate::Climate>>,
+    clock: Option<Res<crate::daynight::TimeOfDay>>,
+    time: Option<Res<Time>>,
     choice: Res<ToneChoice>,
     mut commands: Commands,
-    mut cameras: Query<(Entity, Option<&mut PostFx>), crate::camera::MainCamera>,
+    mut cameras: Query<(Entity, Option<&mut PostFx>, Option<&Projection>), crate::camera::MainCamera>,
 ) {
     let Some(environment) = environment else {
         return;
     };
     let new = postfx(&environment, sky.as_deref(), *choice);
-    for (entity, current) in &mut cameras {
+    let climate_name = climate
+        .as_deref()
+        .and_then(|c| asset_format::eco::CLIMATES.get(c.current).copied());
+    let hours = clock.as_deref().map_or(12.0, |c| c.hours);
+    let strength = heat_haze::heat_haze_strength(climate_name, hours);
+    let deterministic = std::env::var_os("BOTW_DETERMINISTIC_CAPTURE").is_some();
+    let scroll_y = if deterministic {
+        heat_haze::DETERMINISTIC_SCROLL_Y
+    } else {
+        time.as_deref().map_or(0.0, |t| t.elapsed_secs() * 0.35)
+    };
+    for (entity, current, projection) in &mut cameras {
         match current {
             Some(mut current) => {
                 current.set_if_neq(new);
@@ -282,6 +300,18 @@ fn update_postfx(
                 commands.entity(entity).insert(new);
             }
         }
+        let near = match projection {
+            Some(Projection::Perspective(p)) => p.near,
+            _ => 1.0,
+        };
+        commands
+            .entity(entity)
+            .insert(heat_haze::HeatHazeParams(Vec4::new(
+                strength,
+                scroll_y,
+                16.0 / 9.0,
+                near,
+            )));
     }
 }
 
@@ -406,15 +436,21 @@ fn prepare_levels(
     mut commands: Commands,
     mut texture_cache: ResMut<TextureCache>,
     render_device: Res<RenderDevice>,
-    views: Query<(Entity, &ExtractedCamera), With<PostFx>>,
+    views: Query<(Entity, &ExtractedCamera, Option<&heat_haze::HeatHazeParams>), With<PostFx>>,
 ) {
-    for (entity, camera) in &views {
+    for (entity, camera, hh) in &views {
         let Some(frame) = camera.physical_viewport_size else {
             continue;
         };
         if frame.x < SMALLEST_FRAME || frame.y < SMALLEST_FRAME {
             commands.entity(entity).remove::<BloomLevels>();
+            commands.entity(entity).remove::<heat_haze::HeatHazeTargets>();
             continue;
+        }
+        if hh.is_some_and(|p| p.0.x > 0.0) {
+            heat_haze::prepare(&mut commands, entity, frame, &mut texture_cache, &render_device);
+        } else {
+            commands.entity(entity).remove::<heat_haze::HeatHazeTargets>();
         }
         let base = mask_size(frame);
         let audit = crate::capture::postfx_tone_audit_enabled();
@@ -498,8 +534,11 @@ fn game_postfx(
         Option<&ViewDepthTexture>,
         Option<&crate::terrain_gbuffer::Targets>,
         Option<&crate::terrain_gbuffer::PriorTargets>,
+        Option<&heat_haze::HeatHazeParams>,
+        Option<&heat_haze::HeatHazeTargets>,
     )>,
     pipelines: Res<PostFxPipelines>,
+    heat_haze_pipe: Option<Res<heat_haze::HeatHazePipeline>>,
     pipeline_cache: Res<PipelineCache>,
     uniforms: Res<ComponentUniforms<PostFx>>,
     overlay: Option<Res<overlay::OverlayReplay>>,
@@ -510,7 +549,7 @@ fn game_postfx(
     queue: Res<RenderQueue>,
     mut ctx: RenderContext,
 ) {
-    let (target, settings, uniform_index, levels, volume, depth, gbuffer, prior) =
+    let (target, settings, uniform_index, levels, volume, depth, gbuffer, prior, hh_params, hh_targets) =
         view.into_inner();
     let Some(uniform) = uniforms.binding() else {
         return;
@@ -596,6 +635,30 @@ fn game_postfx(
             )
         })
         .unwrap_or(post_process.source);
+    let scene = if let (Some(hh_pipe), Some(hh_p), Some(hh_t), Some(depth)) =
+        (heat_haze_pipe.as_deref(), hh_params, hh_targets, depth)
+        && hh_p.0.x > 0.0
+    {
+        let sz = target.main_texture().size();
+        let aspect = sz.width as f32 / sz.height.max(1) as f32;
+        let params = Vec4::new(hh_p.0.x, hh_p.0.y, aspect, hh_p.0.w);
+        let copy_bg = single(scene);
+        hh_pipe
+            .draw(
+                encoder,
+                &device,
+                &queue,
+                &pipeline_cache,
+                scene,
+                depth.view(),
+                hh_t,
+                (copy, &copy_bg, offset),
+                params,
+            )
+            .unwrap_or(scene)
+    } else {
+        scene
+    };
     let bloom = match levels {
         Some(levels) if bloom_on => {
             let view = |t: &CachedTexture| t.default_view.clone();
