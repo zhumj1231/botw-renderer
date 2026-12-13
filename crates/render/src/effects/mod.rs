@@ -268,6 +268,90 @@ pub(crate) fn install_authored_effect_probe(
     Ok(())
 }
 
+/// Debug/repro fire probe placed at an explicit world coordinate (`--fire-probe`).
+#[derive(Clone, Debug)]
+pub(crate) struct FireProbe {
+    pub position: Vec3,
+    pub scale: f32,
+    pub warm_ticks: i32,
+    pub set: String,
+}
+
+pub(crate) fn install_fire_probes(
+    app: &mut App,
+    probes: Vec<FireProbe>,
+    sampler: crate::heights::HeightSampler,
+) {
+    if probes.is_empty() {
+        return;
+    }
+    app.add_systems(Startup, move |mut commands: Commands| {
+        for (index, probe) in probes.iter().enumerate() {
+            let mut pos = probe.position;
+            if let Some(h) = sampler.height_at(pos.x, pos.z) {
+                pos.y = pos.y.max(h);
+            }
+            commands.spawn((
+                EffectSet {
+                    scale: probe.scale,
+                    ..EffectSet::new("GameResident", &probe.set)
+                },
+                Transform::from_translation(pos),
+                EffectProbeWarmup {
+                    ticks: probe.warm_ticks,
+                    scale_wave_age_frames: None,
+                    texture_scroll_age_frames: None,
+                    random_seed: Some(0xF1AE_0001u32.wrapping_add(index as u32)),
+                    random_state: None,
+                },
+                Visibility::Inherited,
+            ));
+        }
+    });
+}
+
+/// Debug/repro lightning bolt probe (`--lightning-strike`).
+#[derive(Clone, Debug)]
+pub(crate) struct LightningStrikeProbe {
+    pub position: Vec3,
+    pub scale: f32,
+    pub warm_ticks: i32,
+    pub set: String,
+}
+
+pub(crate) fn install_lightning_strike_probes(
+    app: &mut App,
+    probes: Vec<LightningStrikeProbe>,
+    sampler: crate::heights::HeightSampler,
+) {
+    if probes.is_empty() {
+        return;
+    }
+    app.add_systems(Startup, move |mut commands: Commands| {
+        for (index, probe) in probes.iter().enumerate() {
+            let mut pos = probe.position;
+            if let Some(h) = sampler.height_at(pos.x, pos.z) {
+                pos.y = pos.y.max(h);
+            }
+            commands.spawn((
+                EffectSet {
+                    scale: probe.scale,
+                    ..EffectSet::new("GameResident", &probe.set)
+                },
+                Transform::from_translation(pos),
+                EffectProbeWarmup {
+                    ticks: probe.warm_ticks,
+                    scale_wave_age_frames: None,
+                    texture_scroll_age_frames: None,
+                    random_seed: Some(0xB017_0001u32.wrapping_add(index as u32)),
+                    random_state: None,
+                },
+                Visibility::Inherited,
+            ));
+        }
+    });
+}
+
 /// Simulation and draw options shared by the two field-haze controls.
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct FieldHazePlusProbe {

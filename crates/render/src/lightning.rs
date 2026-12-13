@@ -16,14 +16,29 @@ use crate::climate::{Weather, chase};
 use crate::clouds::GlobalRandom;
 use crate::heights::HeightSampler;
 
+/// Forced debug/repro lightning peak flash (`--lightning-flash`): pins
+/// `flash = 1.0`, `flash_state = 2` and injects the native directional
+/// electric blue-white flash light (Wii U `thunder/176464` & `177360`:
+/// chromaticity `[0.452, 0.652, 0.989]`, elevation `30.96°`, peak `14.5–16.6×`).
+#[derive(Clone, Copy, Debug)]
+pub struct ForcedLightningFlash {
+    pub intensity: f32,
+    pub towards: Vec3,
+}
+
 pub struct LightningPlugin {
     pub sampler: HeightSampler,
+    pub forced_flash: Option<ForcedLightningFlash>,
 }
 
 impl Plugin for LightningPlugin {
     fn build(&self, app: &mut App) {
+        let forced = self.forced_flash;
         app.insert_resource(Lightning {
             sampler: Some(self.sampler.clone()),
+            forced_flash: forced,
+            flash: if forced.is_some() { 1.0 } else { 0.0 },
+            flash_state: if forced.is_some() { 2 } else { 0 },
             ..default()
         })
         .add_message::<LightningRequest>()
@@ -84,6 +99,7 @@ pub struct Lightning {
     flash_timer: f32,
     /// `+0x2f0`, 0–1.
     pub flash: f32,
+    pub forced_flash: Option<ForcedLightningFlash>,
     sampler: Option<HeightSampler>,
 }
 
@@ -176,6 +192,11 @@ fn update(
     };
     let (eye, forward) = (camera.translation(), camera.forward().as_vec3());
     let l = &mut *lightning;
+    if l.forced_flash.is_some() {
+        l.flash = 1.0;
+        l.flash_state = 2;
+        return;
+    }
     l.world_frames += frames;
     let enabled = matches!(weather.wanted, THUNDER_STORM | THUNDER_RAIN)
         && weather.transition >= 1.0

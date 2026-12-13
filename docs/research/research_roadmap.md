@@ -165,12 +165,14 @@
       - **`127821`（`22:00` 森林夜）**：`16.42 →` **`12.35` MAE**（`-4.08`，`deku_mid 10.97`，`mist_sides 7.52`）。
     - **已标注非 shader 差异**：镜头极近处前景高草在原生被 Link 站位压倒（`SI-WLD-06` 角色草地交互），Viewer 未放 Link 故镜头贴脸有高草遮挡（贡献了 `fg_ground` 大部分残差）。
   - [x] **★ `KorokForest`（3 帧）目检验收通过（`5cf086c`）**：`122257`（`14.05`）、`125149`（`10.70`）、`127821`（`12.35`）全组通过。
-  - [x] **F2 · `fire/` 草地燃烧 A/B（`112649` 燃烧 vs `112780` 熄灭，`dungeon102`）基线与三机制实证（2026-12-13）**：
+  - [x] **F2 · `fire/` 草地燃烧 A/B（`112649` 燃烧 vs `112780` 熄灭，`dungeon102`）基线、三机制实证与 `--fire-probe` 复现（2026-12-13）**：
     - 完成 `dungeon102`（`1000 m`, 993 tiles / 321 model folders）烘焙与 `fire-f1-1` 双帧基线（`112780` 熄灭对照 **`11.27` MAE**，`112649` 燃烧草地 **`13.99` MAE**）。
     - RenderDoc 同机位 A/B（`audit_fire_thunder_deep.json`）完整拆解草地燃烧三层机制：① **焦草**：`112780` G-Buffer `RT0` `albedo` 直接写为纯黑 `[0, 0, 0]`；② **动态火光 `LocalLight`**：火焰粒子合成前，`112649` `field_hybrid` 在火芯草地叠加 `+0.236 R, +0.074 G, +0.021 B`（边缘草地红通道提升 `9×`）；③ **半分辨率火焰粒子（`EID 11817`）**：火芯线性 HDR 跃升至 **`[3.344, 0.426, 0.113]`** 驱动橙黄 Bloom。
-  - [x] **T2 · `thunder/` 闪电 + 神庙蓝光（`176464` / `177360`，复用 `riversidehatago`）基线与闪光常数实证（2026-12-13）**：
+    - **新增 `--fire-probe x,y,z[,scale[,ticks[,set]]]` 调试触发器 + 修复 `particles.wgsl` 自发光火焰分支**：复用 `GameResident` 原生 `Chemical_Fire_Grass` / `Chemical_Fire` 粒子集并自动贴合地形高度 `height_at(x, z)` + 自动注入暖橙火焰 `LocalLight`；复现中直接抓到 `particles.wgsl` 把所有 `custom_shader == 3` 粒子乘以场景环境光的缺口——补上 `F1 & 0x40` 自发光火焰跳过漫反射光分支后，`fire-f1-4`（`112649`）成功在草地上点亮暖橙火焰辉光与 HDR 火焰粒子（MAE `13.99 → 13.64`，`signed R: -6.54 → -4.28`）；剩余火焰边缘锐角源自 `custom_switches = (0, 0x8040)` 的噪声 UV 侵蚀溶解尚未解码（`eft-shaders.md` Open #7）。
+  - [x] **T2 · `thunder/` 闪电 + 神庙蓝光（`176464` / `177360`，复用 `riversidehatago`）基线、闪光常数实证与 `--lightning-flash` / `--lightning-strike` 复现（2026-12-13）**：
     - 复用 `shelter` 资产完成 `thunder-t1-1` 双帧几何对齐基线（`--freeze-animation` 无闪光态 MAE `80.23 / 74.61`）。
     - RenderDoc 实证闪电峰值定向光：`176464`（左劈）`[6.56, 9.46, 14.35]`（`14.51×`）、`177360`（右劈）`[7.53, 10.86, 16.47]`（`16.65×`），两帧共享精确蓝白电光色度 **`[0.452, 0.652, 0.989]`** 与固定 **`30.96°` 仰角**（`y = -0.5145`），`rain_ratio = 0.8`、`air_moisture = 30.0%`；远景神庙蓝光属运行时存档激活态材质动画。
+    - **新增 `--lightning-flash intensity[,yaw[,elev]]` 与 `--lightning-strike x,y,z[,scale[,ticks[,set]]]` 调试触发器**：锁定 `Lightning` 峰值状态（`flash = 1.0, flash_state = 2`），并在 `daynight.rs` 注入原版实测 `[0.452, 0.652, 0.989]` 蓝白方向闪光，同时支持挂载 `Lightning_1..6`（高空垂直闪电束）或 `Chemical_Lightning`（近地电击爆发）；实测 `thunder-t1-2` / `t1-3` 两帧 MAE 从 `80.23 / 74.61` 骤降至 **`36.42 / 36.13`**（降幅 **-43.8 / -38.5**），整片山坡湿滑高光、投影方向与神庙剪影完全被电光照亮；剩余残差为存档激活态神庙蓝光（`SI-WLD-06`）、雷暴云幕/星空在闪光下的亮度差。
   - [ ] **▶ Phase 3 收尾**：`Desert` ✓ / `Shelter` ✓ / `KorokForest` ✓ 三大区域已验收，`Fire` + `Thunder` 机制与基线已完成；剩余仅 `Volcano V1-3` 收口复验与全段文档总结。
 
 ## 仓库渲染器 vs. Wii U 原版已知架构差异清单

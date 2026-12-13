@@ -62,6 +62,18 @@ pub(crate) struct LocalLightFixture {
 #[derive(Resource, Clone, ExtractResource)]
 pub(crate) struct LocalLightFixtures(pub Vec<LocalLightFixture>);
 
+/// Synthetic debug/repro point lights (e.g. from `--fire-probe`) rendered through
+/// the same authored sphere-light pass.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ExtraPointLight {
+    pub position: Vec3,
+    pub color: Vec3,
+    pub intensity: f32,
+}
+
+#[derive(Resource, Clone, Default)]
+pub(crate) struct ExtraPointLights(pub Vec<ExtraPointLight>);
+
 pub(crate) struct LocalLightCapture {
     params: LocalLightParams,
     ray_cube: Image,
@@ -356,6 +368,7 @@ fn build_blocker_meshes(
 fn update_authored_lights(
     settings: Res<AuthoredLights>,
     mut fixtures: ResMut<LocalLightFixtures>,
+    extra_lights: Option<Res<ExtraPointLights>>,
     objects: Res<Objects>,
     models: Res<ModelLibrary>,
     environment: Res<Environment>,
@@ -484,6 +497,71 @@ fn update_authored_lights(
             }
             let occlusion = &active[&key];
             baked_count += usize::from(occlusion.baked);
+            records.push(LocalLightFixture {
+                params: LocalLightParams {
+                    light_world: center.extend(1.0),
+                    gate_params: Vec4::new(range, reciprocal, POINT_CAP, 1.0),
+                    lower: occlusion.min.extend(0.0),
+                    upper: occlusion.max.extend(0.0),
+                    color_radius,
+                    lookup_transform: SPHERE_LOOKUP,
+                    lookup_tail: SPHERE_LOOKUP_TAIL,
+                    screen_attenuation: Vec4::new(
+                        view_center.x / view_center.z,
+                        view_center.y / view_center.z,
+                        (view_center.z / range).powi(2),
+                        0.0,
+                    ),
+                },
+                ready: true,
+                ray_cube: occlusion.ray_cube.clone(),
+                sphere_lut: settings.sphere_lut.clone(),
+                scissor: Some(if settings.full_screen_control {
+                    Rect::from_corners(Vec2::ZERO, Vec2::ONE)
+                } else {
+                    rect
+                }),
+            });
+        }
+    }
+    if let Some(extra) = extra_lights {
+        for light in &extra.0 {
+            let luma = light.color.dot(LUMA);
+            if !(luma > 0.0 && light.intensity > 0.0 && light.position.is_finite()) {
+                continue;
+            }
+            let inner = 0.01_f32;
+            let color_radius = (light.color / luma * (light.intensity / inner.powi(2))).extend(inner);
+            let center = light.position;
+            let view_center = view_from_world.transform_point3(center);
+            let (range, reciprocal) = point_range(color_radius, POINT_CAP);
+            if !view_center.is_finite() || view_center.z.abs() < 1e-4 || !reciprocal.is_finite() {
+                continue;
+            }
+            let Some(rect) = projected_sphere_bounds(
+                clip_from_view, view_center, reciprocal.sqrt().recip(),
+            ) else { continue };
+            let key = (center.to_array().map(f32::to_bits), false);
+            if !active.contains_key(&key) {
+                let occlusion = cached.remove(&key).or_else(|| {
+                    let result = trace_local_light_occlusion(center, POINT_CAP, |direction, cap| {
+                        trace_heightfield(center, direction, cap, |xz| {
+                            settings.terrain.height_at(xz.x, xz.y)
+                        })
+                    }).ok()?;
+                    Some(AuthoredOcclusion {
+                        min: result.min,
+                        max: result.max,
+                        ray_cube: images.add(fixture_texture(
+                            [3, 3, 6], result.ray_check_r8.to_vec(), TextureFormat::R8Unorm,
+                        )),
+                        baked: false,
+                    })
+                });
+                let Some(occlusion) = occlusion else { continue };
+                active.insert(key, occlusion);
+            }
+            let occlusion = &active[&key];
             records.push(LocalLightFixture {
                 params: LocalLightParams {
                     light_world: center.extend(1.0),

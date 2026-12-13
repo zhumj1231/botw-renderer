@@ -845,6 +845,7 @@ impl Environment {
             moist_fog,
             flash: 0.0,
             flash_peak: false,
+            flash_light: None,
         }
     }
 }
@@ -896,6 +897,8 @@ pub struct Sky {
     /// evens out fully.
     pub flash: f32,
     pub flash_peak: bool,
+    /// Debug/repro forced directional lightning flash (`towards`, linear intensity).
+    pub flash_light: Option<(Vec3, f32)>,
 }
 
 /// The parts of the strength of the game's `fog_scatter` and of the ad hoc
@@ -1026,9 +1029,19 @@ pub fn update_sky_state(
     );
     // `0x03656be0` hands min(1, switch fade + flash) to `0x03408770`.
     // SI-WTH-09: the flash does not fade the depth shadows.
-    let (flash, flash_peak) = lightning.map_or((0.0, false), |l| (l.flash, l.at_peak()));
-    (now.main_light, now.towards_light, now.light_change) =
-        (light.towards, light.sky, (light.change - flash).max(0.0));
+    let (flash, flash_peak, forced_flash) = lightning.map_or((0.0, false, None), |l| {
+        (l.flash, l.at_peak(), l.forced_flash)
+    });
+    if let Some(forced) = forced_flash {
+        now.main_light = forced.towards;
+        now.towards_light = light.sky;
+        now.light_change = 1.0;
+        now.flash_light = Some((forced.towards, forced.intensity));
+    } else {
+        (now.main_light, now.towards_light, now.light_change) =
+            (light.towards, light.sky, (light.change - flash).max(0.0));
+        now.flash_light = None;
+    }
     (now.flash, now.flash_peak) = (flash, flash_peak);
     *sky = now;
 }
@@ -1187,10 +1200,17 @@ fn move_lights(
     let Ok((mut transform, mut light)) = lights.single_mut() else {
         return;
     };
-    *transform = Transform::default().looking_to(-sky.main_light, Vec3::Y);
-    let (lux, color) = main_light(&sky, &environment);
-    light.illuminance = lux * sky.light_change;
-    light.color = Color::linear_rgb(color.x, color.y, color.z);
+    if let Some((towards, intensity)) = sky.flash_light {
+        *transform = Transform::default().looking_to(-towards, Vec3::Y);
+        light.illuminance = intensity * environment.lux_per_intensity();
+        // Wii U native lightning flash chromaticity measured from thunder/176464 & 177360.
+        light.color = Color::linear_rgb(0.452, 0.652, 0.989);
+    } else {
+        *transform = Transform::default().looking_to(-sky.main_light, Vec3::Y);
+        let (lux, color) = main_light(&sky, &environment);
+        light.illuminance = lux * sky.light_change;
+        light.color = Color::linear_rgb(color.x, color.y, color.z);
+    }
 }
 
 /// The camera's exposure, fixed like the game's (its palettes' `Exposure`

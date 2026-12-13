@@ -1194,16 +1194,20 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
     // Custom shader 3: ambient light from the analyzer's table, between
     // its sky up and down by the height on screen (the game takes it per
     // vertex), then the scene's fog.
+    // Emitters with F1 & 0x40 (Chemical_Fire, Chemical_Fire_Grass, Fire_Loop, ...)
+    // are self-illuminated HDR fire/emissive emitters and skip scene diffuse lighting.
     if draw.shape.y == 3u {
-        var light = custom_light(in);
-        // F1 & 0x1: plus the cube map's light along the normal,
-        // `cus1[0x01C]·reserved[0x004]·cube(N, cus1[0x010])` (both cus1
-        // terms 1 and 0 in ordinary play).
-        // SI-EFX-26: the scene's cube map stands for drawCtx+0x18[CSDP[0x28]].
-        if (dyn.count.w & 1u) != 0u {
-            light += dyn.reserved[0].y * cube_at(normalize(in.normal), 0.0);
+        if (dyn.count.w & 0x40u) == 0u {
+            var light = custom_light(in);
+            // F1 & 0x1: plus the cube map's light along the normal,
+            // `cus1[0x01C]·reserved[0x004]·cube(N, cus1[0x010])` (both cus1
+            // terms 1 and 0 in ordinary play).
+            // SI-EFX-26: the scene's cube map stands for drawCtx+0x18[CSDP[0x28]].
+            if (dyn.count.w & 1u) != 0u {
+                light += dyn.reserved[0].y * cube_at(normalize(in.normal), 0.0);
+            }
+            color *= light;
         }
-        color *= light;
         let look = read_look_at(look_texture, in.world);
         let view_dir = normalize(in.world - view.world_position);
         color = apply_haze(look, color, in.world, view_dir);

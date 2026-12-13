@@ -131,6 +131,9 @@ usage: render [options]
   --field-haze-warm-step <ticks> use a fixed positive step for the haze probe warmup
   --field-haze-warm-time <ticks> override the haze probe warmup duration (1–480)
   --field-haze-ground-projection project newly spawned haze probe particles onto baked terrain
+  --fire-probe x,y,z[,scale[,ticks]]  spawn a baked grass fire + warm local light (repeatable)
+  --lightning-flash intensity[,yaw[,elev]]  pin peak lightning flash + directional flash light
+  --lightning-strike x,y,z[,scale[,ticks]]  spawn a baked lightning bolt effect (repeatable)
   --sky-cover-fixture <json>  supply a local quarter-depth texture for a screenshot comparison
   --screenshot <png>  once the world has loaded, save a frame and exit
   --freeze-animation keep the scene clock at startup time (requires --screenshot)
@@ -171,6 +174,9 @@ struct Args {
     field_haze_warm_step: Option<i32>,
     field_haze_warm_time: Option<i32>,
     field_haze_ground_projection: bool,
+    fire_probes: Vec<effects::FireProbe>,
+    lightning_flash: Option<lightning::ForcedLightningFlash>,
+    lightning_strikes: Vec<effects::LightningStrikeProbe>,
     sky_cover_fixture: Option<PathBuf>,
     assets: PathBuf,
     place: Option<String>,
@@ -278,6 +284,9 @@ fn parse_args() -> Result<Option<Args>, String> {
         field_haze_warm_step: None,
         field_haze_warm_time: None,
         field_haze_ground_projection: false,
+        fire_probes: Vec::new(),
+        lightning_flash: None,
+        lightning_strikes: Vec::new(),
         sky_cover_fixture: None,
         screenshot: None,
         freeze_animation: false,
@@ -357,6 +366,88 @@ fn parse_args() -> Result<Option<Args>, String> {
                 args.field_haze_warm_time = Some(ticks);
             }
             "--field-haze-ground-projection" => args.field_haze_ground_projection = true,
+            "--fire-probe" => {
+                let text = value()?;
+                let parts: Vec<&str> = text.split(',').collect();
+                if !(3..=6).contains(&parts.len()) {
+                    return Err("--fire-probe needs x,y,z[,scale[,warm_ticks[,set]]]".into());
+                }
+                let x: f32 = parse_number(parts[0])?;
+                let y: f32 = parse_number(parts[1])?;
+                let z: f32 = parse_number(parts[2])?;
+                let scale: f32 = if parts.len() >= 4 { parse_number(parts[3])? } else { 1.0 };
+                let warm_ticks: i32 = if parts.len() >= 5 {
+                    parts[4].parse().map_err(|_| "--fire-probe warm_ticks needs an integer 0..=480")?
+                } else {
+                    15
+                };
+                let set = if parts.len() == 6 {
+                    parts[5].to_string()
+                } else {
+                    "Chemical_Fire_Grass".into()
+                };
+                if ![x, y, z, scale].into_iter().all(f32::is_finite)
+                    || scale <= 0.0
+                    || !(0..=480).contains(&warm_ticks)
+                {
+                    return Err("--fire-probe needs finite coords, positive scale, warm_ticks 0..=480".into());
+                }
+                args.fire_probes.push(effects::FireProbe {
+                    position: Vec3::new(x, y, z),
+                    scale,
+                    warm_ticks,
+                    set,
+                });
+            }
+            "--lightning-flash" => {
+                let text = value()?;
+                let parts: Vec<f32> = text.split(',').map(parse_number).collect::<Result<_, _>>()?;
+                if !(1..=3).contains(&parts.len()) || parts.iter().any(|v| !v.is_finite()) {
+                    return Err("--lightning-flash needs intensity[,yaw_deg[,elev_deg]]".into());
+                }
+                let intensity = parts[0];
+                let yaw_rad = parts.get(1).copied().unwrap_or(0.0).to_radians();
+                let elev_rad = parts.get(2).copied().unwrap_or(30.96).to_radians();
+                if intensity <= 0.0 {
+                    return Err("--lightning-flash intensity must be positive".into());
+                }
+                let cos_e = elev_rad.cos();
+                let towards = Vec3::new(yaw_rad.sin() * cos_e, elev_rad.sin(), -yaw_rad.cos() * cos_e).normalize();
+                args.lightning_flash = Some(lightning::ForcedLightningFlash { intensity, towards });
+            }
+            "--lightning-strike" => {
+                let text = value()?;
+                let parts: Vec<&str> = text.split(',').collect();
+                if !(3..=6).contains(&parts.len()) {
+                    return Err("--lightning-strike needs x,y,z[,scale[,warm_ticks[,set]]]".into());
+                }
+                let x: f32 = parse_number(parts[0])?;
+                let y: f32 = parse_number(parts[1])?;
+                let z: f32 = parse_number(parts[2])?;
+                let scale: f32 = if parts.len() >= 4 { parse_number(parts[3])? } else { 1.0 };
+                let warm_ticks: i32 = if parts.len() >= 5 {
+                    parts[4].parse().map_err(|_| "--lightning-strike warm_ticks needs an integer 0..=480")?
+                } else {
+                    2
+                };
+                let set = if parts.len() == 6 {
+                    parts[5].to_string()
+                } else {
+                    "Lightning_1".into()
+                };
+                if ![x, y, z, scale].into_iter().all(f32::is_finite)
+                    || scale <= 0.0
+                    || !(0..=480).contains(&warm_ticks)
+                {
+                    return Err("--lightning-strike needs finite coords, positive scale, warm_ticks 0..=480".into());
+                }
+                args.lightning_strikes.push(effects::LightningStrikeProbe {
+                    position: Vec3::new(x, y, z),
+                    scale,
+                    warm_ticks,
+                    set,
+                });
+            }
             "--projection" => args.projection = parse_projection(&value()?)?,
             "--sky-cover-fixture" => args.sky_cover_fixture = Some(value()?.into()),
             "--shadow-fixture" => args.shadow_fixture = Some(value()?.into()),
@@ -1047,6 +1138,32 @@ fn main() -> AppExit {
             args.field_haze_ground_projection,
         );
     }
+    if !args.fire_probes.is_empty() {
+        let extra_lights: Vec<local_light_fixture::ExtraPointLight> = args
+            .fire_probes
+            .iter()
+            .map(|p| {
+                let mut pos = p.position;
+                if let Some(h) = sampler.height_at(pos.x, pos.z) {
+                    pos.y = pos.y.max(h);
+                }
+                local_light_fixture::ExtraPointLight {
+                    position: pos + Vec3::new(0.0, 0.7 * p.scale, 0.0),
+                    color: Vec3::new(1.0, 0.28, 0.05),
+                    intensity: 4.5 * p.scale,
+                }
+            })
+            .collect();
+        app.insert_resource(local_light_fixture::ExtraPointLights(extra_lights));
+        effects::install_fire_probes(&mut app, args.fire_probes.clone(), sampler.clone());
+    }
+    if !args.lightning_strikes.is_empty() {
+        effects::install_lightning_strike_probes(
+            &mut app,
+            args.lightning_strikes.clone(),
+            sampler.clone(),
+        );
+    }
     if let Some(path) = std::env::var_os("BOTW_AUTHORED_EFFECT_PROBE")
         && let Err(error) = effects::install_authored_effect_probe(&mut app, std::path::Path::new(&path))
     {
@@ -1093,6 +1210,7 @@ fn main() -> AppExit {
         .add_plugins(volume_mask::VolumeMaskPlugin)
         .add_plugins(lightning::LightningPlugin {
             sampler: sampler.clone(),
+            forced_flash: args.lightning_flash,
         })
         .add_plugins(ready::ReadyPlugin)
         .insert_resource(ClearColor(Color::BLACK))

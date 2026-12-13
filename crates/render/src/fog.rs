@@ -1000,6 +1000,7 @@ pub(crate) mod tests {
             },
             flash: 0.0,
             flash_peak: false,
+            flash_light: None,
         }
     }
 
