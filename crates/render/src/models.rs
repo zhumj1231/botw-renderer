@@ -730,6 +730,27 @@ impl CpuFolder {
             .materials
             .iter()
             .map(|m| {
+                if m.in_cube_map
+                    && let Some((look, _)) = &m.xlu
+                    && look.kind == asset_format::xlu::XluKind::Lava
+                {
+                    // Lava renders via ModelWaterMaterial (transmissive, skipped by cube cameras).
+                    // Supply an opaque emissive proxy for the cubemap so surrounding cliffs & rocks
+                    // receive native Death Mountain lava bounce (frame35432 rid 28007 -Y ~[0.25,0.13,0.06]).
+                    let nits = emission_nits();
+                    let c = look.const_color[2];
+                    let scale = look.const_value[3] * 0.25 * nits;
+                    return Some(material(
+                        m,
+                        None,
+                        LinearRgba::rgb(
+                            c[0] * 0.72 * scale,
+                            c[1] * 0.30 * scale,
+                            c[2] * 0.04 * scale,
+                        ),
+                        DynamicExposure::None,
+                    ));
+                }
                 let differs = (
                     m.emissive_cube,
                     m.emissive_cube_color,
