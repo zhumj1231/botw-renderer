@@ -1212,6 +1212,10 @@ pub struct EnvParams {
     pub palette_static: EnvPaletteStatic,
     /// Palette sets: a palette index for each sky division.
     pub palette_sets: Vec<[usize; DIVISIONS]>,
+    /// Optional fixed world direction *towards* the main light for palette sets
+    /// whose `EnvAttribute_N` sets `DifUse = true` (`DifXang`, `DifYang`).
+    #[serde(default)]
+    pub palette_set_light_dirs: Vec<Option<[f32; 3]>>,
     pub sun: SunParams,
     /// The sky's cloud layers, if the file has them.
     pub clouds: Option<SkyClouds>,
@@ -1235,22 +1239,35 @@ impl EnvParams {
         if palettes.is_empty() {
             return Err(FormatError::Invalid("bwinfo: no EnvPalette objects"));
         }
-        let palette_sets = (0..)
+        let mut palette_sets = Vec::new();
+        let mut palette_set_light_dirs = Vec::new();
+        for (set, attribute) in (0..)
             .map_while(|i| objects.get(format!("EnvAttribute_{i}").as_str()))
             .enumerate()
-            .map(|(set, attribute)| {
-                std::array::from_fn(|division| {
-                    let selected = attribute
-                        .get(format!("PaletteSel{division:02}").as_str())
-                        .and_then(|p| p.as_i32().ok());
-                    // The game's default selection is 8 × set + division
-                    // (`initEnvAttribute`); a negative one reads as past
-                    // the palettes ([`Self::palette`]).
-                    let index = selected.unwrap_or((set * DIVISIONS + division) as i32);
-                    usize::try_from(index).unwrap_or(usize::MAX)
-                })
-            })
-            .collect();
+        {
+            palette_sets.push(std::array::from_fn(|division| {
+                let selected = attribute
+                    .get(format!("PaletteSel{division:02}").as_str())
+                    .and_then(|p| p.as_i32().ok());
+                // The game's default selection is 8 × set + division
+                // (`initEnvAttribute`); a negative one reads as past
+                // the palettes ([`Self::palette`]).
+                let index = selected.unwrap_or((set * DIVISIONS + division) as i32);
+                usize::try_from(index).unwrap_or(usize::MAX)
+            }));
+            let fixed_dir = if param_bool(attribute, "DifUse", false) {
+                let x_deg = param_f32(attribute, "DifXang", 0.0);
+                let y_deg = param_f32(attribute, "DifYang", 0.0);
+                // Propagation direction `dir_main = R_y(DifYang) * R_x(DifXang) * (0,0,1)`
+                // = (cos(x)*sin(y), sin(x), cos(x)*cos(y)); `towards` is `-dir_main`.
+                let (sx, cx) = x_deg.to_radians().sin_cos();
+                let (sy, cy) = y_deg.to_radians().sin_cos();
+                Some([-cx * sy, -sx, -cx * cy])
+            } else {
+                None
+            };
+            palette_set_light_dirs.push(fixed_dir);
+        }
         let sun = objects
             .get("SunParam")
             .map_or_else(SunParams::default, |object| {
@@ -1285,6 +1302,7 @@ impl EnvParams {
             palettes,
             palette_static,
             palette_sets,
+            palette_set_light_dirs,
             sun,
             clouds,
             climates,

@@ -156,7 +156,15 @@
   - [x] **S1-2 · `211667` 逆光地面 `-25` RenderDoc 归因（2026-12-13）**：
     - `frame211667.rdc` `EID 10185`（`field_hybrid`）在门外地面 `(900, 580)` 实测：`Albedo = [0.209, 0.185, 0.125]`、`Shadow = [1.0, 0.0, 0.878, 0.051]`（100% 晴朗无云影、100% 干燥 `wet=0`）、`Normal+Gloss = [0.510, 0.941, 0.522, 0.333]`（几乎全平的 `+Y` 法线 + `gloss = 85/255`），叠加低角度逆光太阳 `[7.35, 5.13, 3.69]` 产生 **`+0.80` 线性 HDR 掠射高光**（总 HDR `[1.781, 1.188, 0.719]`）将地面冲亮洗平。
     - Viewer A/B（`BOTW_TERRAIN_DETAIL=0`：`26.72 → 25.98`；`--cloud-shadow-offset 0.5,0.5`：排除云影）证实根因为已知地形法线锐度差异（`SI-LGT-20`）：Viewer 在 `8°` 极浅掠射角下法线扰动偏强（`NORMAL_NEAR = 1.0` 缺原生各向异性/clipmap 法线柔化），既打散了逆光掠射高光导致偏暗 `-25` 色阶，又凸显了泥土凹凸纹理。
-  - [ ] **▶ S1-3 · 下一步**：`Desert` + `Shelter` 已目检验收通过（`P3 2/3`），正在推进 `KorokForest`（3 帧：`122257`/`125149`/`131371`）→ 随后 `fire`（A/B 2 帧）→ `thunder`（2 帧）。
+  - [x] **K1-0 · `KorokForest` 3 帧（`122257` 17:00 日光 / `125149` 18:40 青暮 / `127821` 22:00 森林夜）提取与 `cokiri` 烘焙（2026-12-13）**：锁定零漂移机位 `(476.364, 249.025, -2149.194, 292.32°, +26.25°)`、`FOV = 50°`、森林固定湿度 `85.0%`；完成 `cokiri`（`1200 m`, 1645 tiles / 539 model folders）烘焙。
+  - [x] **K1-1 · 解码并接入全游戏 `EnvAttribute_N` 固定主光方向（`DifUse` / `DifXang` / `DifYang`，`SI-WTH-05` 收口）**：
+    - `frame122257/125149/127821.rdc` 三帧实证日/暮/夜共享同一固定世界光方向 `towards = [+0.56776, +0.80902, -0.15213]`；在 `WorldMgr/normal.bwinfo` 中确认 `EnvAttribute_13`（`KorogForest` `PaletteSel00 = 107`）设置 `DifUse = true, DifXang = -54.0°, DifYang = -75.0°`（6 位小数零误差匹配，全游戏共 15 组 `EnvAttribute_N` 启用 `DifUse`）。
+    - 在 `asset-format/src/env.rs`、`botw-formats/src/env.rs`、`render/src/daynight.rs` 完整接入 `palette_set_light_dirs`；重烘 `cokiri --only sky`（0.6 s）后 **`korok-k1-2` 三帧全线暴降**：
+      - **`122257`（`17:00` 金光）**：`25.99 →` **`14.05` MAE**（**`-11.94`**，`canopy_top 37.08 → 15.35`，`deku_mid 10.99`，`mist_sides 8.89`，樱花金光与林间丁达尔光束全面恢复）；
+      - **`125149`（`18:40` 青暮）**：`18.66 →` **`10.70` MAE**（**`-7.95`**，`<=4: 10.14%`，`canopy_top 10.83` / `signed [-0.1,+1.0,+1.7]`，`deku_mid 9.09`，`mist_sides 7.49`）；
+      - **`127821`（`22:00` 森林夜）**：`16.42 →` **`12.35` MAE**（`-4.08`，`deku_mid 10.97`，`mist_sides 7.52`）。
+    - **已标注非 shader 差异**：镜头极近处前景高草在原生被 Link 站位压倒（`SI-WLD-06` 角色草地交互），Viewer 未放 Link 故镜头贴脸有高草遮挡（贡献了 `fg_ground` 大部分残差）。
+  - [ ] **▶ K1-2 · 下一步**：待目检 `KorokForest` 3 帧后，推进 `fire/`（A/B 2 帧）→ `thunder/`（2 帧）完成 Phase 3 全段收官。
 
 ## 仓库渲染器 vs. Wii U 原版已知架构差异清单
 

@@ -395,6 +395,9 @@ pub struct Environment {
     pub palettes: [EnvPalette; DIVISIONS],
     /// Every palette set (`EnvAttribute_N`; climates pick one), set 0 first.
     pub sets: Vec<[EnvPalette; DIVISIONS]>,
+    /// Optional fixed world direction *towards* the main light per palette set
+    /// (`EnvAttribute_N` `DifUse = true`, `DifXang`, `DifYang`).
+    pub set_light_dirs: Vec<Option<Vec3>>,
     pub sun: SunParams,
     /// The sky's cloud layers.
     pub clouds: SkyClouds,
@@ -427,9 +430,20 @@ impl Environment {
             );
             crate::clouds::fallback_sky_clouds()
         });
+        let set_light_dirs = (0..PALETTE_SETS)
+            .map(|i| {
+                params
+                    .palette_set_light_dirs
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .map(|d| Vec3::from(d).normalize_or(Vec3::Y))
+            })
+            .collect();
         Self {
             palettes: sets[0].clone(),
             sets,
+            set_light_dirs,
             sun: params.sun.clone(),
             clouds,
             climates: params.climates.clone(),
@@ -541,6 +555,7 @@ impl Environment {
         });
         Self {
             sets: vec![palettes.clone(), overcast],
+            set_light_dirs: Vec::new(),
             palettes,
             sun: SunParams::default(),
             clouds: crate::clouds::fallback_sky_clouds(),
@@ -754,6 +769,32 @@ impl Environment {
         self.sky_with(time, climate, weather, &moisture)
     }
 
+    /// Fixed world direction *towards* the main light when the active climate's
+    /// `EnvAttribute_N` sets `DifUse = true` (e.g. Korok Forest `EnvAttribute_13`
+    /// at `DifXang = -54°`, `DifYang = -75°`).
+    fn fixed_light_dir(&self, rows: &PaletteRows, overcast: f32) -> Option<Vec3> {
+        let mut sum = Vec3::ZERO;
+        let mut weight = 0.0;
+        let clear_w = 1.0 - overcast.clamp(0.0, 1.0);
+        let over_w = overcast.clamp(0.0, 1.0);
+        for (row, share) in rows.shares() {
+            if share <= 0.0 {
+                continue;
+            }
+            let sets = row_palette_sets(row);
+            for (set_idx, w) in [(sets[SKY_CLEAR], clear_w), (sets[SKY_OVERCAST], over_w)] {
+                if w <= 0.0 {
+                    continue;
+                }
+                if let Some(dir) = self.set_light_dirs.get(set_idx).copied().flatten() {
+                    sum += dir * (share * w);
+                    weight += share * w;
+                }
+            }
+        }
+        (weight > 0.5).then(|| sum.normalize_or(Vec3::Y))
+    }
+
     /// The sky for `time`, the climate, the weather and
     /// `TempMgr`'s bloom factors (`moisture`).
     pub(crate) fn sky_with(
@@ -779,7 +820,14 @@ impl Environment {
         let night = night_fraction(towards_sun.y);
         // SI-WTH-06: night fraction and sun_up from the viewer's sun height.
         let sun_up = smoothstep(-0.03, 0.03, towards_sun.y);
-        let light = game_main_light(time.hours, &self.sun);
+        let light = self
+            .fixed_light_dir(&climate.rows, overcast_sky)
+            .map(|dir| GameLight {
+                towards: dir,
+                sky: dir,
+                change: 1.0,
+            })
+            .unwrap_or_else(|| game_main_light(time.hours, &self.sun));
         Sky {
             palette,
             weather,

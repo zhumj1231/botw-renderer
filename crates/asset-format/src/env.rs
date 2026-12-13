@@ -868,6 +868,11 @@ pub struct EnvParams {
     pub palette_static: EnvPaletteStatic,
     /// Palette sets: a palette index for each sky division.
     pub palette_sets: Vec<[usize; DIVISIONS]>,
+    /// Optional fixed world direction *towards* the main light for palette sets
+    /// whose `EnvAttribute_N` sets `DifUse = true` (`DifXang`, `DifYang`; e.g.
+    /// Korok Forest `EnvAttribute_13` at `(-54°, -75°)`).
+    #[serde(default)]
+    pub palette_set_light_dirs: Vec<Option<[f32; 3]>>,
     pub sun: SunParams,
     /// The sky's cloud layers, if the file has them.
     pub clouds: Option<SkyClouds>,
