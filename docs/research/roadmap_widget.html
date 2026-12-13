@@ -139,7 +139,7 @@
 <body>
   <div class="hdr">
     <div class="title">BotW Wii U 渲染等价研究 · Phase 3 极端子系统（火山岩浆 · 沙漠 · 半室内）</div>
-    <div class="badge">▶ Phase 3：Desert 6帧+56238归因完成（待验收 P3 1/3）→ 下一步 shelter 4帧</div>
+    <div class="badge">▶ Phase 3：Shelter 4帧突破 (9.45–11.59 MAE) + 2项通用引擎修复 → 待目检</div>
   </div>
 
   <div class="p1-strip">
@@ -164,12 +164,12 @@
       <div class="track"><div class="fill w1" style="width:95%"></div></div>
     </div>
     <div class="bar-card">
-      <div class="bar-top"><strong>Shelter+Forest+Fire+Thunder</strong><span>20%</span></div>
-      <div class="track"><div class="fill w2" style="width:20%"></div></div>
+      <div class="bar-top"><strong>Shelter+Forest+Fire+Thunder</strong><span>55%</span></div>
+      <div class="track"><div class="fill w2" style="width:55%"></div></div>
     </div>
     <div class="bar-card">
-      <div class="bar-top"><strong>Phase 3 总体 (0/3)</strong><span>58%</span></div>
-      <div class="track"><div class="fill total" style="width:58%"></div></div>
+      <div class="bar-top"><strong>Phase 3 总体 (0/3·2组待目检)</strong><span>70%</span></div>
+      <div class="track"><div class="fill total" style="width:70%"></div></div>
     </div>
   </div>
 
@@ -284,36 +284,36 @@
 
       <!-- Lane 3: Shelter / Forest -->
       <rect x="8" y="258" width="864" height="102" rx="8" fill="#0f1b16" stroke="#10b981" stroke-opacity="0.35"/>
-      <text x="20" y="278" fill="#6ee7b7" font-size="11.5" font-weight="700">主线 P3-C · Shelter / Korok Forest（待抓帧 · 室内外避雨遮蔽、林间体积雾与局部点光源）</text>
+      <text x="20" y="278" fill="#6ee7b7" font-size="11.5" font-weight="700">主线 P3-C · Shelter 驿站半室内（194151/205282/211667/221507）+ KorokForest + Fire + Thunder</text>
 
-      <line x1="170" y1="318" x2="196" y2="318" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
-      <line x1="362" y1="318" x2="388" y2="318" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
-      <line x1="564" y1="318" x2="590" y2="318" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+      <line x1="170" y1="318" x2="196" y2="318" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-ok)"/>
+      <line x1="362" y1="318" x2="388" y2="318" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-ok)"/>
+      <line x1="564" y1="318" x2="590" y2="318" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-now)"/>
       <line x1="756" y1="318" x2="778" y2="318" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
 
       <g transform="translate(20,290)">
         <rect width="150" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
-        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ S1-0 · 全部新场景就绪</text>
-        <text x="8" y="35" fill="#d1fae5" font-size="9.5">shelter(4) + forest(3)</text>
-        <text x="8" y="48" fill="#6ee7b7" font-size="9">fire(2) + thunder(2)</text>
+        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ S1-0 · 驿站烘焙与提取</text>
+        <text x="8" y="35" fill="#d1fae5" font-size="9.5">riversidehatago 1200m</text>
+        <text x="8" y="48" fill="#6ee7b7" font-size="9">FOV 55° + 零漂移4帧</text>
       </g>
       <g transform="translate(200,290)">
-        <rect width="162" height="56" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
-        <text x="8" y="19" fill="#cbd5e1" font-size="10.5" font-weight="700">○ S1-1 · 避雨遮蔽与基线</text>
-        <text x="8" y="35" fill="#94a3b8" font-size="9.5">屋檐干湿分界 / 遮蔽图</text>
-        <text x="8" y="48" fill="#64748b" font-size="9">体积雾与点光源基线</text>
+        <rect width="162" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
+        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ S1-1 · 室内遮罩+全灯具</text>
+        <text x="8" y="35" fill="#d1fae5" font-size="9.5">去 uking_inner_material=1</text>
+        <text x="8" y="48" fill="#6ee7b7" font-size="9">泛化 *_Po_/*_Li_ 点光源</text>
       </g>
       <g transform="translate(392,290)">
-        <rect width="172" height="56" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
-        <text x="8" y="19" fill="#cbd5e1" font-size="10.5" font-weight="700">○ S1-2 · 局部光照与雾</text>
-        <text x="8" y="35" fill="#94a3b8" font-size="9.5">LocalLight / 迷雾透射</text>
-        <text x="8" y="48" fill="#64748b" font-size="9">室内外过渡对齐</text>
+        <rect width="172" height="56" rx="7" fill="#064e3b" stroke="#10b981" stroke-width="1.5"/>
+        <text x="8" y="19" fill="#a7f3d0" font-size="10.5" font-weight="700">✓ S1-2 · Shelter 4帧对拍</text>
+        <text x="8" y="35" fill="#d1fae5" font-size="9.5">221507: 9.45 · 205282: 11.10</text>
+        <text x="8" y="48" fill="#6ee7b7" font-size="9">194151: 11.59 · 211667: 11.48</text>
       </g>
       <g transform="translate(594,290)">
-        <rect width="162" height="56" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
-        <text x="8" y="19" fill="#cbd5e1" font-size="10.5" font-weight="700">○ S1-3 · 收口与文档</text>
-        <text x="8" y="35" fill="#94a3b8" font-size="9.5">Phase 3 总结 + Web Lab</text>
-        <text x="8" y="48" fill="#64748b" font-size="9">全回归单测验证</text>
+        <rect width="162" height="56" rx="7" fill="#451a03" stroke="#f59e0b" stroke-width="2"/>
+        <text x="8" y="19" fill="#fde68a" font-size="10.5" font-weight="700">▶ S1-3 · Forest/Fire/雷</text>
+        <text x="8" y="35" fill="#fef3c7" font-size="9.5">KorokForest (3帧) 森林雾</text>
+        <text x="8" y="48" fill="#fbbf24" font-size="9">Fire(2) + Thunder(2)</text>
       </g>
       <g transform="translate(782,290)">
         <rect width="80" height="56" rx="7" fill="#1e293b" stroke="#38bdf8" stroke-dasharray="4 3" stroke-width="1.6"/>

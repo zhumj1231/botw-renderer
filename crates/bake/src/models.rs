@@ -318,6 +318,20 @@ pub fn bake_folder(
     Ok(stats)
 }
 
+/// Whether a skeleton bone is a BotW locational point-light locator across all
+/// 16 `pl_*.baglenv` town/region rigs (`IC_Po_*`, `SH_Po_*`, `HA_Po_*`,
+/// `ZO_Li_*`, etc.).
+fn is_point_light_locator_bone(name: &str) -> bool {
+    name.contains("_Po_") || name.contains("_Li_")
+}
+
+/// Whether a BFRES material is an invisible indoor-volume mask mesh
+/// (`uking_inner_material = 1`, e.g. `InsideMat__Mt_Inside` in stables) rather
+/// than a visible G-buffer surface.
+fn is_indoor_mask_material(material: &Material) -> bool {
+    material.shader_option("uking_inner_material") == Some("1")
+}
+
 /// A model's shapes and the materials they use; `skinned` keeps vertices
 /// bound to the bones and bakes the skeleton (the viewer's skinned loads);
 /// `animations` are its file's material animations.
@@ -336,7 +350,7 @@ fn bake_model(
             .bones
             .iter()
             .zip(&bones)
-            .filter(|(bone, _)| bone.name.starts_with("IC_Po_"))
+            .filter(|(bone, _)| is_point_light_locator_bone(&bone.name))
             .map(|(bone, transform)| asset_format::model::PointLightLocator {
                 name: bone.name.clone(),
                 model_from_locator: transform.to_cols_array(),
@@ -365,6 +379,13 @@ fn bake_model(
         let Some(material) = model.materials.get(source) else {
             continue;
         };
+        // `uking_inner_material = 1` (e.g. `InsideMat__Mt_Inside` in stables) is an
+        // invisible indoor-volume mask mesh used for BotW's indoor/outdoor mask pass,
+        // not a visible G-buffer surface. Emitting it as opaque seals doorways/windows
+        // from the inside.
+        if is_indoor_mask_material(material) {
+            continue;
+        }
         let mesh = if skinned {
             let info = match infos.get(&source) {
                 Some(info) => info,
@@ -1944,6 +1965,24 @@ mod tests {
         assert_eq!(alpha, 0.75);
         material.shader_params[5].kind = 15;
         assert!(face_parameters(&material).is_none());
+    }
+
+    #[test]
+    fn skips_indoor_mask_materials_and_keeps_all_region_point_light_bones() {
+        assert!(is_indoor_mask_material(&glowing(&[(
+            "uking_inner_material",
+            "1"
+        )])));
+        assert!(!is_indoor_mask_material(&glowing(&[(
+            "uking_inner_material",
+            "0"
+        )])));
+        assert!(!is_indoor_mask_material(&glowing(&[])));
+        assert!(is_point_light_locator_bone("IC_Po_StreetLight_A_00"));
+        assert!(is_point_light_locator_bone("SH_Po_OrangeLight_B_01"));
+        assert!(is_point_light_locator_bone("ZO_Li_PoleLightWhite_A"));
+        assert!(!is_point_light_locator_bone("Root"));
+        assert!(!is_point_light_locator_bone("Lamp_body1_1"));
     }
 
     fn glowing(options: &[(&str, &str)]) -> Material {
