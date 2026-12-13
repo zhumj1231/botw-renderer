@@ -102,7 +102,7 @@ fn target(format: TextureFormat) -> Option<ColorTargetState> {
 }
 
 fn field_upper_left_enabled() -> bool {
-    std::env::var_os("BOTW_FIELD_UPPER_LEFT").as_deref() == Some("1".as_ref())
+    std::env::var_os("BOTW_FIELD_UPPER_LEFT").as_deref() != Some("0".as_ref())
 }
 
 fn init_pipelines(

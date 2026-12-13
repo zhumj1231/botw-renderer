@@ -351,13 +351,18 @@ fn queue_pipelines(
             shader_defs.push("FIELD_NATIVE_SHADOW_PCF".into());
         }
         if matches!(name, "preshade" | "compose") {
-            for (variable, shader_def) in [
-                ("BOTW_FIELD_ADHOC_CAPTURE_4188", "FIELD_ADHOC_CAPTURE_4188"),
-                ("BOTW_FIELD_HEIGHT_FOG_MIP1", "FIELD_HEIGHT_FOG_MIP1"),
-                ("BOTW_FIELD_BLACK_FAR_AMBIENT", "FIELD_BLACK_FAR_AMBIENT"),
-                ("BOTW_FIELD_NATIVE_HEIGHT_FOG_RANGE", "FIELD_NATIVE_HEIGHT_FOG_RANGE"),
+            for (variable, shader_def, default_on) in [
+                ("BOTW_FIELD_ADHOC_CAPTURE_4188", "FIELD_ADHOC_CAPTURE_4188", false),
+                ("BOTW_FIELD_HEIGHT_FOG_MIP1", "FIELD_HEIGHT_FOG_MIP1", true),
+                ("BOTW_FIELD_BLACK_FAR_AMBIENT", "FIELD_BLACK_FAR_AMBIENT", true),
+                ("BOTW_FIELD_NATIVE_HEIGHT_FOG_RANGE", "FIELD_NATIVE_HEIGHT_FOG_RANGE", false),
             ] {
-                if std::env::var_os(variable).as_deref() == Some("1".as_ref()) {
+                let enabled = if default_on {
+                    std::env::var_os(variable).as_deref() != Some("0".as_ref())
+                } else {
+                    std::env::var_os(variable).as_deref() == Some("1".as_ref())
+                };
+                if enabled {
                     shader_defs.push(shader_def.into());
                 }
             }

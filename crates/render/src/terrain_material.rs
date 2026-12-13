@@ -233,7 +233,7 @@ fn load(
         // The TSCB's default UV scale is 0.1 (10 m).
         None => Vec4::new(0.1, 0.1, 0.0, 0.0),
     });
-    let native_samplers = std::env::var_os("BOTW_TERRAIN_NATIVE_SAMPLERS").as_deref() == Some("1".as_ref());
+    let native_samplers = std::env::var_os("BOTW_TERRAIN_NATIVE_SAMPLERS").as_deref() != Some("0".as_ref());
     let repeat = move |is_albedo: bool| {
         let point_mip = native_samplers && is_albedo;
         let mipmap_filter = if point_mip {

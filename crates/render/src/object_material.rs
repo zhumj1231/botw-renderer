@@ -218,7 +218,7 @@ impl MaterialExtension for ObjectShading {
             descriptor.vertex.entry_point = Some("wind_vertex".into());
             descriptor.vertex.shader_defs.push("OBJECT_WIND_VERTEX".into());
             if !prepass
-                && std::env::var_os("BOTW_FOLIAGE_RADIAL_NORMAL").as_deref() == Some("1".as_ref())
+                && std::env::var_os("BOTW_FOLIAGE_RADIAL_NORMAL").as_deref() != Some("0".as_ref())
             {
                 descriptor
                     .vertex
@@ -254,14 +254,14 @@ impl MaterialExtension for ObjectShading {
         }
         if !prepass
             && key.mesh_key.contains(MeshPipelineKey::NORMAL_PREPASS)
-            && std::env::var_os("BOTW_OBJECT_HEIGHT_FOG_MIP1").as_deref() == Some("1".as_ref())
+            && std::env::var_os("BOTW_OBJECT_HEIGHT_FOG_MIP1").as_deref() != Some("0".as_ref())
             && let Some(fragment) = &mut descriptor.fragment
         {
             fragment.shader_defs.push("FIELD_OBJECT_HEIGHT_FOG_MIP1".into());
         }
         if !prepass
             && key.mesh_key.contains(MeshPipelineKey::NORMAL_PREPASS)
-            && std::env::var_os("BOTW_FIELD_BLACK_FAR_AMBIENT").as_deref() == Some("1".as_ref())
+            && std::env::var_os("BOTW_FIELD_BLACK_FAR_AMBIENT").as_deref() != Some("0".as_ref())
             && let Some(fragment) = &mut descriptor.fragment
         {
             fragment.shader_defs.push("FIELD_BLACK_FAR_AMBIENT".into());
@@ -343,7 +343,7 @@ fn foliage_air_probe() -> Option<u32> {
 
 fn transmitting_foliage_cascades_enabled() -> bool {
     static ENABLED: LazyLock<bool> = LazyLock::new(|| {
-        std::env::var_os("BOTW_FOLIAGE_TRANSMITTING_CASCADES").as_deref() == Some("1".as_ref())
+        std::env::var_os("BOTW_FOLIAGE_TRANSMITTING_CASCADES").as_deref() != Some("0".as_ref())
     });
     *ENABLED
 }

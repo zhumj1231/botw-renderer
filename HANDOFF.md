@@ -3,7 +3,11 @@
 ## Current checkpoint • 2026-12-12 • **Phase 2 ALL ACCEPTED (`3/3`)!** · Water 1 (`3/3`) · Water 2 (`3/3`) · Faron Sunset (`3/3`)
 
 Use the tip of `rendering_deep_dive` (`b44fc32` + Phase 2 `3/3` acceptance).
-Phase 1 passed its three historical pairs (`3/3`). **Phase 2 has now passed all three new field suites (`3/3` — Faron Sunset + Water 1 + Water 2 all visually accepted on RTX 4080!)** with 209/209 `render` unit tests passing. Older checkpoints below describe prior work.
+Phase 1 passed its three historical pairs (`3/3`). **Phase 2 has now passed all three new field suites (`3/3` — Faron Sunset + Water 1 + Water 2 all visually accepted on RTX 4080!)** with 209/209 `render` unit tests passing.
+- **2026-12-13 Default Consolidation & GPU Profile**:
+  - Defaulted 7 universally verified native flags ON (`!= Some("0")`, keeping `=0` for A/B bisects): `BOTW_FIELD_UPPER_LEFT`, `BOTW_FIELD_HEIGHT_FOG_MIP1`, `BOTW_OBJECT_HEIGHT_FOG_MIP1`, `BOTW_FIELD_BLACK_FAR_AMBIENT`, `BOTW_TERRAIN_NATIVE_SAMPLERS`, `BOTW_FOLIAGE_TRANSMITTING_CASCADES`, `BOTW_FOLIAGE_RADIAL_NORMAL` (`209/209` `render` tests passing; bare-env `18691` hits **`6.1841` MAE / `54.29% <=4`** with zero `BOTW_*` shader flags).
+  - Profiled `frame9648.rdc` (`1280×720` Lake Hylia) via RenderDoc `EventGPUDuration` on RTX 4080 (`6.31 ms` total across 174 passes) and recorded the 12-stage GPU timing & bandwidth breakdown in `docs/research/outdoor-frame-evidence.zh-CN.md`.
+Older checkpoints below describe prior work.
 Read [the live roadmap](docs/research/research_roadmap.md),
 [widget](docs/research/roadmap_widget.html) and
 [Water 1 experiment and reproduction](docs/research/water1-sky-reflection.md).
