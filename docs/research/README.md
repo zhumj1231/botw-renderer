@@ -1,6 +1,6 @@
 # BotW rendering research
 
-**中文阅读顺序**　[户外一帧总览](reading-an-outdoor-frame.zh-CN.md) · [Material Evaluation](reading-an-outdoor-frame.zh-CN.md#material-evaluation) · [Lighting and Composition](reading-an-outdoor-frame.zh-CN.md#lighting-composition) · [材质实现附录](material-architecture.zh-CN.md) · [抓帧与实现附录](outdoor-frame-evidence.zh-CN.md)
+**中文阅读顺序**　[户外一帧总览](reading-an-outdoor-frame.zh-CN.md) · [Material Evaluation](reading-an-outdoor-frame.zh-CN.md#material-evaluation) · [Lighting and Composition](reading-an-outdoor-frame.zh-CN.md#lighting-composition) · [Asset Authoring · 资源制作](asset-authoring.zh-CN.md) · [材质实现附录](material-architecture.zh-CN.md) · [抓帧与实现附录](outdoor-frame-evidence.zh-CN.md)
 
 **文档归属**　[上游原文、fork 续写和新增文档逐份索引](provenance.zh-CN.md)列出共同祖先、原件与逐行历史。The provenance index separates upstream text, extended notes and new work on this branch. It is distinct from the catalog of technical sources.
 

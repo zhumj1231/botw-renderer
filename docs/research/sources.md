@@ -5,6 +5,10 @@ Initial survey checked on 2026-11-27. For use and evidence rules, see the
 insufficient for another. Record the inspected revision or section when
 citing a result in a module note.
 
+## Community authoring evidence
+
+[Asset Authoring · annotated primary sources](asset-authoring.zh-CN.md#references) (2026-12-14). ZeldaMods documents replacement workflows. Switch-Toolbox at `70aae26` shows which fields the Wii U copy command assigns. Neither establishes Nintendo’s internal authoring process or the program bound in a particular draw.
+
 ## Nintendo and conference material
 
 - **CEDEC 2017, 3D graphics art and implementation** (Japanese, BotW,

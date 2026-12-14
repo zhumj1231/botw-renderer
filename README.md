@@ -1,6 +1,6 @@
 # botw renderer
 
-**Research fork** · [Research index](docs/research/README.md) · [文档归属与上游对照](docs/research/provenance.zh-CN.md) · [材质算法](docs/research/reading-an-outdoor-frame.zh-CN.md#material-evaluation) · [实现与证据](docs/research/material-architecture.zh-CN.md)
+**Research fork** · [Research index](docs/research/README.md) · [文档归属与上游对照](docs/research/provenance.zh-CN.md) · [材质算法](docs/research/reading-an-outdoor-frame.zh-CN.md#material-evaluation) · [Asset Authoring](docs/research/asset-authoring.zh-CN.md) · [实现与证据](docs/research/material-architecture.zh-CN.md)
 
 An experimental **The Legend of Zelda: Breath of the Wild** world renderer built
 with Rust and Bevy. World geometry, models, textures, skeletons and animation

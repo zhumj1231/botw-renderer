@@ -1,5 +1,7 @@
 # BOTW renderer research handoff
 
+**2026-12-14 · Asset authoring.** [New fork chapter](docs/research/asset-authoring.zh-CN.md) compares community model replacement, selective Wii U material copying, existing leaf state evidence and independent Bake. [Primary references](docs/research/asset-authoring.zh-CN.md#references) pin five wiki revisions and source lines. Documentation only. Experiments proposed, no new replay or phase change.
+
 **2026-12-14 · Documentation only.** The outdoor guide now covers [Material Evaluation](docs/research/reading-an-outdoor-frame.zh-CN.md#material-evaluation) and [Lighting and Composition](docs/research/reading-an-outdoor-frame.zh-CN.md#lighting-composition). See the [implementation appendix](docs/research/material-architecture.zh-CN.md) for BFRES, capture evidence and Rust. The [provenance index](docs/research/provenance.zh-CN.md) compares upstream 656ceeb with fork snapshot 72e13f7. Frame 3830 writer identities and partial-shadow PCF remain open. The city bake section is an interface audit only. No new replay, visual gate, renderer change or Phase 4 change.
 
 ## Current checkpoint • 2026-12-13 • **Phase 3 Core Done (`Desert ✓` · `Shelter ✓` · `KorokForest ✓` · `Volcano v1-8` · `Fire/Thunder` gaps logged → Phase 4)**

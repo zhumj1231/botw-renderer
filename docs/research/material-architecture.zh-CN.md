@@ -2,7 +2,7 @@
 
 **算法正文已并入《从一帧读懂〈旷野之息〉的户外渲染》**。先读[第 1 节 Geometry and Materials](reading-an-outdoor-frame.zh-CN.md#material-evaluation)，再读[第 7 节 PBR and Composition](reading-an-outdoor-frame.zh-CN.md#lighting-composition)。这里查具体的资源字段、Shader Program、抓帧数值和独立实现。
 
-[Wii U · Shader Variant](#variant-selection) · [G-buffer](#material-packing) · [Frame 3830](#frame-3830) · [Pass 对照](#pass-map) · [Rust / WGSL](#rust-material) · [城市资源 Bake](#city-bake) · [文档来源](provenance.zh-CN.md)
+[资源制作与社区工具](asset-authoring.zh-CN.md) · [Wii U · Shader Variant](#variant-selection) · [G-buffer](#material-packing) · [Frame 3830](#frame-3830) · [Pass 对照](#pass-map) · [Rust / WGSL](#rust-material) · [城市资源 Bake](#city-bake) · [文档来源](provenance.zh-CN.md)
 
 > **证据范围**　这是 fork 新写的综合章节。下文的“上游”指 ntngel1 仓库已有研究，“分支”指本 fork 的补充。“原版”专指 Wii U。静态样本含 EU v208 的资源及 CPU 研究，实帧以 JP v208、Cemu Vulkan 为主。Cemu 的 EID、资源号、转译代码都只在对应记录中解释。Rust/WGSL 是独立实现。设计动机用推论标明，Switch 未核实。主要证据的行号固定在 [研究快照 72e13f7][snap]，没有新增抓帧。
 

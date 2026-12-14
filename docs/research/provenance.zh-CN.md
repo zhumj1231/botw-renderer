@@ -1,6 +1,6 @@
 # 研究文档从哪里来
 
-[研究首页](README.md) · [读一帧](reading-an-outdoor-frame.zh-CN.md) · [材质实现附录](material-architecture.zh-CN.md) · [外部资料与引用规范](sources.md)
+[研究首页](README.md) · [读一帧](reading-an-outdoor-frame.zh-CN.md) · [Asset Authoring · 资源制作](asset-authoring.zh-CN.md) · [材质实现附录](material-architecture.zh-CN.md) · [外部资料与引用规范](sources.md)
 
 **2026-12-14 核对。** GitHub 的 parent 与 source 均为 [ntngel1/botw-renderer](https://github.com/ntngel1/botw-renderer)。上游公开分支 `main` 的 [656ceeb](https://github.com/ntngel1/botw-renderer/commit/656ceeb6ab2dd0eb0d6fa352cd1a3adddf0ec10b)（2026-10-04）也是共同祖先。写作前的 [rendering_deep_dive 快照](https://github.com/zhumj1231/botw-renderer/tree/72e13f79569b9b8b39e426a5879092d945d0167f) 为 `72e13f7`，相对上游独有 403 个提交，上游独有 0 个。本次只比较历史，没有合并上游。这里的数字固定于写作基线，不随以后提交变化。
 
