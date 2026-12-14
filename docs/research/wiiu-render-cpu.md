@@ -767,6 +767,8 @@ virtual getters is not excluded.
 
 ## Cloud shadows: the projection shadow (`CloudShadowOnOff` → `proj_shadow_off`)
 
+Pending [W1-CS lake edge comparison](water1-sky-reflection.md#w1-cs) checks how this projection reaches water shading.
+
 2026-09-29, Wii U EU v208 `U-King.rpx`, static reading (Ghidra, read only; methods of the `aglprojsdw` class are not defined as functions in the project and were read with a pseudo-disassembler script). Shader side: PS 112 `bec68ec6f40a864f` ([field shading](wiiu-field-shading.md#ps-112-pre-shading-relief)).
 
 **Shader.** `gsys_projection0` (unit 5 of PS 112) is not a screen target:

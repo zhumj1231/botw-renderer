@@ -111,3 +111,31 @@ model for the later frame. Keep the baseline and retain this negative control.
 Next extract the 10525 viewer mask constants and compare normalized factors
 before inferring hold expiry or chase state. Do not key runtime behavior by
 frame ID. Recheck all six Phase 1 images before promoting any default change.
+
+<a id="w1-cs"></a>
+## TODO W1-CS · Cloud Shadow 边缘与湖面明暗对照
+
+2026-12-15 · 待筛旧帧，按需补抓。独立 Renderer 的开阔水面上，部分云影呈边界清楚的小块暗斑。待查明阴影边缘是否比 Wii U 参考更窄、阴影中心是否更暗，以及差异最早出现在哪个 Pass。自然湖泊也能出现相同构图。当前观察不能证明原版有偏差，也不能直接归因于环境差异。
+
+### 1. 先确认旧帧能回答什么
+
+- [ ] 复查 [Water 1 原记录][cs-w1] 的海利亚湖东岸 tower09。先筛晴天 9648，再筛黄昏 10525。8699 雷雨只作天气对照。在开阔深水中找一条完整的受光区、过渡带、阴影内部剖面，避开浅滩、岸线、泡沫、实体投影和饱和高光。用投影采样值确认是云影，排除楼山倒影与水深变化。9648 的 EID 6285 / 7427 可定位 TeraWater / field_water；其他帧重新追踪。
+- [ ] 若旧帧含有效剖面和可追踪的中间结果，直接复用。否则只补一帧 Wii U JP v208 经 Cemu/Vulkan 的晴天或少云湖面，关闭 Graphics Packs。优先让同一条阴影边缘跨过普通水面与 Sun Glint 带，能延伸至陆地更好。仅在仍无法分离距离或高光因素时补第二视角。记录区域、版本、分辨率、FOV、相机、时间、天气、云层状态、投影相位与曝光。捕获文件本地保留，仓库只记复现参数、事件、数值和结论。
+
+### 2. 从投影输入追到最终画面
+
+- [ ] **Projection**　以 [Wii U EU v208 静态分析][cs-static] 的 PS 112 为线索，在本帧验证实际写入程序。记录 gsys_projection0 绑定、格式与颜色空间、Mip 链、Sampler、投影矩阵、偏移、View Depth、请求及实际 LOD、proj0 与 proj_shadow_off。对照 [viewer 采样][cs-sample] 和 [Sampler][cs-filter]。LOD 请求为 0.005 × View Depth，层内 Linear、层间 Nearest。查明有无 Mip 上限及切级，不能仅凭 Nearest 判定边缘过硬。
+- [ ] **Shadow**　核查水面实际读取的 Shadow 通道、分辨率、过滤与重建。逐点区分 Cloud Visibility 和几何阴影，记录过渡带在写入、重建和消费后的宽度。viewer 的 [sun_share][cs-sun] 在水面直接采云影，需核对两侧实际采样位置。
+- [ ] **Composition**　分别比较 Direct Diffuse、Sun Glint、Cubemap × Fresnel、透射及雾，保留 Bloom / Display Mapping 前后的剖面。[viewer 合成][cs-compose] 中 Glint 乘 Visibility，水体直射使用 saturate(Visibility + 0.25)，Fresnel 另有调制。检查究竟是哪一项拉大反差。标记实测值与公式重建值。原湖面 TeraWater 与独立实验的 ModelWater 分开记录。
+
+### 3. 验收与判读
+
+- [ ] 同机位、同相位、同曝光比较。对齐云影位置后沿边缘法线取多条平行剖面，另记对齐前位移。以两侧平台值归一化，报告 10%–90% 过渡宽度（像素及按水面交点换算的米数）、阴影区与受光区线性亮度比、样本数和离散范围。若两侧无稳定平台，标为不可测。普通水面与高光带分列，避免用整图 MAE 代替。
+- [ ] 记录最早产生稳定差异的阶段。输入不同先查相位、投影与 Mip；输入一致但 Shadow 不同查重建；Shadow 一致再查合成及后处理。若参考本身同样硬，保留等价性结论，另列美术调优。没有匹配证据时保持开放。基线不改 Mip Bias 或阴影强度。此项独立于既有 Water 1 目检验收，不推断 Switch。
+
+[cs-w1]: https://github.com/zhumj1231/botw-renderer/blob/54f3b736b4d00b54be609d5c14f3d381ce556dd9/docs/research/research_roadmap.md#L76-L90
+[cs-static]: https://github.com/zhumj1231/botw-renderer/blob/54f3b736b4d00b54be609d5c14f3d381ce556dd9/docs/research/wiiu-render-cpu.md#L768-L789
+[cs-sample]: https://github.com/zhumj1231/botw-renderer/blob/54f3b736b4d00b54be609d5c14f3d381ce556dd9/crates/render/src/clouds_common.wgsl#L119-L134
+[cs-filter]: https://github.com/zhumj1231/botw-renderer/blob/54f3b736b4d00b54be609d5c14f3d381ce556dd9/crates/render/src/clouds.rs#L1507-L1547
+[cs-sun]: https://github.com/zhumj1231/botw-renderer/blob/54f3b736b4d00b54be609d5c14f3d381ce556dd9/crates/render/src/field_water.wgsl#L160-L173
+[cs-compose]: https://github.com/zhumj1231/botw-renderer/blob/54f3b736b4d00b54be609d5c14f3d381ce556dd9/crates/render/src/field_water.wgsl#L233-L256
