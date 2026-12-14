@@ -1,5 +1,7 @@
 # BOTW renderer research handoff
 
+**2026-12-14 · Documentation only.** Read the [material architecture chapter](docs/research/material-architecture.zh-CN.md) after the outdoor overview. The [provenance index](docs/research/provenance.zh-CN.md) compares upstream 656ceeb with fork snapshot 72e13f7. Frame 3830 writer identities and partial-shadow PCF remain open. The city bake section is an interface audit only. No new replay, visual gate, renderer change or Phase 4 change.
+
 ## Current checkpoint • 2026-12-13 • **Phase 3 Core Done (`Desert ✓` · `Shelter ✓` · `KorokForest ✓` · `Volcano v1-8` · `Fire/Thunder` gaps logged → Phase 4)**
 
 Use the tip of `rendering_deep_dive` (9 local commits ahead of `4095759`, `render` 211/211 + `bake` 28/28 + `botw-formats` 20/20 unit tests passing):

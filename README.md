@@ -1,5 +1,7 @@
 # botw renderer
 
+**Research fork** · [Research index](docs/research/README.md) · [文档归属与上游对照](docs/research/provenance.zh-CN.md) · [第 3 章　材质系统架构](docs/research/material-architecture.zh-CN.md)
+
 An experimental **The Legend of Zelda: Breath of the Wild** world renderer built
 with Rust and Bevy. World geometry, models, textures, skeletons and animation
 clips come from your own game dump. Explore the world with a free camera and

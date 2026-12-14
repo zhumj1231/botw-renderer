@@ -2,6 +2,8 @@
 
 这篇正文从一帧的输入讲到最终图像。目标是把每项技术写到可以独立实现的程度。读者应能看清用什么数据、在哪个空间计算、输出给哪一步，以及怎样用合成场景验收。研究基准是 Wii U 日版 v208。Cemu Vulkan 里的事件号、color attachment slot 和 Bevy 的实现检查点集中在[抓帧与实现附录](outdoor-frame-evidence.zh-CN.md)。
 
+下一章读[材质系统架构：从 BFRES 到最终像素](material-architecture.zh-CN.md)。查考研究贡献请看[文档来源索引](provenance.zh-CN.md)。
+
 ## 阅读前先记住的四个约定
 
 1. **分辨率分级**：主渲染与最终输出为 `1280×720`；阴影/AO（`Expand`）与低频光照/雾（`Pre-Shading`）跑在半分辨率 `640×360`（像素数降为 1/4）；体积雾遮罩（`VolumeMask`）跑在 `160×90`。

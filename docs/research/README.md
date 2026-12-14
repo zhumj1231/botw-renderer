@@ -1,5 +1,9 @@
 # BotW rendering research
 
+**中文阅读顺序**　[户外一帧总览](reading-an-outdoor-frame.zh-CN.md) · [第 3 章　材质系统架构](material-architecture.zh-CN.md) · [抓帧与实现附录](outdoor-frame-evidence.zh-CN.md)
+
+**文档归属**　[上游原文、fork 续写和新增文档逐份索引](provenance.zh-CN.md)列出共同祖先、原件与逐行历史。The provenance index separates upstream text, extended notes and new work on this branch. It is distinct from the catalog of technical sources.
+
 The goal is to explain how an outdoor or indoor frame is produced, reproduce
 the key rendering techniques in the independent renderer, and account for
 their cost on constrained hardware. The active reference is Wii U JP v208.
