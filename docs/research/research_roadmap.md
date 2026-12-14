@@ -2,7 +2,7 @@
 
 ## 基础章节与研究归属
 
-- [x] 2026-12-14 · [户外一帧总览](reading-an-outdoor-frame.zh-CN.md)之后新增[第 3 章　材质系统架构](material-architecture.zh-CN.md)与[文档来源索引](provenance.zh-CN.md)。复核已有 3830 帧的分类路由，整理 9648 水面误差与独立模型烘焙接口。
+- [x] 2026-12-14 · 材质算法并入户外一帧总览的[第 1 节](reading-an-outdoor-frame.zh-CN.md#material-evaluation)与[第 7 节](reading-an-outdoor-frame.zh-CN.md#lighting-composition)。另见[材质实现附录](material-architecture.zh-CN.md)与[文档来源索引](provenance.zh-CN.md)。复核已有 3830 帧的分类路由，整理 9648 水面误差与独立模型烘焙接口。
 - [ ] 待核验 3830 的 E4000、E4176 原生程序键与部分阴影 PCF。文档整理未新增视觉验收，Phase 4 粒子专题不变。
 
 ## Phase 1 历史验收

@@ -2,7 +2,7 @@
 
 这篇正文从一帧的输入讲到最终图像。目标是把每项技术写到可以独立实现的程度。读者应能看清用什么数据、在哪个空间计算、输出给哪一步，以及怎样用合成场景验收。研究基准是 Wii U 日版 v208。Cemu Vulkan 里的事件号、color attachment slot 和 Bevy 的实现检查点集中在[抓帧与实现附录](outdoor-frame-evidence.zh-CN.md)。
 
-下一章读[材质系统架构：从 BFRES 到最终像素](material-architecture.zh-CN.md)。查考研究贡献请看[文档来源索引](provenance.zh-CN.md)。
+材质主线可以分两次读。先看[第 1 节 Material Evaluation](#material-evaluation)，再看[第 7 节 Lighting and Composition](#lighting-composition)。需要复查 BFRES、GPU 程序、实帧和 Rust 代码时，打开[材质实现附录](material-architecture.zh-CN.md)。[文档来源索引](provenance.zh-CN.md)区分上游与 fork 的贡献。
 
 ## 阅读前先记住的四个约定
 
@@ -43,9 +43,51 @@ flowchart LR
 
 箭头表示数据依赖。图中的材质主链以户外地形为例，树叶、角色和水有各自的着色分支。天空既能被相机直接看见，又能通过 environment cubemap 影响不朝向天空的表面。雨则同时改变空气里的粒子、地表材质和光照环境；受上文第 4 条多帧历史影响，跨帧对比时需同步记录这些历史状态。 [地形与其他材质的路径](wiiu-deferred-shading.md#outdoor-material-paths) · [environment cubemap 的连续帧记录](wiiu-deferred-shading.md#live-face-refresh-across-consecutive-wii-u-frames) · [天气状态的变化规则](weather.md#22-how-the-concentrations-are-chased-fact-weather_calc-0x03667d20)
 
+<a id="material-evaluation"></a>
+
 ## 1. Geometry and Materials | 先确定谁占据像素
 
-这一阶段先通过 G-buffer 与 `D32` camera depth 确定每个像素的最近可见表面，写入 `material class`、sRGB `albedo`、编码后的 view-space `normal` 以及 `gloss` / flags。地形额外需要处理 LOD tile 接缝（height slice geomorphing）与双材质 `.mate` 混合，同时严格区分 color texture（sRGB decode）与 data texture（`MaterialCmb` 保持 `BC1_UNORM` 线性解码）；alpha-tested 植被（如 `DrawCross` grass card）则先裁剪透明空隙再写深度，成为后续 SSAO 的真实遮挡体。[抓帧证据与地形混合复验](outdoor-frame-evidence.zh-CN.md#6-pbr-and-materials--全局材质分流与像素级复验) · [算法要点](outdoor-frame-evidence.zh-CN.md#geometry-and-materials-algorithm)
+**一棵树需要几种光照算法？** 观察树干、树冠和脚边的草。树干和岩石可以从完全不同的纹理得到表面颜色，随后共享一条光照路径。树冠需要单独处理逆光透射。草也会随风摆动，却可以沿用岩石的路径，只关闭其中的 SSAO 和 rim lighting。
+
+这三个例子给出了划分材质系统的一条实用原则。**把“如何得到表面属性”和“拿这些属性怎样算光”分开。** 本节先讲前半段。到[第 7 节](#lighting-composition)再把光照、雾和表面合起来。
+
+### 1.1 Material Evaluation | 物体名称能告诉 Shader 什么
+
+假设要把一段石桥和一截树干画进同一帧。石桥可能需要两层纹理和一张过渡 mask，树干可能只需要一个 UV 和一张 normal map。让光照阶段处理这些差异，就得让它也知道贴图布局和过渡规则。更直接的做法是在表面可见时就求出光照需要的量。
+
+| 决策 | 需要确定的内容 |
+| --- | --- |
+| Material Instance | 当前使用哪些纹理、参数和 UV transform？ |
+| Shader Variant | 此次绘制要执行哪些操作，例如 alpha test、双层混合或 skinning？ |
+| Material ID | 当前采样位置要查哪条材质记录，或哪一层 texture array？ |
+| Lighting Class | 这个像素交给哪套光照计算？路径内部还要读取哪些 flags？ |
+
+这里用四个术语区分职责。引擎可以用不同的数据结构表达它们。比如两种岩石的纹理层不同，只要输出相同含义的表面量，后面的光照就可以共用。反过来，同一棵树的树干和叶片可以写出不同的 Lighting Class。
+
+### 1.2 Visibility and Sampling | 从 Geometry 到可见表面
+
+**先决定覆盖。** 对不透明表面，使用 camera depth 确定最近可见位置。对带孔隙的 grass card，alpha test 应在每条需要相同覆盖的路径上使用一致的 UV、LOD 和阈值。否则，颜色里看到的是草叶，深度里却可能留下一整张矩形卡片。后面的 SSAO 就会把空隙也算成遮挡。
+
+**再决定怎样采样。** 以两层 terrain 为例。先处理相邻 LOD tile 的高度过渡（height geomorphing），再取出两条 Material ID 和相应的权重。ID 是离散索引。两条记录的编号为 2 和 8 时，50% 的过渡不应变成查找第 5 条记录。应按索引各自采样，再混合求得的表面量。
+
+以下伪代码展示最小的双层混合。`w` 是已经求好的权重，实际可受坡度、纹理高度或顶点 mask 影响。两组 normal 需先变换到同一坐标系，这里假定它们朝向同一半球。
+
+```glsl
+vec3 A = mix(albedo0_linear, albedo1_linear, w);
+vec3 N = normalize(mix(normal0_view, normal1_view, w));
+```
+
+颜色纹理按其标记做 sRGB decode，再参与 linear blending。Normal、gloss、权重和索引属于 data texture，不要套用 sRGB 曲线。拿纯黑和纯白做测试，等权混合后应得到线性值 0.5。只做标准 sRGB encode、没有曝光或 tone mapping 时，显示编码约为 0.735。这是检查混合空间的简单办法。
+
+### 1.3 G-buffer | 给后续 Pass 留下什么
+
+普通不透明表面通常需要 albedo、normal、gloss、metal 和路径标记。这里约定 normal 在 view space，后续若采样 world-space environment cubemap，应先统一方向所在的空间。Depth 可用于重建位置。**同一块存储空间可以随 Lighting Class 改变解释**，例如叶片需要标记 transmission，普通表面可能把相应的精度留给其他量。
+
+这时再看草。能否接受 rim lighting 与采用哪条主要光照路径是两个独立问题。一个 flag 就能表达前者，无须给每种植物都分配一种新的 Shading Model。水面则不同。计算 refraction 还要取得水下场景的颜色和深度，增加一个材质参数无法解决这项 Pass 依赖。
+
+**移植检查。** 给两块朝向相同的测试面绑定同一份 Material Instance，固定光照、位置和观察方向，只改资产名称。预期光照不变。再保持 gloss 不变，切换一个控制 rim lighting 的 flag。在掠射角下检查 rim 分量和解码后的 gloss，后者应保持不变。
+
+[材质实现附录 · FMAT 与 Shader Variant](material-architecture.zh-CN.md#variant-selection) · [G-buffer 位布局与实帧](material-architecture.zh-CN.md#material-packing) · [地形混合算法](outdoor-frame-evidence.zh-CN.md#geometry-and-materials-algorithm)
 
 ![地形小场景，两个不同精度的瓦片在接缝处过渡](../demos/previews/geometry-materials.png)
 
@@ -123,25 +165,50 @@ Terrain SSAO 在 `Expand` pass 与阴影并行计算，输出 ambient visibility
 
 [打开 Weather & Surfaces 交互实验](https://zhumj1231.github.io/botw-renderer/weather/)
 
+<a id="lighting-composition"></a>
+
 ## 7. PBR, Full-Resolution Shading, and Display Mapping | 材质全局分流与像素最终合成
 
-《旷野之息》的户外材质体系并不是单一着色器，而是以 **G-buffer `RT0.R` 的 material class** 为总开关，把不透明像素分流到四类主着色路径，再在后期叠加半透明与特效，最终汇入 `R11G11B10F` linear scene HDR：
+[第 1 节](#material-evaluation)留下了可见表面。现在考虑树冠边缘的一个像素。它身后是明亮的天空，旁边是背光的树干。若先把三个位置的最终颜色平均，再试图恢复枝叶，最细的轮廓已经消失。把计算分成两级，可以把可共享的部分放在较低分辨率，同时让细节继续由原像素决定。
 
-| 材质族 | `RT0.R` 类别 / 原版着色链 | 核心视觉特征与 BRDF 分工 |
-| --- | --- | --- |
-| **地形与静态实体** | **Class 4** (`field_hybrid`: `PS 112` + `PS 32`) | 地形（`uking_terrain`）、岩石、建筑与树干共用。`N·L` direct diffuse + GGX specular + Schlick Fresnel（`F₀ = lerp(0.04, albedo, metal)`）+ cubemap 反射（`mip = 3 − 3·gloss`）+ 轮廓提亮 `edge()` + 局部灯 `ray_cube` 遮挡；地形还叠加 `program9` 2-octave `MaterialCmb` 微法线细节（`×3.317 / ×5.913`），树干/遗迹材质通过两段式 `_a1/_n1` alpha-masked 苔藓混合器（`w = sat(2a)·mix(_a1.a, 1, sat(2a−1))` + `uking_ao_color = 300`）与顶点 alpha（`uking_transparency_color = 300`）实现无接缝过渡；草叶/草卡关掉 `normal.w` bit 0（关闭 SSAO 与 rim） |
-| **树冠与远景树叶** | **Class 7** (`field_leaf`: `PS 108` + `PS 28`) | 无 metal、无 SSAO/rim，写入 `R8G8B8A8_SRGB` G-buffer 时 albedo 钳位至 `[0, 1]`，双面叶片背面法线翻转。`PS 28` 从 `albedo.a × 255` 提取 bit 1（`R9i.y & 2` ∈ `{0, 2}`，除以 `2.0` 得 `0.0 / 1.0`）：**透光树叶对 `spec` 与 `env` 乘以 `1 − translucent`（完全清零，避免逆光掠射高光泛白）**，并在阴影/背光侧保留 **`15%`**（`0.15·translucent`）透射直光；CSM 级联自阴影与 `PS 108` 三层雾公式与地形一致 |
-| **水体** | **Class 22 → Class 6** (`TeraWater` / `field_water`: `PS 140` + `PS 24`) | 消费 Pre-Shading 的双层缓冲（Layer 1 存未雾化水下底色）做折射、水深吸收与镜面反射；原生 ISA 证实单层雾混合 `fog + s·C + s²·L·(1−a)`、太阳漫反射不含 `N·L`、日夜切换 `r / r² / r⁴` 衰减及高度雾 mip-1 噪声 |
-| **角色与 NPC** | `chara_*` 独立分支 | 风格化两阶阴影（cel-shading）与专属边缘光，与半写实 PBR 场景刻意拉开层次 |
-| **半透明 / 自发光 / 特效** | Post-opaque HDR pass | 发光窗（如 `em_Glass`）、雨雪粒子、projected `VolumeMaskFog01` 在主合成之后以 `src + dst·src.a` 等混合规则叠入 HDR |
+### 7.1 Half-Resolution Pre-Shading | 哪些结果可以共享
 
-为了兼顾 Wii U 的带宽与 ALU 预算，地形与实体主链把计算拆成**两级延迟管线**：**Half-Resolution Pre-Shading** 算低频项（cubemap diffuse + `LightAnalyzer` 饱和度增强 `c_sat`、多层雾与 transmittance、surface wetness），**Full-Resolution Composition** 通过 depth- and normal-guided 4-tap upsampling 取回低频结果，再与全分辨率 `albedo`、`normal`、`gloss` 和高光项合成最终像素。
+先将会共用某些运算的 Lighting Class 分组。低分辨率阶段只需要知道这一组该执行什么工作。全分辨率的原始 class 仍须保留，以便最终选择更具体的合成方式。一个低分辨率位置即使对应四个同组像素，也不意味着它们的材质属性相同。
 
-帧尾的 **Display Mapping** 读取 `1280×720` linear scene HDR 与 `320×180` bloom 输入，经多级 bloom 汇合、饱和度/亮度校正与解析式 tone curve（在已核对的户外帧中未启用 3D LUT）压缩到 `R10G10B10A2` 屏幕输出。排查画面色差时务必先对比 display mapping 之前的 linear HDR，再看最终 sRGB 屏幕图。[材质全局架构、G-buffer 位打包与逐像素证据](outdoor-frame-evidence.zh-CN.md#6-pbr-and-materials--全局材质分流与像素级复验) · [算法要点](outdoor-frame-evidence.zh-CN.md#pbr-and-display-algorithm)
+本帧的普通表面路径把 diffuse ambient、雾的散射颜色与 transmittance、wetness 等中间量放在较低分辨率。沿 normal 采样 cubemap 获得间接光，再结合环境亮度统计和遮蔽。分辨率的宽高各减半后，候选位置变为原来的四分之一。额外开销来自分类、中间 Render Target 的读写，以及后面的边缘重建。不能用像素数比例直接推算 GPU 时间。
+
+### 7.2 Full-Resolution Composition | 怎样把光送回正确的表面
+
+在原像素位置找出低分辨率网格的四个相邻样本（4-tap）。空间上最近的样本有可能来自天空。比较 linear view depth 和同一空间下的 normal，可以降低跨越轮廓的样本权重。
+
+下面是可独立实现的 **depth- and normal-guided upsampling** 示例。它说明归一化和边界处理，用于合成测试。对应原版的实际权重与附件见[光照附录](outdoor-frame-evidence.zh-CN.md#pbr-and-display-algorithm)。
+
+```glsl
+// z and zi are positive view depths in metres. sigmaZ > 0, k > 0.
+float wz = exp(-abs(zi - z) / sigmaZ);
+float wn = pow(max(dot(Ni, N), 0.0), k);
+float wi = bilinearWeight * wz * wn;
+```
+
+对有效样本求 `sum(wi * Li) / sum(wi)`。屏幕边缘去掉越界 tap，天空与几何不互相借光。若总权重接近零，可退回同组且深度最接近的有效样本。完全没有同组样本时，可在该像素重新估算低频项。后者精度高，额外成本也更高。测试时先令所有有效样本为同一颜色，结果应保持常量。再让亮背景和暗树干分居深度断层两侧，观察树干边缘是否漏光。
+
+最后读取原分辨率的表面量，选择对应的光照响应。
+
+- **Opaque surfaces** 使用局部 normal 求 direct diffuse、GGX specular 与 Schlick Fresnel。以常见的 metallic 工作流为例，`F0 = mix(vec3(0.04), albedo, metal)`。Gloss 越高，环境反射通常选越清晰的 mip。保留逐像素 normal 和 gloss，窄高光就不会被低分辨率网格抹平。
+- **Foliage** 应区分表面反射和背光 transmission。叶片变亮可以来自穿透的光。若仍保留整份掠射反射，逆光树冠就可能发白。具体哪些项需要衰减，取决于 Lighting Class 与透射标志。
+- **Characters** 可以复用可见度和环境输入，再对光照做分段映射（cel shading）。**Water** 还要读取已保存的背景颜色，详见第 8 节。
+
+### 7.3 Display Mapping | 怎样定位最后的色差
+
+合成 surface lighting 与空气散射，再按各自的 blending 规则加入透明物、发光窗和粒子。Display Mapping 消费 linear scene HDR 与 Bloom，经过颜色调整、tone curve 和输出编码，才得到显示值。
+
+比较两个 Renderer 时，依次取同一位置的表面属性、雾前光照、scene HDR、Bloom 输入与最终输出。若一边在 HDR 更亮，到了最终图反而更暗，先查后续滤波和合成。直接增大光照会扩大前一级的误差。[Water 1 的实际反例](material-architecture.zh-CN.md#water-check) · [各路径的 Program、公式与格式](material-architecture.zh-CN.md#pass-map)
 
 ![材质小场景，三颗球显示各自的高光和漫反射](../demos/previews/pbr.png)
 
 [打开 PBR & Display 交互实验](https://zhumj1231.github.io/botw-renderer/pbr/)
+
+<a id="water-rendering"></a>
 
 ## 8. Water Rendering & Rain Ripples | 水体波纹、折射与雨打水面
 

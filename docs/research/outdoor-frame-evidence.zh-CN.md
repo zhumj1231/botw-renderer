@@ -1,6 +1,6 @@
 # 《旷野之息》户外渲染的抓帧与实现附录
 
-[回到算法正文](reading-an-outdoor-frame.zh-CN.md)
+[回到算法正文](reading-an-outdoor-frame.zh-CN.md) · [材质实现附录 · BFRES、Frame 3830 与 Rust](material-architecture.zh-CN.md)
 
 这里保留原版抓帧的附件、数值和对照步骤，以及 Bevy 独立渲染器的实验记录。**建议阅读顺序**：先读[算法正文](reading-an-outdoor-frame.zh-CN.md)并配合 7 个 Web 交互实验建立整帧心智模型，再回到本附录查对应 RenderDoc 事件号、公式与实测数据，最后按文末链接深入各专题的 PPC/GLSL 笔记。
 
@@ -282,6 +282,8 @@ volumetric fog 的颜色取决于调色板。如果 `VolumeMaskColorNoUse` 打�
 ## 6. PBR and Materials | 全局材质分流与像素级复验
 
 ### 6.1 户外材质全局分流与 G-Buffer 位打包协议
+
+本节按附件查字段。若要从 Draw 追到消费者，参见[两个 class 7 像素的 Pixel History](material-architecture.zh-CN.md#frame-3830)。独立于引擎的解释见[Material Evaluation](reading-an-outdoor-frame.zh-CN.md#material-evaluation) 和 [Lighting and Composition](reading-an-outdoor-frame.zh-CN.md#lighting-composition)。
 
 理解《旷野之息》的材质系统，关键是先抓住 **material classification（`RT0.R`）如何把整帧分流到不同着色分支**，以及 **G-buffer 每个通道/比特位承载什么语义**：
 

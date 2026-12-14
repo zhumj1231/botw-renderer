@@ -1,6 +1,6 @@
 # 研究文档从哪里来
 
-[研究首页](README.md) · [读一帧](reading-an-outdoor-frame.zh-CN.md) · [材质架构](material-architecture.zh-CN.md) · [外部资料与引用规范](sources.md)
+[研究首页](README.md) · [读一帧](reading-an-outdoor-frame.zh-CN.md) · [材质实现附录](material-architecture.zh-CN.md) · [外部资料与引用规范](sources.md)
 
 **2026-12-14 核对。** GitHub 的 parent 与 source 均为 [ntngel1/botw-renderer](https://github.com/ntngel1/botw-renderer)。上游公开分支 `main` 的 [656ceeb](https://github.com/ntngel1/botw-renderer/commit/656ceeb6ab2dd0eb0d6fa352cd1a3adddf0ec10b)（2026-10-04）也是共同祖先。写作前的 [rendering_deep_dive 快照](https://github.com/zhumj1231/botw-renderer/tree/72e13f79569b9b8b39e426a5879092d945d0167f) 为 `72e13f7`，相对上游独有 403 个提交，上游独有 0 个。本次只比较历史，没有合并上游。这里的数字固定于写作基线，不随以后提交变化。
 
@@ -9,17 +9,17 @@
 - **谁在 Git 中加入这段内容？** 下表按两棵树的路径与 Git blob 比较。分支新文件可以引用上游结论，续写文件也可能只改了一行。行数描述改动规模，不能用于分配研究功劳。
 - **结论研究的是什么？** Wii U 原生资源或指令、Cemu 转译与实帧、独立实现、作者推论分别标注。文件在 fork 中新增，不代表其中所有公式均由 fork 首次发现。Switch 需独立证据。
 
-例如，树叶材料的[静态选项与程序族](wiiu-material-variants.md)已见于上游。树干、岩石写入 class 4 的[原段落](https://github.com/zhumj1231/botw-renderer/blob/72e13f79569b9b8b39e426a5879092d945d0167f/docs/research/wiiu-field-shading.md#L187-L199)也能追到上游首次提交。分支后来在 [167b8b3](https://github.com/zhumj1231/botw-renderer/commit/167b8b3) 所涉及的地形研究中记录了地形输入，在 [5480bdd](https://github.com/zhumj1231/botw-renderer/commit/5480bdd) 中追踪了 3830 帧的树冠分类和交叠。[第 3 章](material-architecture.zh-CN.md) 对照这些材料做了综合，没有把前人的静态分析当成本次新实验。
+例如，树叶材料的[静态选项与程序族](wiiu-material-variants.md)已见于上游。树干、岩石写入 class 4 的[原段落](https://github.com/zhumj1231/botw-renderer/blob/72e13f79569b9b8b39e426a5879092d945d0167f/docs/research/wiiu-field-shading.md#L187-L199)也能追到上游首次提交。分支后来在 [167b8b3](https://github.com/zhumj1231/botw-renderer/commit/167b8b3) 所涉及的地形研究中记录了地形输入，在 [5480bdd](https://github.com/zhumj1231/botw-renderer/commit/5480bdd) 中追踪了 3830 帧的树冠分类和交叠。[材质实现附录](material-architecture.zh-CN.md) 对照这些材料做了综合，没有把前人的静态分析当成本次新实验。
 
 ## 阅读路径与范围
 
-想读成书正文，先读[一帧总览](reading-an-outdoor-frame.zh-CN.md)，接着读[材质架构](material-architecture.zh-CN.md)，按需翻[抓帧附录](outdoor-frame-evidence.zh-CN.md)。想复查实验，先看[固定机位基线](wiiu-fixed-camera-baselines.md)和[被否决的假设](experiment-appendix.md)。最新工程状态看 [HANDOFF](../../HANDOFF.md)。
+想读成书正文，先读[一帧总览](reading-an-outdoor-frame.zh-CN.md)，其中第 1、7 节讲材质算法。复查具体实现时读[材质实现附录](material-architecture.zh-CN.md)，按需翻[抓帧附录](outdoor-frame-evidence.zh-CN.md)。想复查实验，先看[固定机位基线](wiiu-fixed-camera-baselines.md)和[被否决的假设](experiment-appendix.md)。最新工程状态看 [HANDOFF](../../HANDOFF.md)。
 
 下表覆盖 `docs/research/`。基线共 32 份，10 份分支新建、11 份上游续写、11 份与上游相同。本次再新增正文与本索引，合计 34 份。表内比较链接固定在写作前，文件名链接则随当前分支阅读。`docs/demos/` 由分支新增，`docs/screenshots/` 在两棵基线树之间无变动。`HANDOFF.md` 是分支新增的研究记录。
 
 ## 分支新增 · 12 份
 
-本次新增 [材质架构](material-architecture.zh-CN.md) 和本索引（`provenance.zh-CN.md`）。以下十份在 `72e13f7` 已存在，按加入该路径的提交列出。
+本次新增 [材质实现附录](material-architecture.zh-CN.md) 和本索引（`provenance.zh-CN.md`）。以下十份在 `72e13f7` 已存在，按加入该路径的提交列出。
 
 - [README.md](README.md) · [`e5012f2`](https://github.com/zhumj1231/botw-renderer/commit/e5012f288b864e248b8bbdec4d812fa3b999db62)
 - [experiment-appendix.md](experiment-appendix.md) · [`200d0eb`](https://github.com/zhumj1231/botw-renderer/commit/200d0eb655824e71a0bc20e9aaf54eea7b29cebf)
